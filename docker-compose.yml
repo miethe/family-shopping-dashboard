@@ -12,6 +12,8 @@ services:
     # ports: external:internal (sourced from .env)
     ports:
       - "${POSTGRES_EXTERNAL_PORT:-5442}:5432"
+    # POSTGRES_DATA_PATH defaults to ../pg relative to this checkout. For a
+    # non-primary checkout, set it explicitly in .env to the intended data dir.
     volumes:
       - ${POSTGRES_DATA_PATH:-../pg}:/var/lib/postgresql/data
     healthcheck:

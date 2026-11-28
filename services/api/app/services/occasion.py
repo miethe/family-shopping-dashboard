@@ -6,6 +6,8 @@ from datetime import date, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import NotFoundError
+from app.repositories.holiday import HolidayRepository
 from app.repositories.occasion import OccasionRepository
 from app.schemas.occasion import OccasionCreate, OccasionResponse, OccasionUpdate
 from app.utils.recurrence import compute_next_occurrence, should_roll_forward
@@ -38,6 +40,7 @@ class OccasionService:
         """
         self.session = session
         self.repo = OccasionRepository(session)
+        self.holiday_repo = HolidayRepository(session)
 
     async def create(self, data: OccasionCreate) -> OccasionResponse:
         """
@@ -69,6 +72,12 @@ class OccasionService:
         # Extract person_ids before creating the occasion
         person_ids = data.person_ids
         create_data = data.model_dump(exclude={"person_ids"})
+
+        if data.holiday_id is not None and await self.holiday_repo.get(data.holiday_id) is None:
+            raise NotFoundError(
+                code="HOLIDAY_NOT_FOUND",
+                message=f"Holiday with ID {data.holiday_id} not found",
+            )
 
         # Create occasion in database
         occasion = await self.repo.create(create_data)
@@ -292,6 +301,11 @@ class OccasionService:
             update_data["subtype"] = data.subtype
 
         if "holiday_id" in data.model_fields_set:
+            if data.holiday_id is not None and await self.holiday_repo.get(data.holiday_id) is None:
+                raise NotFoundError(
+                    code="HOLIDAY_NOT_FOUND",
+                    message=f"Holiday with ID {data.holiday_id} not found",
+                )
             update_data["holiday_id"] = data.holiday_id
 
         # Update occasion if there are changes
