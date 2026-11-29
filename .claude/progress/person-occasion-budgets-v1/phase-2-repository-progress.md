@@ -346,7 +346,7 @@ services/api/
 
 ```bash
 # Navigate to API directory
-cd /Users/example/dev/homelab/development/family-shopping-dashboard/services/api
+cd ./services/api
 
 # Run repository tests
 uv run pytest tests/unit/repositories/test_person_occasion_repository.py -v

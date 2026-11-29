@@ -276,7 +276,7 @@ class TestRefPrefixForms:
         ("../intenttree/docs/project_plans/PRDs/features/foo.md", "intenttree"),
         ("skillmeat/docs/project_plans/PRDs/features/foo.md", "skillmeat"),
         ("research-foundry/repo/docs/project_plans/PRDs/features/foo.md", "research-foundry"),
-        ("/Users/miethe/dev/meatycapture/docs/project_plans/PRDs/features/foo.md", "meatycapture"),
+        ("/workspace/meatycapture/docs/project_plans/PRDs/features/foo.md", "meatycapture"),
     ])
     def test_other_repo_prefix_is_never_rewritten(self, repo, text, marker):
         (action, reason), _occ = self._classify(repo, text + "\n")

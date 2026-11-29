@@ -219,9 +219,9 @@ The script provides detailed progress information:
 claude-export Template Installation
 ========================================
 
-Configuration:
+Configuration (the output path uses the shell `$HOME` environment variable):
   Config file:  config/template-config.json
-  Output dir:   /Users/you/claude-export
+  Output dir:   $HOME/claude-export
   Mode:         INSTALL
 
 ▸ Checking dependencies...
