@@ -1086,20 +1086,20 @@ test('displays warning when over budget', () => {
 ## 17. Files to Reference
 
 ### Component Examples
-- `/Users/example/dev/homelab/development/family-shopping-dashboard/apps/web/components/ui/card.tsx`
-- `/Users/example/dev/homelab/development/family-shopping-dashboard/apps/web/components/ui/status-pill.tsx`
+- `./apps/web/components/ui/card.tsx`
+- `./apps/web/components/ui/status-pill.tsx`
 
 ### Hook Examples
-- `/Users/example/dev/homelab/development/family-shopping-dashboard/apps/web/hooks/useGifts.ts`
-- `/Users/example/dev/homelab/development/family-shopping-dashboard/apps/web/hooks/useRealtimeSync.ts`
+- `./apps/web/hooks/useGifts.ts`
+- `./apps/web/hooks/useRealtimeSync.ts`
 
 ### Configuration Files
-- `/Users/example/dev/homelab/development/family-shopping-dashboard/apps/web/tailwind.config.ts`
-- `/Users/example/dev/homelab/development/family-shopping-dashboard/apps/web/next.config.ts`
+- `./apps/web/tailwind.config.ts`
+- `./apps/web/next.config.ts`
 
 ### Design Documentation
-- `/Users/example/dev/homelab/development/family-shopping-dashboard/docs/designs/budget-progression-meter-ui-spec.md`
-- `/Users/example/dev/homelab/development/family-shopping-dashboard/docs/designs/DESIGN-TOKENS.md`
+- `./docs/designs/budget-progression-meter-ui-spec.md`
+- `./docs/designs/DESIGN-TOKENS.md`
 
 ---
 
