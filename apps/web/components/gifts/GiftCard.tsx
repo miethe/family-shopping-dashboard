@@ -20,6 +20,7 @@ import { GiftQuickPurchaseButton } from './GiftQuickPurchaseButton';
 import { StatusButton } from './StatusButton';
 import { ListPickerDropdown } from './ListPickerDropdown';
 import { PriceEditDialog } from './PriceEditDialog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
 export interface GiftCardProps {
   gift: Gift & {
@@ -73,6 +74,7 @@ export function GiftCard({
   const { toast } = useToast();
   const [showMobileMenu, setShowMobileMenu] = React.useState(false);
   const [showRecipientPicker, setShowRecipientPicker] = React.useState(false);
+  const [showMobileRecipientPicker, setShowMobileRecipientPicker] = React.useState(false);
   const [isPriceDialogOpen, setIsPriceDialogOpen] = React.useState(false);
   const mobileMenuRef = React.useRef<HTMLDivElement>(null);
 
@@ -104,6 +106,7 @@ export function GiftCard({
       // Attach the selected person
       attachPeopleMutation.mutate([personId]);
       setShowRecipientPicker(false);
+      setShowMobileRecipientPicker(false);
     }
   };
 
@@ -258,8 +261,9 @@ export function GiftCard({
                     )}
                     <button
                       onClick={(e) => {
-                        handleRecipientClick(e);
+                        e.stopPropagation();
                         setShowMobileMenu(false);
+                        setShowMobileRecipientPicker(true);
                       }}
                       className="w-full px-4 py-3 flex items-center gap-3 text-sm text-warm-900 hover:bg-warm-100 transition-colors min-h-[44px]"
                     >
@@ -297,6 +301,14 @@ export function GiftCard({
                 )}
               </div>
             )}
+
+            <Dialog open={showMobileRecipientPicker} onOpenChange={setShowMobileRecipientPicker}>
+              <DialogContent className="w-[calc(100%-2rem)]" onClick={(e) => e.stopPropagation()}>
+                <DialogTitle>Assign recipient</DialogTitle>
+                <PersonDropdown value={gift.person_ids?.[0] || null} onChange={handleRecipientChange}
+                  placeholder="Select recipient..." allowNew={false} />
+              </DialogContent>
+            </Dialog>
 
             {/* Image */}
             <div className="aspect-square rounded-large overflow-hidden bg-warm-100 mb-3 relative">

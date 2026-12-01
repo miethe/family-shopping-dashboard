@@ -115,7 +115,7 @@ export function GroupMultiSelect({ value, onChange }: GroupMultiSelectProps) {
 
       {/* Add new inline */}
       {isAdding ? (
-        <div className="flex gap-2 items-start">
+        <div className="flex flex-wrap gap-2 items-start">
           <Input
             placeholder="Group name"
             value={newGroupName}
@@ -126,7 +126,7 @@ export function GroupMultiSelect({ value, onChange }: GroupMultiSelectProps) {
                 handleAddNew();
               }
             }}
-            className="flex-1"
+            className="min-w-0 flex-1"
           />
           <input
             type="color"

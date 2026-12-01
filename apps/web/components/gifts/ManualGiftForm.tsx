@@ -28,6 +28,7 @@ import { useBudgetMeter } from '@/hooks/useBudgetMeter';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { GiftNotesField } from './GiftNotesField';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select } from '@/components/ui/select';
 import { StatusSelector } from '@/components/ui/status-selector';
@@ -351,16 +352,7 @@ export function ManualGiftForm({ defaultListId, onSuccess }: ManualGiftFormProps
             </button>
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-4 pt-4">
-            {/* Notes Textarea (internal) */}
-            <Textarea
-              label="Where it is / notes"
-              placeholder="Private notes about this gift..."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={2}
-              helperText="Shared with your household, e.g. hidden in the hall closet"
-              disabled={isPending}
-            />
+            <GiftNotesField value={notes} onChange={setNotes} disabled={isPending} />
 
             {/* Priority & Quantity Row */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
