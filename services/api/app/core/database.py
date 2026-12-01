@@ -10,7 +10,9 @@ from app.core.config import settings
 # Create async engine
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=settings.DEBUG,
+    # SQL echo can disclose credentials and hashes, even on development hosts.
+    echo=False,
+    hide_parameters=True,
 )
 
 # Create async session factory

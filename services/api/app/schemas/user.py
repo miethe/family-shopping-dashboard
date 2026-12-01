@@ -1,5 +1,7 @@
 """User DTOs for authentication and profile management."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.schemas.base import TimestampSchema
@@ -7,6 +9,8 @@ from app.schemas.base import TimestampSchema
 
 class UserCreate(BaseModel):
     """DTO for creating a new user (registration)."""
+
+    client: Literal["ios"] | None = None
 
     email: str = Field(
         ...,
@@ -50,6 +54,8 @@ class UserProfile(UserResponse):
 
 class UserLogin(BaseModel):
     """DTO for user login request."""
+
+    client: Literal["ios"] | None = None
 
     email: str = Field(..., description="User email address")
     password: str = Field(..., description="Plain text password")

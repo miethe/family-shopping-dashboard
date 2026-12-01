@@ -1,6 +1,7 @@
 """Authentication API routes for user registration and login."""
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import apple_throttle
@@ -10,8 +11,9 @@ from app.core.apple_auth import (
     get_apple_token_verifier,
 )
 from app.core.apple_throttle import authenticated_subject, throttle_apple
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_db, get_legacy_refresh_user
 from app.core.exceptions import UnauthorizedError, ValidationError
+from app.schemas.auth_session import SessionTokenRequest, SessionTokenResponse
 from app.schemas.user import (
     AppleChallengeResponse,
     AppleLogin,
@@ -23,25 +25,52 @@ from app.schemas.user import (
 from app.services.apple_challenge import AppleChallengeService
 from app.services.auth import AuthService
 from app.services.user import UserService, require_registration_open
+from app.services.auth_session import AuthSessionService
+
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
+session_bearer = HTTPBearer(auto_error=False)
+
+
+async def get_session_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(session_bearer),
+) -> int:
+    user_id = AuthService().decode_token(credentials.credentials) if credentials else None
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    return user_id
 
 
 class LoginResponse(UserResponse):
     """Response schema for successful login (user + token)."""
 
     token: TokenResponse
+    refresh_token: str | None = None
+    refresh_expires_in: int | None = None
+
+
+class RegistrationResponse(UserResponse):
+    token: TokenResponse | None = None
+    refresh_token: str | None = None
+    refresh_expires_in: int | None = None
+
+
+def session_headers(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
 
 
 @router.post(
     "/login",
     response_model=LoginResponse,
+    response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
     summary="Authenticate user and return JWT token",
     description="Validate email and password, return user profile and JWT token on success",
 )
 async def login(
     credentials: UserLogin,
+    response: Response,
     session: AsyncSession = Depends(get_db),
 ) -> LoginResponse:
     """
@@ -92,6 +121,18 @@ async def login(
 
     user, token = result
 
+    refresh_fields = {}
+    if credentials.client == "ios":
+        issued = await AuthSessionService(session).issue(user.id)
+        if issued is None:
+            raise HTTPException(status_code=401, detail="Invalid session")
+        token = TokenResponse(**issued.model_dump())
+        refresh_fields = {
+            "refresh_token": issued.refresh_token,
+            "refresh_expires_in": issued.refresh_expires_in,
+        }
+        session_headers(response)
+
     # Return combined response (user fields + token field)
     return LoginResponse(
         id=user.id,
@@ -99,6 +140,7 @@ async def login(
         created_at=user.created_at,
         updated_at=user.updated_at,
         token=token,
+        **refresh_fields,
     )
 
 
@@ -153,7 +195,8 @@ async def login_with_apple(
 
 @router.post(
     "/register",
-    response_model=UserResponse,
+    response_model=RegistrationResponse,
+    response_model_exclude_none=True,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_registration_open)],
     summary="Register new user account",
@@ -161,6 +204,7 @@ async def login_with_apple(
 )
 async def register(
     data: UserCreate,
+    response: Response,
     session: AsyncSession = Depends(get_db),
 ) -> UserResponse:
     """
@@ -201,8 +245,21 @@ async def register(
     service = UserService(session)
 
     try:
-        user = await service.create(data)
-        return user
+        if data.client != "ios":
+            return await service.create(data)
+        async with session.begin():
+            user = await service.create(data, commit=False)
+            issued = await AuthSessionService(session).issue_in_transaction(user.id)
+            if issued is None:
+                raise HTTPException(status_code=401, detail="Invalid session")
+            registration = RegistrationResponse(
+                **user.model_dump(),
+                token=TokenResponse(**issued.model_dump()),
+                refresh_token=issued.refresh_token,
+                refresh_expires_in=issued.refresh_expires_in,
+            )
+        session_headers(response)
+        return registration
 
     except ValueError as e:
         # Service raises ValueError for duplicate email
@@ -217,13 +274,13 @@ async def register(
     response_model=TokenResponse,
     status_code=status.HTTP_200_OK,
     summary="Refresh JWT token",
-    description="Generate new JWT token for authenticated user (extend session)",
+    description="Generate a new JWT for a legacy bearer (extend a web session)",
 )
 async def refresh_token(
-    user_id: int = Depends(get_current_user),
+    user_id: int = Depends(get_legacy_refresh_user),
 ) -> TokenResponse:
     """
-    Refresh JWT token for authenticated user.
+    Refresh a legacy bearer JWT.
 
     Generates a new JWT token with fresh expiration time, allowing users
     to extend their session without re-entering credentials.
@@ -235,7 +292,7 @@ async def refresh_token(
         TokenResponse with new JWT token
 
     Raises:
-        HTTPException: 401 if token is invalid or expired
+        HTTPException: 401 if token is invalid, expired, or issued by the native session flow
 
     Example:
         ```json
@@ -261,6 +318,38 @@ async def refresh_token(
 
     # Return new token response (24 hours = 86400 seconds)
     return TokenResponse(access_token=access_token, expires_in=86400)
+
+
+@router.post("/session/refresh", response_model=SessionTokenResponse)
+async def refresh_session(
+    data: SessionTokenRequest,
+    response: Response,
+    session: AsyncSession = Depends(get_db),
+) -> SessionTokenResponse:
+    session_headers(response)
+    result = await AuthSessionService(session).refresh(data.refresh_token.get_secret_value())
+    if result is None:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    return result
+
+
+@router.post("/session/revoke", status_code=204)
+async def revoke_session(
+    data: SessionTokenRequest,
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    await AuthSessionService(session).revoke(data.refresh_token.get_secret_value())
+    return Response(status_code=204)
+
+
+@router.post("/sessions/revoke-all", status_code=204)
+async def revoke_all_sessions(
+    user_id: int = Depends(get_session_user),
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    if not await AuthSessionService(session).revoke_all(user_id):
+        raise HTTPException(status_code=401, detail="Invalid session")
+    return Response(status_code=204)
 
 
 @router.get(

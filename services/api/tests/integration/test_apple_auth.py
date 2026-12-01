@@ -161,7 +161,9 @@ async def test_apple_links_existing_account_and_keeps_password_and_data(
     )
     assert result.status_code == 200, result.text
     body = result.json()
-    assert body.keys() == password_login.json().keys()
+    password_keys = password_login.json().keys()
+    assert password_keys <= body.keys()
+    assert body.keys() - password_keys == {"refresh_token", "refresh_expires_in"}
     assert body["token"].keys() == password_login.json()["token"].keys()
     assert body["id"] == test_user.id == test_list.user_id
     assert body["email"] == test_user.email

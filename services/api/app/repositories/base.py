@@ -43,12 +43,13 @@ class BaseRepository(Generic[T]):
         self.session = session
         self.model = model
 
-    async def create(self, obj_in: dict[str, Any]) -> T:
+    async def create(self, obj_in: dict[str, Any], *, commit: bool = True) -> T:
         """
         Create a new database record.
 
         Args:
             obj_in: Dictionary of fields to create the object
+            commit: Set to false when the caller owns the transaction.
 
         Returns:
             Created model instance with ID and timestamps
@@ -65,9 +66,12 @@ class BaseRepository(Generic[T]):
         """
         db_obj = self.model(**obj_in)
         self.session.add(db_obj)
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
+        else:
+            await self.session.flush()
         # Don't refresh - avoids lazy loading in async context (greenlet error)
-        # The object already has ID and timestamps from the commit
+        # The object already has ID and timestamps from the flush
         # Caller should re-fetch with proper eager loading if needed
         return db_obj
 

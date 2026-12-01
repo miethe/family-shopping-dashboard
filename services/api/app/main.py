@@ -11,7 +11,10 @@ from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
 from app.core.exceptions import AppException
+from app.core.logging import configure_credential_logging
 from app.schemas.base import ErrorDetail, ErrorResponse
+
+configure_credential_logging()
 
 # Create FastAPI application
 app = FastAPI(
@@ -82,6 +85,14 @@ async def validation_exception_handler(
     Returns:
         JSONResponse with error envelope and 422 status code
     """
+    # Never echo secret-bearing session input, including malformed JSON/types.
+    # Match refresh failures uniformly; sign-out stays idempotent for bad input.
+    if request.url.path == "/api/v1/auth/session/refresh":
+        return JSONResponse(status_code=401, content={"detail": "Invalid session"})
+    if request.url.path == "/api/v1/auth/session/revoke":
+        from fastapi.responses import Response
+        return Response(status_code=204)
+
     trace_id = str(uuid.uuid4())
 
     # Extract first validation error for simplicity

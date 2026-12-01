@@ -47,7 +47,7 @@ class UserService:
         self.repo = UserRepository(session)
         self.auth = AuthService()
 
-    async def create(self, data: UserCreate) -> UserResponse:
+    async def create(self, data: UserCreate, *, commit: bool = True) -> UserResponse:
         """
         Register a new user with email and password.
 
@@ -56,6 +56,7 @@ class UserService:
 
         Args:
             data: User registration data (email and password)
+            commit: Set to false when the caller owns the transaction.
 
         Returns:
             UserResponse DTO with user details (no password_hash)
@@ -88,7 +89,9 @@ class UserService:
         password_hash = self.auth.hash_password(data.password)
 
         # Create user in database
-        user = await self.repo.create({"email": email, "password_hash": password_hash})
+        user = await self.repo.create(
+            {"email": email, "password_hash": password_hash}, commit=commit
+        )
 
         # Convert ORM model to DTO
         return UserResponse(
@@ -124,7 +127,6 @@ class UserService:
             if result:
                 user, token = result
                 print(f"Login successful: {user.email}")
-                print(f"Token: {token.access_token}")
             else:
                 print("Invalid credentials")
             ```
