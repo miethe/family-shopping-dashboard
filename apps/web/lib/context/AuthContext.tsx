@@ -4,7 +4,7 @@ import { createContext, useContext, useState, useEffect, useCallback, ReactNode 
 import { getQueryClient } from '@/lib/query-client';
 import { useRouter } from 'next/navigation';
 import type { User, AuthState } from '../auth/types';
-import { getToken, storeToken, clearToken } from '../auth/storage';
+import { getToken, storeToken, clearToken, isViewerStorageChange } from '../auth/storage';
 import { login as apiLogin, register as apiRegister, getCurrentUser } from '../auth/api';
 
 interface AuthContextType extends AuthState {
@@ -61,6 +61,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     }
   }, [validateAndLoadUser]);
+
+  useEffect(() => {
+    function reloadForViewerChange(event: StorageEvent) {
+      if (event.storageArea === window.localStorage && isViewerStorageChange(event.key)) {
+        window.location.reload();
+      }
+    }
+    window.addEventListener('storage', reloadForViewerChange);
+    return () => window.removeEventListener('storage', reloadForViewerChange);
+  }, []);
 
   /**
    * Login with email and password

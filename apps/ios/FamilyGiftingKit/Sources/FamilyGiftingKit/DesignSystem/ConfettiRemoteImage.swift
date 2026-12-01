@@ -21,7 +21,7 @@ public struct ConfettiRemoteImage<Fallback: View>: View {
 
     public var body: some View {
         if let path = uploadPath {
-            Group {
+            SwiftUI.Group {
                 if let loaded, loaded.url == url {
                     loaded.image.resizable().scaledToFill()
                 } else {

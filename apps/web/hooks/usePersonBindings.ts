@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { apiClient } from '@/lib/api/client';
+import { notifyPersonBindingChanged } from '@/lib/auth/storage';
 
 interface PersonBindings {
   viewer_person_id: number | null;
@@ -25,6 +26,9 @@ export function useChangePersonBinding() {
         : apiClient.delete<void>(`/person-bindings/${personId}`),
     retry: false,
     // Start a fresh page and query cache under the new visibility policy.
-    onSuccess: () => window.location.reload(),
+    onSuccess: () => {
+      notifyPersonBindingChanged();
+      window.location.reload();
+    },
   });
 }

@@ -1,5 +1,14 @@
 const TOKEN_KEY = 'auth_token';
 const TOKEN_EXPIRY_KEY = 'auth_token_expiry';
+const PERSON_BINDING_KEY = 'person_binding_changed';
+
+export function isViewerStorageChange(key: string | null): boolean {
+  return key === TOKEN_KEY || key === PERSON_BINDING_KEY || key === null;
+}
+
+export function notifyPersonBindingChanged(): void {
+  localStorage.setItem(PERSON_BINDING_KEY, Date.now().toString());
+}
 
 /**
  * Store authentication token with expiry calculation

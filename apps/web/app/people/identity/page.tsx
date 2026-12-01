@@ -21,7 +21,8 @@ export default function PersonIdentityPage() {
   const claims = usePersonBindings();
   const people = useQuery({ queryKey: ['person-binding-choices'], queryFn: loadPeople });
   const change = useChangePersonBinding();
-  const bindings = new Map(claims.data?.bindings.map(binding => [binding.person_id, binding]));
+  const claimData = claims.data;
+  const bindings = new Map(claimData?.bindings.map(binding => [binding.person_id, binding]));
   const error = claims.error || people.error || change.error;
 
   return (
@@ -30,11 +31,11 @@ export default function PersonIdentityPage() {
       <p>Choose your person to keep gifts meant for you a surprise.</p>
       {error && <p role="alert">{error.message}</p>}
       {(claims.isPending || people.isPending) && <p role="status">Loading people…</p>}
-      {claims.data && people.data && (
+      {claimData && people.data && (
         <ul className="divide-y">
           {people.data.map(person => {
             const binding = bindings.get(person.id);
-            const isViewer = claims.data.viewer_person_id === person.id;
+            const isViewer = claimData.viewer_person_id === person.id;
             return (
               <li key={person.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
@@ -47,7 +48,7 @@ export default function PersonIdentityPage() {
                     onClick={() => change.mutate({ personId: person.id, claim: false })}>
                     Undo binding
                   </Button>
-                ) : claims.data.viewer_person_id === null && (
+                ) : claimData.viewer_person_id === null && (
                   <Button className="min-h-[44px]" disabled={change.isPending}
                     aria-label={`This is me, ${person.display_name}`}
                     onClick={() => change.mutate({ personId: person.id, claim: true })}>
