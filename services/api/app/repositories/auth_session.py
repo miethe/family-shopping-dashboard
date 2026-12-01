@@ -59,13 +59,6 @@ class AuthSessionRepository:
             .execution_options(populate_existing=True)
         )
 
-    async def by_id(self, session_id: int) -> AuthSession | None:
-        return await self.session.scalar(
-            select(AuthSession)
-            .where(AuthSession.id == session_id)
-            .execution_options(populate_existing=True)
-        )
-
     async def family_start(self, family_id: UUID) -> datetime:
         return await self.session.scalar(
             select(func.min(AuthSession.created_at)).where(AuthSession.family_id == family_id)

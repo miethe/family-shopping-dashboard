@@ -152,21 +152,25 @@ async def test_refresh_rotates_and_access_is_usable(client, mobile, async_sessio
     assert new.token_hash == hash_token(data["refresh_token"])
 
 
-async def test_grace_retry_same_entire_outcome_without_extending_grace(
-    client, mobile, async_session, clock
-):
-    original = mobile["refresh_token"]
-    first = (await refresh(client, original)).json()
-    clock[0] += timedelta(seconds=29)
-    retry = await refresh(client, original)
-    assert retry.status_code == 200
-    assert retry.json() == first
-    assert all(row.revoked_at is None for row in await rows(async_session))
-    assert (await refresh(client, first["refresh_token"])).status_code == 200
+async def test_each_rotation_requests_fresh_random_token(client, mobile, monkeypatch):
+    issued = iter(["a" * 43, "b" * 43])
+    calls = []
+
+    def random_token(nbytes):
+        calls.append(nbytes)
+        return next(issued)
+
+    monkeypatch.setattr(sessions.secrets, "token_urlsafe", random_token)
+    first = await refresh(client, mobile["refresh_token"])
+    assert first.status_code == 200
+    second = await refresh(client, first.json()["refresh_token"])
+    assert second.status_code == 200
+    assert [first.json()["refresh_token"], second.json()["refresh_token"]] == ["a" * 43, "b" * 43]
+    assert calls == [32, 32]
 
 
-@pytest.mark.parametrize("delay", [30, 31, 3600])
-async def test_reuse_after_grace_revokes_family(client, mobile, async_session, clock, delay):
+@pytest.mark.parametrize("delay", [0, 29, 30, 3600])
+async def test_reuse_revokes_family_immediately(client, mobile, async_session, clock, delay):
     original = mobile["refresh_token"]
     first = (await refresh(client, original)).json()
     clock[0] += timedelta(seconds=delay)
@@ -177,20 +181,12 @@ async def test_reuse_after_grace_revokes_family(client, mobile, async_session, c
     assert all(row.revoked_at is not None for row in await rows(async_session))
 
 
-async def test_grace_does_not_cover_two_generations_back(client, mobile, async_session):
+async def test_reuse_two_generations_back_revokes_family(client, mobile, async_session):
     first = (await refresh(client, mobile["refresh_token"])).json()
     second = (await refresh(client, first["refresh_token"])).json()
     assert (await refresh(client, mobile["refresh_token"])).status_code == 401
     assert (await refresh(client, second["refresh_token"])).status_code == 401
     assert all(row.revoked_at is not None for row in await rows(async_session))
-
-
-async def test_retry_does_not_move_window(client, mobile, clock):
-    await refresh(client, mobile["refresh_token"])
-    clock[0] += timedelta(seconds=29)
-    assert (await refresh(client, mobile["refresh_token"])).status_code == 200
-    clock[0] += timedelta(seconds=1)
-    assert (await refresh(client, mobile["refresh_token"])).status_code == 401
 
 
 async def test_expired_and_revoked_are_uniform(client, mobile, async_session, clock):
@@ -465,7 +461,6 @@ async def test_no_credentials_logged(client, mobile, async_session, caplog):
     [
         ("AUTH_SESSION_IDLE_DAYS", 0),
         ("AUTH_SESSION_MAX_DAYS", 181),
-        ("AUTH_SESSION_GRACE_SECONDS", -1),
     ],
 )
 async def test_settings_reject_unsafe_lifetimes(field, value):
@@ -544,11 +539,10 @@ async def test_concurrent_session_operations(tmp_path, monkeypatch, clock, opera
             stored = await rows(db)
             live = [row for row in stored if row.revoked_at is None and row.replaced_by_id is None]
             if operation == "double-refresh":
-                assert results[0] is not None and results[1] is not None
-                assert results[0].model_dump() == results[1].model_dump()
-                assert len(stored) == 2 and len(live) == 1
+                assert sum(result is not None for result in results) == 1
+                assert len(stored) == 2 and not live
                 assert len({row.family_id for row in stored}) == 1
-                assert hash_token(results[0].refresh_token) == live[0].token_hash
+                assert all(row.revoked_at is not None for row in stored)
             else:
                 assert not live
                 assert all(row.revoked_at is not None for row in stored)

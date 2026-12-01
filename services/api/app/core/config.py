@@ -26,7 +26,6 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "dev-secret-key-change-in-production"
     AUTH_SESSION_IDLE_DAYS: int = Field(default=30, ge=1, le=30)
     AUTH_SESSION_MAX_DAYS: int = Field(default=180, ge=1, le=180)
-    AUTH_SESSION_GRACE_SECONDS: int = Field(default=30, ge=0, le=60)
     CORS_ORIGINS: str = "http://localhost:3000"
     UPLOAD_DIR: str = "/tmp/uploads"
     MAX_UPLOAD_MB: int = 10

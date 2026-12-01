@@ -1,8 +1,6 @@
-"""Hash-only rotating sessions with deterministic, bounded retry recovery."""
+"""Hash-only rotating sessions with random refresh credentials."""
 
-import base64
 import hashlib
-import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -27,19 +25,6 @@ def utc(value: datetime) -> datetime:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def successor_token(token: str) -> str:
-    """256-bit HMAC PRF output seeded by a CSPRNG credential, domain separated.
-
-    Recoverable only with BOTH the submitted predecessor and server key. The DB
-    contains hashes only. Unlike a plaintext/encrypted retry cache this works
-    across workers and restarts without persisting a recoverable credential.
-    """
-    key = hmac.digest(settings.JWT_SECRET_KEY.encode(), b"auth-session-rotation-v1", "sha256")
-    return (
-        base64.urlsafe_b64encode(hmac.digest(key, token.encode(), "sha256")).rstrip(b"=").decode()
-    )
 
 
 class AuthSessionService:
@@ -93,7 +78,7 @@ class AuthSessionService:
             user_id = await self.repo.lock_user(token_hash=digest)
             if user_id is None:
                 return None
-            # Capture time AFTER waiting for the lock, so waits don't extend grace.
+            # Capture time after waiting for the lock.
             now = utcnow()
             row = await self.repo.by_hash(digest)
             if row is None or row.revoked_at is not None:
@@ -101,20 +86,6 @@ class AuthSessionService:
             start = utc(await self.repo.family_start(row.family_id))
             deadline = start + timedelta(days=settings.AUTH_SESSION_MAX_DAYS)
             if row.replaced_by_id is not None:
-                successor = await self.repo.by_id(row.replaced_by_id)
-                retry_raw = successor_token(raw)
-                if (
-                    now
-                    < utc(row.last_used_at) + timedelta(seconds=settings.AUTH_SESSION_GRACE_SECONDS)
-                    and successor is not None
-                    and successor.replaced_by_id is None
-                    and successor.revoked_at is None
-                    and now < utc(successor.expires_at)
-                    and now < deadline
-                    and hmac.compare_digest(hash_token(retry_raw), successor.token_hash)
-                ):
-                    # last_used_at of the predecessor is the original rotation time.
-                    return self.outcome(successor, retry_raw, utc(row.last_used_at))
                 # Commit the family revocation even though the endpoint returns 401.
                 await self.repo.revoke(user_id, now, row.family_id)
                 await self.repo.cleanup(user_id, now)
@@ -126,7 +97,7 @@ class AuthSessionService:
                     await self.repo.revoke(user_id, now, row.family_id)
                 await self.repo.cleanup(user_id, now)
                 return None
-            new_raw = successor_token(raw)
+            new_raw = secrets.token_urlsafe(32)
             successor = await self.repo.add(
                 AuthSession(
                     user_id=user_id,

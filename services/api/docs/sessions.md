@@ -33,11 +33,9 @@ Refresh failures, including malformed input, return 401 with
 bearers or a deleted user. Session issuance/refresh responses have `Cache-Control:
 no-store`. Never put credentials in URLs. Store credentials in Keychain, serialize
 refresh requests, and atomically replace the stored credential pair after success.
-Retry a lost refresh response with the previous refresh token within 30 seconds.
-Only the immediately previous token qualifies: it returns the **same** access JWT,
-successor and lifetimes, without moving either deadline. Its successor must still
-be live and unused. Older/out-of-window reuse revokes the whole family; sign in
-again after 401. Sign-out revokes the entire supplied token's family. Native
+Every refresh rotates to a fresh random token. Reusing an already-rotated token
+revokes the whole family and returns 401. A lost refresh response may require
+signing in again. Sign-out revokes the entire supplied token's family. Native
 access JWTs have a signed `native_session` claim. They remain usable on protected
 routes until expiry, including after sign-out. The legacy bearer refresh endpoint
 returns 401 for any JWT carrying that claim, including after family expiry.
@@ -46,17 +44,10 @@ Enable native issuance only when all workers enforce the native renewal rule.
 
 Each refresh extends idle expiry by 30 days, capped at 180 days from family
 creation; `refresh_expires_in` shortens near that cap. Optional settings default to
-`AUTH_SESSION_IDLE_DAYS=30`, `AUTH_SESSION_MAX_DAYS=180`, and
-`AUTH_SESSION_GRACE_SECONDS=30`; no environment changes are required.
+`AUTH_SESSION_IDLE_DAYS=30` and `AUTH_SESSION_MAX_DAYS=180`; no environment changes are required.
 
-Only SHA-256 token hashes are persisted. Initial credentials use 32 OS CSPRNG
-bytes. Rotation uses a 256-bit HMAC-SHA-256 pseudorandom stream seeded by that
-credential, with a domain-separated key derived from the existing JWT secret.
-This deliberate design permits identical retry recovery across workers/restarts
-without plaintext, encrypted credentials or a process cache. Recovery requires
-both the predecessor and server key. Key changes can invalidate in-flight retries.
-Release requires an owner decision on this construction and an isolated rehearsal
-of key agreement across workers and rollover. See [rotation guidance in RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
+Only SHA-256 token hashes are persisted. Initial credentials and every rotation
+use 32 bytes from the OS CSPRNG. See [rotation guidance in RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
 A no-op user-row UPDATE (preserving `id` and `updated_at`) acquires the transaction
 lock before session reads: PostgreSQL row lock, SQLite writer lock. Issuance,
