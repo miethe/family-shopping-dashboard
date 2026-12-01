@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError
 from app.schemas.budget import (
     BudgetMeterDTO,
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/budgets", tags=["budgets"])
 async def get_budget_meter(
     occasion_id: int,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> BudgetMeterDTO:
     """
     Get budget meter for an occasion.
@@ -90,7 +90,7 @@ async def set_occasion_budget(
     occasion_id: int,
     data: SetBudgetRequest,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> BudgetMeterDTO:
     """
     Set or update the total budget for an occasion.
@@ -155,7 +155,7 @@ async def set_occasion_budget(
 async def get_budget_warning(
     occasion_id: int,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> BudgetWarningDTO:
     """
     Get budget warning information for an occasion.
@@ -210,7 +210,7 @@ async def get_budget_warning(
 async def get_all_entity_budgets(
     occasion_id: int,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> list[EntityBudgetDTO]:
     """
     Get budget information for all entities in an occasion.
@@ -275,7 +275,7 @@ async def set_entity_budget(
     occasion_id: int,
     data: SetEntityBudgetRequest,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> EntityBudgetDTO:
     """
     Set or update budget for a specific entity (gift or list).
@@ -347,7 +347,7 @@ async def get_entity_budget(
     entity_type: str,
     entity_id: int,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> EntityBudgetDTO:
     """
     Get budget information for a specific entity.
@@ -411,7 +411,7 @@ async def delete_entity_budget(
     entity_type: str,
     entity_id: int,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """
     Delete budget allocation for a specific entity.

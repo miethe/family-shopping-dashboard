@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.schemas.dashboard import DashboardResponse
 from app.services.dashboard import DashboardService
 
@@ -13,7 +13,7 @@ router = APIRouter(tags=["dashboard"])
 @router.get("/dashboard", response_model=DashboardResponse)
 async def get_dashboard(
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> DashboardResponse:
     """
     Get aggregated dashboard data for the current user.

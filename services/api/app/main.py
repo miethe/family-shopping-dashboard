@@ -7,8 +7,8 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 
+from app.api import person_bindings
 from app.core.config import settings
 from app.core.exceptions import AppException
 from app.core.logging import configure_credential_logging
@@ -261,14 +261,9 @@ from app.api import field_options
 
 app.include_router(field_options.router, prefix=API_V1_PREFIX)
 
-# Serve uploaded media if stored locally
-app.mount(
-    "/uploads",
-    StaticFiles(directory=settings.UPLOAD_DIR, check_dir=False),
-    name="uploads",
-)
+app.include_router(person_bindings.router, prefix=API_V1_PREFIX)
+app.include_router(upload.media_router)
 
-# Event-first gifting, reusable by any authenticated surface.
 from app.api import gifting
 
 app.include_router(gifting.router, prefix=API_V1_PREFIX)

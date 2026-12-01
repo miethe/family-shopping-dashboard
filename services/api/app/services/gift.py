@@ -111,7 +111,9 @@ class GiftService:
         if data.store_ids:
             await self.repo.set_stores(gift.id, data.store_ids)
 
-        gift_with_relations = await self.repo.get_with_relations(gift.id) or gift
+        gift_with_relations = (
+            await self.repo.get_with_relations(gift.id, write_receipt=True) or gift
+        )
         return self._to_response(gift_with_relations)
 
     async def create_from_url(self, url: str) -> GiftResponse:
@@ -386,7 +388,7 @@ class GiftService:
         if data.store_ids is not None:
             await self.repo.set_stores(gift_id, data.store_ids)
 
-        refreshed = await self.repo.get_with_relations(gift_id)
+        refreshed = await self.repo.get_with_relations(gift_id, write_receipt=True)
         return self._to_response(refreshed or gift)
 
     async def delete(self, gift_id: int) -> bool:
@@ -410,6 +412,13 @@ class GiftService:
         """
         return await self.repo.delete(gift_id)
 
+    async def _require_visible(self, gift_id: int) -> None:
+        scoped = self.session.info.get("gift_viewer_id") is not None
+        if scoped and await self.repo.get(gift_id) is None:
+            from app.core.exceptions import NotFoundError
+
+            raise NotFoundError(message=f"Gift with ID {gift_id} not found")
+
     async def get_linked_people(self, gift_id: int) -> list[int]:
         """
         Get person IDs linked to a gift.
@@ -426,6 +435,7 @@ class GiftService:
             print(f"Gift is for {len(person_ids)} people")
             ```
         """
+        await self._require_visible(gift_id)
         return await self.repo.get_linked_people(gift_id)
 
     async def attach_people(self, gift_id: int, person_ids: list[int]) -> None:
@@ -444,6 +454,7 @@ class GiftService:
         Note:
             Automatically skips duplicate links.
         """
+        await self._require_visible(gift_id)
         await self.repo.attach_people(gift_id, person_ids)
 
     async def detach_person(self, gift_id: int, person_id: int) -> bool:
@@ -464,6 +475,7 @@ class GiftService:
                 print("Person unlinked")
             ```
         """
+        await self._require_visible(gift_id)
         return await self.repo.detach_person(gift_id, person_id)
 
     async def list_by_linked_person(self, person_id: int) -> list[GiftResponse]:
@@ -719,7 +731,7 @@ class GiftService:
                 if action == "assign_recipient":
                     if person_id is None:
                         raise ValueError("person_id required for assign_recipient")
-                    await self.repo.attach_people(gift_id, [person_id])
+                    await self.attach_people(gift_id, [person_id])
                 elif action == "assign_purchaser":
                     if person_id is None:
                         raise ValueError("person_id required for assign_purchaser")

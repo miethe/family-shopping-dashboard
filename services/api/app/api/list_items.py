@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError, ValidationError
 from app.models.list_item import ListItemStatus
 from app.schemas.list_item import ListItemResponse
@@ -43,7 +43,7 @@ async def update_item_status(
     item_id: int,
     data: StatusUpdate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> ListItemResponse:
     """
     Update the status of a list item with state machine validation.
@@ -142,7 +142,7 @@ async def update_item_assignment(
     item_id: int,
     data: AssignmentUpdate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> ListItemResponse:
     """
     Assign a list item to a user for purchase responsibility.

@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.schemas.idea import IdeaInboxResponse
 from app.services.idea_service import IdeaService
 
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/ideas", tags=["ideas"])
 async def get_inbox_ideas(
     limit: int = Query(default=10, le=50, description="Maximum number of ideas to return"),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> IdeaInboxResponse:
     """
     Get gift ideas in the inbox.

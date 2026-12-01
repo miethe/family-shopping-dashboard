@@ -8,7 +8,7 @@
 
 'use client';
 
-import Image from 'next/image';
+import Image from '@/components/common/MediaImage';
 import { Badge } from '@/components/ui/badge';
 import { GiftIcon } from '@/components/layout/icons';
 import { GiftTitleLink } from '@/components/common/GiftTitleLink';

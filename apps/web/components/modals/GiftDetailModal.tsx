@@ -27,7 +27,7 @@ import type { Gift, GiftPriority, Person } from "@/types";
 import type { GiftStatus } from "@/components/ui/status-pill";
 import { StatusPill } from "@/components/ui/status-pill";
 import { cn } from "@/lib/utils";
-import Image from "next/image";
+import Image from "@/components/common/MediaImage";
 import { ListDetailModal } from "./ListDetailModal";
 import { LinkGiftToListsModal } from "../gifts/LinkGiftToListsModal";
 import { PeopleMultiSelect } from "@/components/common/PeopleMultiSelect";

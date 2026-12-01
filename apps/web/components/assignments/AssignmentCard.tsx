@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import Image from 'next/image';
+import Image from '@/components/common/MediaImage';
 import { Card, Badge } from '@/components/ui';
 import { GiftIcon, CheckCircleIcon, ShoppingCartIcon, LightbulbIcon } from '@/components/layout/icons';
 import { GiftTitleLink } from '@/components/common/GiftTitleLink';

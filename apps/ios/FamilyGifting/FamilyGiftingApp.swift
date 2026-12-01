@@ -8,6 +8,8 @@ struct FamilyGiftingApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
+                .environment(\.confettiMediaClient, model.fixture ? nil : model.client)
+                .environment(\.confettiMediaOrigin, URL(string: model.address))
                 .confettiTheme(model.christmas ? .christmas : .everyday)
                 .task { await model.start() }
                 .onOpenURL { url in

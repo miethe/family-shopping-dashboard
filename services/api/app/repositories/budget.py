@@ -9,6 +9,7 @@ from app.models.entity_budget import EntityBudget
 from app.models.list import List
 from app.models.list_item import ListItem, ListItemStatus
 from app.models.occasion import Occasion
+from app.repositories.gift_visibility import gift_parent_is_visible
 
 
 class BudgetRepository:
@@ -169,6 +170,11 @@ class BudgetRepository:
             If an entity budget already exists, it will be updated.
             Otherwise, a new EntityBudget record is created.
         """
+        if not await gift_parent_is_visible(self.session, entity_type, entity_id):
+            from app.core.exceptions import NotFoundError
+
+            raise NotFoundError()
+
         # Check if entity budget already exists
         stmt = select(EntityBudget).where(
             EntityBudget.occasion_id == occasion_id,

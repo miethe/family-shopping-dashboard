@@ -23,6 +23,7 @@ def mock_comment_repo() -> AsyncMock:
 def comment_service(mock_comment_repo: AsyncMock) -> CommentService:
     """Create CommentService with mocked repository."""
     service = CommentService(session=AsyncMock(spec=AsyncSession))
+    service.session.info = {}
     service.repo = mock_comment_repo
     return service
 

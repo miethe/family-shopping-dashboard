@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import Image from 'next/image';
+import Image from '@/components/common/MediaImage';
 import { Button } from '@/components/ui/button';
 import { Gift as GiftIcon, Plus } from '@/components/ui/icons';
 import { useGiftsByPerson } from '@/hooks/useGifts';

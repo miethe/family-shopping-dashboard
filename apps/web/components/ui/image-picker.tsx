@@ -19,7 +19,7 @@
 'use client';
 
 import * as React from 'react';
-import NextImage from 'next/image';
+import NextImage from '@/components/common/MediaImage';
 import { cn } from '@/lib/utils';
 import { Upload, Link, Image as ImageIcon, X, AlertCircle } from './icons';
 import { Button } from './button';

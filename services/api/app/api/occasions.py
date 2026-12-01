@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError
 from app.schemas.base import PaginatedResponse
 from app.schemas.occasion import OccasionCreate, OccasionResponse, OccasionUpdate
@@ -24,7 +24,7 @@ async def list_occasions(
     cursor: int | None = None,
     limit: int = 50,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> PaginatedResponse[OccasionResponse]:
     """
     List occasions with cursor-based pagination.
@@ -91,7 +91,7 @@ async def list_occasions(
 async def create_occasion(
     data: OccasionCreate,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> OccasionResponse:
     """
     Create a new occasion.
@@ -156,7 +156,7 @@ async def create_occasion(
 async def get_occasion(
     occasion_id: int,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> OccasionResponse:
     """
     Get occasion by ID.
@@ -217,7 +217,7 @@ async def update_occasion(
     occasion_id: int,
     data: OccasionUpdate,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> OccasionResponse:
     """
     Update an existing occasion.
@@ -287,7 +287,7 @@ async def update_occasion(
 async def delete_occasion(
     occasion_id: int,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """
     Delete an occasion.
@@ -341,7 +341,7 @@ async def delete_occasion(
 async def seed_holidays(
     force: bool = Query(False, description="Force recreate existing holidays"),
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> dict[str, int | str]:
     """
     Seed standard holidays into the database.
@@ -400,7 +400,7 @@ async def get_upcoming_occasions(
         90, ge=1, le=365, description="Number of days to look ahead"
     ),
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> list[OccasionResponse]:
     """
     Get upcoming occasions occurring within the next N days.
@@ -456,7 +456,7 @@ async def get_upcoming_occasions(
 async def get_occasion_persons(
     occasion_id: int,
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> list[int]:
     """
     Get person IDs linked to an occasion.
@@ -507,7 +507,7 @@ async def link_persons_to_occasion(
     occasion_id: int,
     person_ids: list[int],
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """
     Link persons to an occasion.
@@ -563,7 +563,7 @@ async def set_occasion_persons(
     occasion_id: int,
     person_ids: list[int],
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """
     Replace all linked persons for an occasion.
@@ -621,7 +621,7 @@ async def unlink_persons_from_occasion(
     occasion_id: int,
     person_ids: list[int],
     user_id: int = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """
     Unlink specific persons from an occasion.

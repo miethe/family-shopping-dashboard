@@ -12,7 +12,7 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
-import Image from 'next/image';
+import Image from '@/components/common/MediaImage';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Dialog,

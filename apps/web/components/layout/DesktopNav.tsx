@@ -16,6 +16,6 @@ export function DesktopNav() {
     <nav aria-label="Desktop navigation">
       {navItems.map(item => <Link key={item.href} href={item.href} prefetch={false} aria-label={item.label} aria-current={isDestinationActive(pathname,item.href) ? 'page' : undefined} className={`club-nav-item min-h-[44px] ${item.href === '/admin' ? 'club-admin' : ''}`}><NavIcon name={item.icon}/><span>{item.label}</span></Link>)}
     </nav>
-    <div className="club-user"><span className="club-user-avatar" aria-hidden="true">{name.charAt(0).toUpperCase()}</span><div><strong>{name}</strong><p>Family space · <button onClick={logout}>Sign out</button></p></div></div>
+    <div className="club-user"><Link href="/people/identity" className="club-user-avatar min-h-[44px] min-w-[44px]" aria-label="Manage person bindings">{name.charAt(0).toUpperCase()}</Link><div><strong>{name}</strong><p>Family space · <button onClick={logout}>Sign out</button></p></div></div>
   </aside>;
 }

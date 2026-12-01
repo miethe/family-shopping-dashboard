@@ -3,11 +3,14 @@
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.storage import ALLOWED_CONTENT_TYPES, save_image_file
+from app.core.deps import get_current_user, get_db
+from app.core.storage import ALLOWED_CONTENT_TYPES, resolve_upload, save_image_file
+from app.repositories.media import is_hidden_gift_media
 from app.schemas.upload import ImageUploadResponse
-from app.core.deps import get_current_user
 
 router = APIRouter(prefix="/upload", tags=["upload"])
 
@@ -17,7 +20,7 @@ router = APIRouter(prefix="/upload", tags=["upload"])
     response_model=ImageUploadResponse,
     status_code=status.HTTP_200_OK,
     summary="Upload or ingest an image",
-    description="Accepts multipart file uploads or an image URL. Validates size/type for file uploads.",
+    description="Accepts a multipart file upload or an image URL.",
 )
 async def upload_image(
     file: UploadFile | None = File(default=None),
@@ -32,8 +35,8 @@ async def upload_image(
 
     if file is not None:
         try:
-            filename, public_url = await save_image_file(file)
-            return ImageUploadResponse(image_url=public_url, filename=filename)
+            filename, image_path = await save_image_file(file)
+            return ImageUploadResponse(image_url=image_path, filename=filename)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
@@ -61,3 +64,19 @@ async def upload_config(
         "max_mb": settings.MAX_UPLOAD_MB,
         "allowed_content_types": list(ALLOWED_CONTENT_TYPES.keys()),
     }
+
+
+media_router = APIRouter(tags=["upload"])
+
+
+@media_router.api_route("/uploads/{filename}", methods=["GET", "HEAD"], include_in_schema=False)
+async def read_upload(
+    filename: str,
+    user_id: int = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> FileResponse:
+    path = resolve_upload(filename)
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    if path is None or await is_hidden_gift_media(session, filename, user_id):
+        raise HTTPException(status_code=404, detail="Image not found", headers=headers)
+    return FileResponse(path, headers=headers)

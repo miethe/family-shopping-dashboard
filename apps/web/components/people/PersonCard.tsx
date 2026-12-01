@@ -13,7 +13,7 @@ import { MiniCardTooltip } from '@/components/common/MiniCardTooltip';
 import { GiftIcon } from '@/components/layout/icons';
 import { formatPrice } from '@/lib/utils';
 import Link from 'next/link';
-import Image from 'next/image';
+import Image from '@/components/common/MediaImage';
 import type { Person, Gift } from '@/types';
 
 export interface PersonCardProps {

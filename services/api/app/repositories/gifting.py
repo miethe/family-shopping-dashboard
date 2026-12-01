@@ -19,7 +19,7 @@ class GiftingRepository:
         self.session = session
 
     async def require(self, model, identifier):
-        row = await self.session.get(model, identifier)
+        row = await self.session.scalar(select(model).where(model.id == identifier))
         if row is None:
             raise NotFoundError(message=f"{model.__name__} not found")
         return row
@@ -119,7 +119,7 @@ class GiftingRepository:
         values = data.model_dump()
         if values["unit_price"] is None:
             values["unit_price"] = gift.sale_price if gift.sale_price is not None else gift.price
-        return await self.save(OccurrenceGift(envelope_id=envelope_id, **values))
+        return await self.save(OccurrenceGift(envelope_id=envelope_id, **values)), gift
 
     async def person_lists(self, person_id, user_id):
         return (

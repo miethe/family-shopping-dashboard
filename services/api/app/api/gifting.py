@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.schemas.gifting import (
     Allowance,
     CaptureCreate,
@@ -21,7 +21,7 @@ from app.services.gifting import GiftingService
 router = APIRouter(prefix="/gifting", tags=["gifting"], dependencies=[Depends(get_current_user)])
 
 
-def service(session: AsyncSession = Depends(get_db)):
+def service(session: AsyncSession = Depends(get_gift_db)):
     return GiftingService(session)
 
 

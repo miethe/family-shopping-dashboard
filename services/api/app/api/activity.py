@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.schemas.activity import ActivityFeedResponse
 from app.services.activity_service import ActivityService
 
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/activity", tags=["activity"])
 async def get_activity_feed(
     limit: int = Query(default=10, ge=1, le=50, description="Number of events to return"),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> ActivityFeedResponse:
     """
     Get recent activity feed for the dashboard.
@@ -95,7 +95,7 @@ async def get_user_activity(
     user_id: int,
     limit: int = Query(default=10, ge=1, le=50, description="Number of events to return"),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> ActivityFeedResponse:
     """
     Get activity feed for a specific user.
@@ -145,7 +145,7 @@ async def get_entity_history(
     entity_type: str,
     entity_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> ActivityFeedResponse:
     """
     Get activity history for a specific entity.

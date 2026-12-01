@@ -339,6 +339,12 @@ public actor APIClient {
         try await request("/api/v1/activity", query: [URLQueryItem(name: "limit", value: String(limit))])
     }
 
+    public func uploadImageData(at path: String) async throws -> Data {
+        guard path.range(of: #"^/uploads/[A-Za-z0-9_-]+\.(jpg|jpeg|png|gif|webp|heic|heif)$"#,
+                         options: .regularExpression) != nil else { throw APIError.invalidPayload }
+        return try await send(path).body
+    }
+
     /// Read-only diagnostics preserve coding paths without exposing response contents.
     public func smokeRead<T: Decodable & Sendable>(_ path: String, as type: T.Type) async throws -> T {
         try await request(path, authenticated: path != "/health", diagnostic: true)

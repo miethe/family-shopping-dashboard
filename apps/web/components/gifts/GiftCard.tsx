@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import Image from 'next/image';
+import Image from '@/components/common/MediaImage';
 import { Card, Avatar, AvatarImage, AvatarFallback, getInitials, Check, Button } from '@/components/ui';
 import { StatusSelector } from '@/components/ui/status-selector';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
