@@ -24,7 +24,7 @@ describe('walkthrough defects', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
     fireEvent.click(screen.getByText('Assign Recipient'));
     const dialog = screen.getByRole('dialog', { name: 'Assign recipient' });
-    fireEvent.click(within(dialog).getByRole('button', { name: /Select recipient/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Select person' }));
     fireEvent.change(within(dialog).getByLabelText('Search persons'), { target: { value: 'Example' } });
     fireEvent.click(within(dialog).getByRole('option', { name: /Example Person/ }));
     expect(attach).toHaveBeenCalledWith([7]);
