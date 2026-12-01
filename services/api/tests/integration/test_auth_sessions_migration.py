@@ -37,7 +37,7 @@ def test_auth_sessions_migration_round_trip(tmp_path, monkeypatch):
         Base.metadata.create_all(
             engine,
             tables=[
-                table for table in Base.metadata.sorted_tables if table.name != "auth_sessions"
+                table for table in Base.metadata.sorted_tables if table.name not in {"auth_sessions", "person_bindings"}
             ],
         )
         with engine.begin() as connection:
@@ -55,7 +55,7 @@ def test_auth_sessions_migration_round_trip(tmp_path, monkeypatch):
         config = Config(str(API_DIR / "alembic.ini"))
         config.set_main_option("script_location", str(API_DIR / "alembic"))
         command.stamp(config, "b49_apple_subject")
-        command.upgrade(config, "head")
+        command.upgrade(config, "b91_auth_sessions")
         with engine.begin() as connection:
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version"))
@@ -95,7 +95,7 @@ def test_auth_sessions_migration_round_trip(tmp_path, monkeypatch):
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version")) == "b49_apple_subject"
             )
-        command.upgrade(config, "head")
+        command.upgrade(config, "b91_auth_sessions")
         with engine.begin() as connection:
             assert connection.scalar(text("SELECT COUNT(*) FROM auth_sessions")) == 0
             connection.execute(

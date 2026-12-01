@@ -143,12 +143,12 @@ const AvatarImage = React.forwardRef<
   React.ElementRef<typeof AvatarPrimitive.Image>,
   React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Image>
 >(({ className, alt, src, ...props }, ref) => {
-  const resolved = useMediaSource(src);
+  const resolved = useMediaSource(typeof src === 'string' ? src : undefined);
   return <AvatarPrimitive.Image
     ref={ref}
     className={cn('aspect-square h-full w-full object-cover', className)}
     alt={alt || ''}
-    src={resolved}
+    src={typeof src === 'string' ? resolved : src}
     {...props}
   />;
 });
