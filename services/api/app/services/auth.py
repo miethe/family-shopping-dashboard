@@ -7,6 +7,8 @@ from jose import JWTError, jwt
 
 from app.core.config import settings
 
+NATIVE_SESSION_CLAIM = "native_session"
+
 
 class AuthService:
     """
@@ -81,7 +83,12 @@ class AuthService:
             return False
 
     def create_access_token(
-        self, user_id: int, expires_delta: timedelta | None = None
+        self,
+        user_id: int,
+        expires_delta: timedelta | None = None,
+        *,
+        issued_at: datetime | None = None,
+        native_session: bool = False,
     ) -> str:
         """
         Create a JWT access token for a user.
@@ -90,6 +97,8 @@ class AuthService:
             user_id: ID of the user to create token for.
             expires_delta: Optional custom expiration time.
                           Defaults to 24 hours if not provided.
+            issued_at: Optional issuance time for deterministic native retries.
+            native_session: Mark access tokens issued by the native session flow.
 
         Returns:
             Encoded JWT token string.
@@ -115,7 +124,7 @@ class AuthService:
         if expires_delta is None:
             expires_delta = self.default_expiry
 
-        now = datetime.now(timezone.utc)
+        now = issued_at if issued_at is not None else datetime.now(timezone.utc)
         expire = now + expires_delta
 
         payload = {
@@ -123,15 +132,18 @@ class AuthService:
             "exp": expire,  # Expiration time
             "iat": now,  # Issued at time
         }
+        if native_session:
+            payload[NATIVE_SESSION_CLAIM] = True
 
         return jwt.encode(payload, self.secret_key, algorithm=self.algorithm)
 
-    def decode_token(self, token: str) -> int | None:
+    def decode_token(self, token: str, *, legacy_refresh: bool = False) -> int | None:
         """
         Decode and validate a JWT token, returning the user ID.
 
         Args:
             token: JWT token string to decode and validate.
+            legacy_refresh: Require an unmarked legacy bearer.
 
         Returns:
             User ID if token is valid, None if invalid or expired.
@@ -153,6 +165,8 @@ class AuthService:
         """
         try:
             payload = jwt.decode(token, self.secret_key, algorithms=[self.algorithm])
+            if legacy_refresh and NATIVE_SESSION_CLAIM in payload:
+                return None
             user_id_str: str | None = payload.get("sub")
 
             if user_id_str is None:

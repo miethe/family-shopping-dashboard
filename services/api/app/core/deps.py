@@ -1,13 +1,9 @@
 """FastAPI dependency injection functions."""
 
-from collections.abc import AsyncGenerator
-
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.database import get_db as _get_db
-from app.core.exceptions import UnauthorizedError
 from app.services.auth import AuthService
 
 # Re-export get_db for convenience
@@ -18,7 +14,7 @@ oauth2_scheme = HTTPBearer()
 
 
 async def get_current_user(
-    credentials: HTTPBearer = Depends(oauth2_scheme),
+    credentials: HTTPAuthorizationCredentials = Depends(oauth2_scheme),
 ) -> int:
     """
     FastAPI dependency that validates JWT token and returns current user ID.
@@ -27,7 +23,7 @@ async def get_current_user(
     AuthService, and returns the authenticated user's ID.
 
     Args:
-        credentials: HTTPBearer credentials containing the JWT token
+        credentials: Bearer credentials containing the JWT token
 
     Returns:
         User ID extracted from valid JWT token
@@ -48,10 +44,20 @@ async def get_current_user(
         authentication. It will automatically return a 401 error if the token
         is invalid or missing.
     """
-    auth_service = AuthService()
-    token = credentials.credentials
+    return _authenticated_user(credentials)
 
-    user_id = auth_service.decode_token(token)
+
+async def get_legacy_refresh_user(
+    credentials: HTTPAuthorizationCredentials = Depends(oauth2_scheme),
+) -> int:
+    """Authenticate the bearer for the legacy refresh endpoint."""
+    return _authenticated_user(credentials, legacy_refresh=True)
+
+
+def _authenticated_user(
+    credentials: HTTPAuthorizationCredentials, *, legacy_refresh: bool = False
+) -> int:
+    user_id = AuthService().decode_token(credentials.credentials, legacy_refresh=legacy_refresh)
 
     if user_id is None:
         raise HTTPException(
@@ -63,4 +69,4 @@ async def get_current_user(
     return user_id
 
 
-__all__ = ["get_db", "get_current_user", "oauth2_scheme"]
+__all__ = ["get_db", "get_current_user", "get_legacy_refresh_user", "oauth2_scheme"]
