@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.list_item import ListItem, ListItemStatus
+from app.repositories.gift_visibility import gift_is_visible, gift_parent_is_visible
 from app.repositories.list_item import ListItemRepository
 from app.schemas.gift import GiftSummary
 from app.schemas.list_item import (
@@ -16,7 +17,6 @@ from app.schemas.list_item import (
 )
 from app.schemas.ws import WSEvent
 from app.services.ws_manager import manager
-
 
 # Valid status transitions - allows flexible Kanban drag-and-drop
 VALID_TRANSITIONS: dict[ListItemStatus, set[ListItemStatus]] = {
@@ -81,6 +81,7 @@ class ListItemService:
         entity_id: int,
         payload: dict,
         user_id: int,
+        previous_viewers: set[int] | None = None,
     ) -> None:
         """
         Broadcast WebSocket event for list item changes.
@@ -115,7 +116,12 @@ class ListItemService:
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             },
         )
-        await manager.broadcast_event(event)
+        async def can_view(viewer: int) -> bool:
+            if previous_viewers is not None and viewer not in previous_viewers:
+                return False
+            return await gift_is_visible(self.session, int(payload["gift_id"]), viewer)
+
+        await manager.broadcast_event(event, can_view)
 
     async def create(
         self, data: ListItemCreate, user_id: int
@@ -157,6 +163,11 @@ class ListItemService:
             Gift can only appear once per list (enforced by database).
             Broadcasts ADDED event after successful creation.
         """
+        if not await gift_parent_is_visible(self.session, "gift", data.gift_id):
+            from app.core.exceptions import NotFoundError
+
+            raise NotFoundError()
+
         # Convert DTO to dict for repository
         create_data = data.model_dump()
 
@@ -532,6 +543,12 @@ class ListItemService:
         if item_to_delete is None:
             return False
 
+        # A list link can itself make a gift hidden. Check before removing it.
+        previous_viewers = {
+            viewer for viewer in manager.viewers(f"list:{item_to_delete.list_id}")
+            if await gift_is_visible(self.session, item_to_delete.gift_id, viewer)
+        }
+
         # Delete from database
         success = await self.repo.delete(item_id)
 
@@ -544,6 +561,7 @@ class ListItemService:
                 entity_id=item_id,
                 payload=response.model_dump(),
                 user_id=user_id,
+                previous_viewers=previous_viewers,
             )
 
         return success

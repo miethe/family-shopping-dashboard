@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import ForbiddenError
 from app.models.comment import CommentParentType
 from app.schemas.comment import CommentCreate, CommentResponse, CommentUpdate
@@ -23,7 +23,7 @@ async def list_comments(
     parent_type: CommentParentType = Query(..., alias="entity_type"),
     parent_id: int = Query(..., alias="entity_id"),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> list[CommentResponse]:
     service = CommentService(db)
     return await service.get_for_parent(
@@ -43,7 +43,7 @@ async def list_comments(
 async def create_comment(
     data: CommentCreate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> CommentResponse:
     service = CommentService(db)
     return await service.create(author_id=current_user_id, data=data)
@@ -60,7 +60,7 @@ async def update_comment(
     comment_id: int,
     data: CommentUpdate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> CommentResponse:
     service = CommentService(db)
     try:
@@ -91,7 +91,7 @@ async def update_comment(
 async def delete_comment(
     comment_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> None:
     service = CommentService(db)
     try:

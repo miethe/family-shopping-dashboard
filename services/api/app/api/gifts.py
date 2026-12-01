@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError
 from app.schemas.base import PaginatedResponse
 from app.schemas.gift import (
@@ -37,7 +37,7 @@ async def list_gifts(
     occasion_ids: list[int] | None = Query(None, description="Filter by occasion IDs (OR logic)"),
     sort: str = Query("recent", description="Sort order: 'recent' (default), 'price_asc', 'price_desc'"),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PaginatedResponse[GiftResponse]:
     """
     Get paginated and filtered list of gifts.
@@ -131,7 +131,7 @@ async def search_gifts(
     cursor: int | None = Query(None, description="Cursor for pagination (ID of last item)"),
     limit: int = Query(50, ge=1, le=100, description="Maximum items to return"),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PaginatedResponse[GiftResponse]:
     """
     Search gifts by name (legacy endpoint).
@@ -216,7 +216,7 @@ async def search_gifts(
 async def create_gift(
     data: GiftCreate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> GiftResponse:
     """
     Create a new gift.
@@ -276,7 +276,7 @@ async def create_gift(
 async def get_gift(
     gift_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> GiftResponse:
     """
     Get a gift by ID.
@@ -334,7 +334,7 @@ async def update_gift(
     gift_id: int,
     data: GiftUpdate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> GiftResponse:
     """
     Update an existing gift.
@@ -400,7 +400,7 @@ async def update_gift(
 async def delete_gift(
     gift_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """
     Delete a gift by ID.
@@ -448,7 +448,7 @@ async def delete_gift(
 async def get_gift_people(
     gift_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> list[int]:
     """
     Get all person IDs linked to a gift.
@@ -496,7 +496,7 @@ async def attach_people_to_gift(
     gift_id: int,
     data: GiftPeopleLink,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> list[int]:
     """
     Attach people to a gift (batch operation).
@@ -553,7 +553,7 @@ async def detach_person_from_gift(
     gift_id: int,
     person_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> list[int]:
     """
     Detach a person from a gift.
@@ -594,7 +594,7 @@ async def mark_gift_as_purchased(
     gift_id: int,
     data: MarkPurchasedRequest,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> GiftResponse:
     service = GiftService(db)
     updated = await service.mark_as_purchased(gift_id, data)
@@ -616,7 +616,7 @@ async def mark_gift_as_purchased(
 async def bulk_update_gifts(
     data: BulkGiftAction,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> BulkGiftResult:
     """
     Perform bulk action on multiple gifts.
@@ -682,7 +682,7 @@ async def bulk_update_gifts(
 async def get_gifts_by_linked_person(
     person_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> list[GiftResponse]:
     """
     Get all gifts directly linked to a specific person.

@@ -3,6 +3,8 @@ import SwiftUI
 
 extension EnvironmentValues {
     @Entry public var confettiTheme: ConfettiTheme = .everyday
+    @Entry public var confettiMediaClient: APIClient? = nil
+    @Entry public var confettiMediaOrigin: URL? = nil
 }
 
 extension View {
@@ -161,13 +163,7 @@ public struct ConfettiAvatar: View {
         let shape = RoundedRectangle(cornerRadius: size * 0.36)
         SwiftUI.Group {
             if let photoURL {
-                AsyncImage(url: photoURL) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        fallback
-                    }
-                }
+                ConfettiRemoteImage(url: photoURL) { fallback }
             } else {
                 fallback
             }

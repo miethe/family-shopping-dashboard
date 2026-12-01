@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
+import { usePersonBindings } from '@/hooks/usePersonBindings';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -15,6 +17,8 @@ interface ProtectedRouteProps {
 export function ProtectedRoute({ children }: ProtectedRouteProps) {
   const { isAuthenticated, loading } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
+  const { data } = usePersonBindings();
 
   useEffect(() => {
     if (!loading && !isAuthenticated) {
@@ -36,5 +40,14 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
     return null;
   }
 
-  return <>{children}</>;
+  return <>
+    {data?.viewer_person_id === null && pathname !== '/people/identity' && (
+      <div className="flex justify-center border-b px-4">
+        <Link href="/people/identity" className="inline-flex min-h-[44px] items-center font-semibold underline">
+          Tell Confetti who you are
+        </Link>
+      </div>
+    )}
+    {children}
+  </>;
 }

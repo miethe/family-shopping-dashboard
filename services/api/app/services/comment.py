@@ -2,9 +2,10 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ForbiddenError
+from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.comment import CommentParentType, CommentVisibility
 from app.repositories.comment import CommentRepository
+from app.repositories.gift_visibility import gift_parent_is_visible
 from app.schemas.comment import CommentCreate, CommentResponse, CommentUpdate
 
 
@@ -72,6 +73,9 @@ class CommentService:
             - Parent entity existence is NOT validated (polymorphic reference)
             - Frontend should ensure parent_id is valid before creating comment
         """
+        if not await gift_parent_is_visible(self.session, data.parent_type, data.parent_id):
+            raise NotFoundError()
+
         # Create comment in database
         comment = await self.repo.create(
             {

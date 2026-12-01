@@ -120,19 +120,15 @@ class GiftingService:
         return await self.occurrence(identifier, user_id)
 
     async def place(self, envelope_id, data, user_id):
-        row = await self.repo.place(envelope_id, data)
-        return next(
-            GiftCard(
-                id=gift.id,
-                name=gift.name,
-                url=gift.url,
-                price=item.unit_price,
-                placement_id=item.id,
-                quantity=item.quantity,
-                phase=item.phase,
-            )
-            for item, gift in await self.repo.placements(user_id)
-            if item.id == row.id
+        item, gift = await self.repo.place(envelope_id, data)
+        return GiftCard(
+            id=gift.id,
+            name=gift.name,
+            url=gift.url,
+            price=item.unit_price,
+            placement_id=item.id,
+            quantity=item.quantity,
+            phase=item.phase,
         )
 
     async def phase(self, identifier, data, user_id):

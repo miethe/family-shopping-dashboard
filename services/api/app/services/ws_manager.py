@@ -1,8 +1,10 @@
 """WebSocket connection manager for real-time updates."""
 
-from typing import Dict, Set
+from collections.abc import Awaitable, Callable
+
 from fastapi import WebSocket
-import json
+
+from app.services.auth import AuthService
 
 
 class ConnectionManager:
@@ -23,9 +25,11 @@ class ConnectionManager:
 
     def __init__(self):
         # topic -> set of websocket connections
-        self.connections: Dict[str, Set[WebSocket]] = {}
+        self.connections: dict[str, set[WebSocket]] = {}
         # websocket -> set of topics (for cleanup on disconnect)
-        self.subscriptions: Dict[WebSocket, Set[str]] = {}
+        self.subscriptions: dict[WebSocket, set[str]] = {}
+
+        self.tokens: dict[WebSocket, str] = {}
 
     async def connect(self, websocket: WebSocket, topic: str) -> None:
         """Accept connection and subscribe to topic."""
@@ -52,35 +56,43 @@ class ConnectionManager:
         if websocket in self.subscriptions:
             self.subscriptions[websocket].discard(topic)
 
+    def authenticate(self, websocket: WebSocket, token: str) -> None:
+        self.tokens[websocket] = token
+
+    def viewers(self, topic: str) -> set[int]:
+        return {
+            user_id for websocket in self.connections.get(topic, ())
+            if (user_id := self._viewer(websocket)) is not None
+        }
+
+    def _viewer(self, websocket: WebSocket) -> int | None:
+        token = self.tokens.get(websocket)
+        return AuthService().decode_token(token) if token else None
+
     def disconnect(self, websocket: WebSocket) -> None:
         """Remove websocket from all topics."""
+        self.tokens.pop(websocket, None)
         if websocket in self.subscriptions:
             topics = list(self.subscriptions[websocket])
             for topic in topics:
                 self.unsubscribe(websocket, topic)
             del self.subscriptions[websocket]
 
-    async def broadcast_to_topic(self, topic: str, message: dict) -> None:
-        """Broadcast message to all connections subscribed to topic."""
-        if topic not in self.connections:
-            return
-
-        dead_connections = []
-        for websocket in self.connections[topic]:
+    async def broadcast_event(
+        self, event, can_view: Callable[[int], Awaitable[bool]]
+    ) -> None:
+        """Send a gift-bearing event only to viewers authorized for that gift."""
+        message = event.model_dump(mode="json")
+        for websocket in tuple(self.connections.get(event.topic, ())):
+            viewer = self._viewer(websocket)
+            if viewer is None or not await can_view(viewer):
+                continue
+            if websocket not in self.connections.get(event.topic, ()):
+                continue
             try:
                 await websocket.send_json(message)
             except Exception:
-                dead_connections.append(websocket)
-
-        # Clean up dead connections
-        for websocket in dead_connections:
-            self.disconnect(websocket)
-
-    async def broadcast_event(self, event) -> None:
-        """Broadcast a WSEvent to its topic."""
-        # event has a topic attribute
-        await self.broadcast_to_topic(event.topic, event.model_dump())
+                self.disconnect(websocket)
 
 
-# Singleton instance
 manager = ConnectionManager()

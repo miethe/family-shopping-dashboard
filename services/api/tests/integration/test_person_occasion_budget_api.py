@@ -40,7 +40,7 @@ class TestGetPersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
     ) -> None:
         """Test getting budget for valid person-occasion link returns 200."""
         # Setup: Create person, occasion, and link them with budget
@@ -65,7 +65,7 @@ class TestGetPersonOccasionBudget:
         # Execute
         response = await client.get(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
         )
 
         # Assert
@@ -84,7 +84,7 @@ class TestGetPersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
     ) -> None:
         """Test getting budget when person-occasion link doesn't exist returns 404."""
         # Setup: Create person and occasion WITHOUT linking them
@@ -99,7 +99,7 @@ class TestGetPersonOccasionBudget:
         # Execute - person and occasion exist but not linked
         response = await client.get(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
         )
 
         # Assert
@@ -111,7 +111,7 @@ class TestGetPersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
         test_user: User,
     ) -> None:
         """Test that spending amounts are calculated correctly from gifts."""
@@ -175,7 +175,7 @@ class TestGetPersonOccasionBudget:
         # Execute
         response = await client.get(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
         )
 
         # Assert
@@ -191,7 +191,7 @@ class TestGetPersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
         test_user: User,
     ) -> None:
         """Test that progress percentage is calculated correctly (spent/budget * 100)."""
@@ -232,7 +232,7 @@ class TestGetPersonOccasionBudget:
         # Execute
         response = await client.get(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
         )
 
         # Assert
@@ -247,7 +247,7 @@ class TestGetPersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
     ) -> None:
         """Test that progress is None when no budget is set."""
         # Setup: Create link WITHOUT budget values
@@ -272,7 +272,7 @@ class TestGetPersonOccasionBudget:
         # Execute
         response = await client.get(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
         )
 
         # Assert
@@ -315,7 +315,7 @@ class TestUpdatePersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
     ) -> None:
         """Test updating budget returns 200 with updated values."""
         # Setup: Create person, occasion, and link them
@@ -340,7 +340,7 @@ class TestUpdatePersonOccasionBudget:
         # Execute - update both budgets
         response = await client.put(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
             json={
                 "recipient_budget_total": 200.00,
                 "purchaser_budget_total": 75.00,
@@ -362,7 +362,7 @@ class TestUpdatePersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
     ) -> None:
         """Test updating budget when person-occasion link doesn't exist returns 404."""
         # Setup: Create person and occasion WITHOUT linking them
@@ -377,7 +377,7 @@ class TestUpdatePersonOccasionBudget:
         # Execute - try to update budget for non-existent link
         response = await client.put(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
             json={
                 "recipient_budget_total": 200.00,
                 "purchaser_budget_total": 50.00,
@@ -393,7 +393,7 @@ class TestUpdatePersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
     ) -> None:
         """Test that None values are accepted (removes budget limit)."""
         # Setup: Create link with existing budgets
@@ -417,7 +417,7 @@ class TestUpdatePersonOccasionBudget:
         # Execute - set budgets to None (remove limits)
         response = await client.put(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
             json={
                 "recipient_budget_total": None,
                 "purchaser_budget_total": None,
@@ -439,7 +439,7 @@ class TestUpdatePersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
     ) -> None:
         """Test that zero is a valid budget value."""
         # Setup
@@ -461,7 +461,7 @@ class TestUpdatePersonOccasionBudget:
         # Execute - set budget to 0
         response = await client.put(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
             json={
                 "recipient_budget_total": 0.00,
                 "purchaser_budget_total": 0.00,
@@ -478,7 +478,7 @@ class TestUpdatePersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
     ) -> None:
         """Test that negative budget values are rejected (422 validation error)."""
         # Setup
@@ -500,7 +500,7 @@ class TestUpdatePersonOccasionBudget:
         # Execute - try to set negative budget
         response = await client.put(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
             json={
                 "recipient_budget_total": -100.00,
                 "purchaser_budget_total": 50.00,
@@ -541,7 +541,7 @@ class TestUpdatePersonOccasionBudget:
         self,
         client: AsyncClient,
         async_session: AsyncSession,
-        auth_headers: dict[str, str],
+        buyer_headers: dict[str, str],
     ) -> None:
         """Test that only updating one budget field works correctly."""
         # Setup
@@ -565,7 +565,7 @@ class TestUpdatePersonOccasionBudget:
         # Execute - update only recipient budget
         response = await client.put(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
             json={
                 "recipient_budget_total": 150.00,
             },
@@ -580,7 +580,7 @@ class TestUpdatePersonOccasionBudget:
         # Execute - update only purchaser budget
         response = await client.put(
             f"/api/v1/persons/{person.id}/occasions/{occasion.id}/budget",
-            headers=auth_headers,
+            headers=buyer_headers,
             json={
                 "purchaser_budget_total": 75.00,
             },

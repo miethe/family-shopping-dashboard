@@ -165,7 +165,7 @@ class GiftRepository(BaseRepository[Gift]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_with_relations(self, gift_id: int) -> Gift | None:
+    async def get_with_relations(self, gift_id: int, *, write_receipt: bool = False) -> Gift | None:
         """
         Get a gift with all relationships eager loaded.
 
@@ -184,7 +184,9 @@ class GiftRepository(BaseRepository[Gift]):
             )
             .where(self.model.id == gift_id)
         )
-        result = await self.session.execute(stmt)
+        result = await self.session.execute(
+            stmt.execution_options(gift_write_receipt=write_receipt)
+        )
         return result.scalar_one_or_none()
 
     async def get_with_list_items(self, gift_id: int) -> Gift | None:
@@ -915,7 +917,9 @@ class GiftRepository(BaseRepository[Gift]):
         await self.session.commit()
 
         # Re-fetch with explicit eager loading to avoid lazy load in async context
-        stmt = select(Gift).where(Gift.id == gift_id).options(
+        stmt = select(Gift).where(Gift.id == gift_id).execution_options(
+            gift_write_receipt=True
+        ).options(
             selectinload(Gift.people),
             selectinload(Gift.stores)
         )

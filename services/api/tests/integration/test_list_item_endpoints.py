@@ -11,7 +11,7 @@ from app.models.list_item import ListItem
 @pytest.mark.asyncio
 async def test_create_list_item(
     client: AsyncClient,
-    auth_headers: dict[str, str],
+    buyer_headers: dict[str, str],
     test_gift: Gift,
     test_list: List,
 ) -> None:
@@ -24,7 +24,7 @@ async def test_create_list_item(
 
     # Items are created through the nested list resource (POST /lists/{id}/items)
     response = await client.post(
-        f"/api/v1/lists/{test_list.id}/items", json=item_data, headers=auth_headers
+        f"/api/v1/lists/{test_list.id}/items", json=item_data, headers=buyer_headers
     )
 
     assert response.status_code == 201
@@ -36,11 +36,11 @@ async def test_create_list_item(
 
 @pytest.mark.asyncio
 async def test_get_list_items_for_list(
-    client: AsyncClient, auth_headers: dict[str, str], test_list_item: ListItem
+    client: AsyncClient, buyer_headers: dict[str, str], test_list_item: ListItem
 ) -> None:
     """Test getting all list items for a list."""
     response = await client.get(
-        f"/api/v1/lists/{test_list_item.list_id}/items", headers=auth_headers
+        f"/api/v1/lists/{test_list_item.list_id}/items", headers=buyer_headers
     )
 
     assert response.status_code == 200
@@ -51,7 +51,7 @@ async def test_get_list_items_for_list(
 
 @pytest.mark.asyncio
 async def test_update_list_item_status_valid_transition(
-    client: AsyncClient, auth_headers: dict[str, str], test_list_item: ListItem
+    client: AsyncClient, buyer_headers: dict[str, str], test_list_item: ListItem
 ) -> None:
     """Test valid status transition: IDEA → SELECTED."""
     update_data = {"status": "selected"}
@@ -59,7 +59,7 @@ async def test_update_list_item_status_valid_transition(
     response = await client.put(
         f"/api/v1/list-items/{test_list_item.id}/status",
         json=update_data,
-        headers=auth_headers,
+        headers=buyer_headers,
     )
 
     assert response.status_code == 200
@@ -69,13 +69,13 @@ async def test_update_list_item_status_valid_transition(
 
 @pytest.mark.asyncio
 async def test_update_list_item_status_skip_transition_allowed(
-    client: AsyncClient, auth_headers: dict[str, str], test_list_item: ListItem
+    client: AsyncClient, buyer_headers: dict[str, str], test_list_item: ListItem
 ) -> None:
     """Any-to-any transitions are allowed for the Kanban board (784b755)."""
     response = await client.put(
         f"/api/v1/list-items/{test_list_item.id}/status",
         json={"status": "purchased"},
-        headers=auth_headers,
+        headers=buyer_headers,
     )
 
     assert response.status_code == 200
@@ -84,13 +84,13 @@ async def test_update_list_item_status_skip_transition_allowed(
 
 @pytest.mark.asyncio
 async def test_update_list_item_status_unknown_status_rejected(
-    client: AsyncClient, auth_headers: dict[str, str], test_list_item: ListItem
+    client: AsyncClient, buyer_headers: dict[str, str], test_list_item: ListItem
 ) -> None:
     """A status outside the lifecycle is rejected by request validation."""
     response = await client.put(
         f"/api/v1/list-items/{test_list_item.id}/status",
         json={"status": "shipped"},
-        headers=auth_headers,
+        headers=buyer_headers,
     )
 
     assert response.status_code == 422
@@ -99,7 +99,7 @@ async def test_update_list_item_status_unknown_status_rejected(
 
 @pytest.mark.asyncio
 async def test_assign_list_item(
-    client: AsyncClient, auth_headers: dict[str, str], test_list_item: ListItem
+    client: AsyncClient, buyer_headers: dict[str, str], test_list_item: ListItem
 ) -> None:
     """Test assigning list item to a user."""
     assign_data = {"assigned_to_id": 1}
@@ -107,7 +107,7 @@ async def test_assign_list_item(
     response = await client.put(
         f"/api/v1/list-items/{test_list_item.id}/assign",
         json=assign_data,
-        headers=auth_headers,
+        headers=buyer_headers,
     )
 
     assert response.status_code == 200

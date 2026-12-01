@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError
 from app.schemas.base import PaginatedResponse
 from app.schemas.store import StoreCreate, StoreResponse, StoreUpdate
@@ -23,7 +23,7 @@ async def list_stores(
     cursor: int | None = Query(None, description="Cursor for pagination (ID of last item)"),
     limit: int = Query(50, ge=1, le=100, description="Maximum items to return"),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PaginatedResponse[StoreResponse]:
     """
     Get paginated list of stores.
@@ -78,7 +78,7 @@ async def search_stores(
     q: str = Query(..., min_length=1, description="Search query (minimum 1 character)"),
     limit: int = Query(20, ge=1, le=100, description="Maximum items to return"),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> list[StoreResponse]:
     """
     Search stores by name.
@@ -141,7 +141,7 @@ async def search_stores(
 async def create_store(
     data: StoreCreate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> StoreResponse:
     """
     Create a new store.
@@ -194,7 +194,7 @@ async def create_store(
 async def get_store(
     store_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> StoreResponse:
     """
     Get a store by ID.
@@ -248,7 +248,7 @@ async def update_store(
     store_id: int,
     data: StoreUpdate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> StoreResponse:
     """
     Update an existing store.
@@ -309,7 +309,7 @@ async def update_store(
 async def delete_store(
     store_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """
     Delete a store by ID.

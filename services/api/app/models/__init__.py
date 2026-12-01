@@ -14,6 +14,7 @@ from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
 from app.models.occasion import Occasion, OccasionType
 from app.models.person import Person, PersonOccasion
+from app.models.person_binding import PersonBinding
 from app.models.store import GiftStore, Store
 from app.models.tag import Tag, gift_tags
 from app.models.user import User
@@ -26,6 +27,7 @@ __all__ = [
     # Core entities
     "User",
     "Person",
+    "PersonBinding",
     "Occasion",
     "List",
     "Gift",

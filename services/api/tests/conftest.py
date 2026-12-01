@@ -414,3 +414,15 @@ def sample_comment_data() -> dict[str, Any]:
         "parent_type": "list_item",
         "parent_id": 1,
     }
+
+
+@pytest_asyncio.fixture
+async def buyer_headers(async_session: AsyncSession, test_user: User, auth_headers) -> dict[str, str]:
+    from app.models.person_binding import PersonBinding
+
+    person = Person(display_name="Synthetic buyer")
+    async_session.add(person)
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=test_user.id, person_id=person.id))
+    await async_session.commit()
+    return auth_headers

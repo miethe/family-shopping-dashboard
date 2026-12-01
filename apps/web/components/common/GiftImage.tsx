@@ -15,6 +15,7 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
+import { useMediaSource } from '@/hooks/useMediaSource';
 import { cn } from '@/lib/utils';
 
 interface GiftImageProps {
@@ -52,7 +53,8 @@ export function GiftImage({
   const [isLoading, setIsLoading] = useState(true);
 
   // Show fallback if no src or error occurred
-  if (!src || hasError) {
+  const resolved = useMediaSource(src);
+  if (!resolved || hasError) {
     return (
       <div
         className={cn(
@@ -80,7 +82,7 @@ export function GiftImage({
 
   return (
     <Image
-      src={src}
+      src={resolved}
       alt={alt}
       width={fill ? undefined : width ?? height ?? 400}
       height={fill ? undefined : height ?? width ?? 400}
@@ -88,7 +90,7 @@ export function GiftImage({
       sizes={sizes ?? (fill || (!width && !height) ? '100vw' : undefined)}
       priority={priority}
       className={cn(className, isLoading && 'opacity-0 transition-opacity duration-300')}
-      unoptimized={unoptimized}
+      unoptimized={unoptimized || resolved.startsWith('blob:')}
       draggable={draggable}
       onError={handleError}
       onLoad={handleLoad}

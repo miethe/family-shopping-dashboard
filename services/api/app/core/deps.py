@@ -1,7 +1,10 @@
 """FastAPI dependency injection functions."""
 
+from collections.abc import AsyncIterator
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db as _get_db
 from app.services.auth import AuthService
@@ -70,3 +73,17 @@ def _authenticated_user(
 
 
 __all__ = ["get_db", "get_current_user", "get_legacy_refresh_user", "oauth2_scheme"]
+
+
+async def get_gift_db(
+    user_id: int = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> AsyncIterator[AsyncSession]:
+    """Apply the authenticated viewer to every gift-bearing ORM read."""
+    from app.repositories.gift_visibility import scope_gift_reads
+
+    scope_gift_reads(session, user_id)
+    try:
+        yield session
+    finally:
+        session.info.pop("gift_viewer_id", None)

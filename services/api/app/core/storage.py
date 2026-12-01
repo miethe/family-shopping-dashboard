@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Tuple
 from uuid import uuid4
@@ -31,7 +32,7 @@ async def save_image_file(upload: UploadFile) -> Tuple[str, str]:
     Persist an uploaded image to the configured upload directory.
 
     Returns:
-        Tuple of (filename, public_url)
+        Tuple of (filename, authenticated_path)
     Raises:
         ValueError for invalid content type or size.
     """
@@ -52,16 +53,13 @@ async def save_image_file(upload: UploadFile) -> Tuple[str, str]:
     destination = upload_dir / filename
     destination.write_bytes(content)
 
-    public_url = _build_public_url(filename)
-    return filename, public_url
+    return filename, f"/uploads/{filename}"
 
 
-def _build_public_url(filename: str) -> str:
-    if settings.CDN_BASE_URL:
-        base = settings.CDN_BASE_URL.rstrip("/")
-        return f"{base}/uploads/{filename}"
-    if settings.PUBLIC_API_URL:
-        base = settings.PUBLIC_API_URL.rstrip("/")
-        return f"{base}/uploads/{filename}"
-    # Fallback to relative (only works if frontend proxies /uploads)
-    return f"/uploads/{filename}"
+def resolve_upload(filename: str) -> Path | None:
+    """Resolve a single image file inside the configured upload directory."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|gif|webp|heic|heif)", filename):
+        return None
+    root = Path(settings.UPLOAD_DIR).resolve()
+    path = (root / filename).resolve()
+    return path if path.parent == root and path.is_file() else None

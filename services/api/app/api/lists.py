@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError, ValidationError
 from app.schemas.base import PaginatedResponse
 from app.schemas.list import ListCreate, ListResponse, ListUpdate, ListWithItems
@@ -45,7 +45,7 @@ async def list_lists(
         description="Maximum number of items to return",
     ),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PaginatedResponse[ListResponse]:
     """
     Get paginated list of gift lists with optional filtering.
@@ -125,7 +125,7 @@ async def list_lists(
 async def create_list(
     data: ListCreate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> ListResponse:
     """
     Create a new gift list.
@@ -197,7 +197,7 @@ async def create_list(
 async def get_list(
     list_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> ListWithItems:
     """
     Get a single gift list by ID.
@@ -258,7 +258,7 @@ async def update_list(
     list_id: int,
     data: ListUpdate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> ListResponse:
     """
     Update a gift list.
@@ -334,7 +334,7 @@ async def update_list(
 async def delete_list(
     list_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """
     Delete a gift list.
@@ -381,7 +381,7 @@ async def delete_list(
 async def get_list_items(
     list_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> list[ListItemWithGift]:
     """
     Get all items in a gift list.
@@ -461,7 +461,7 @@ async def add_item_to_list(
     list_id: int,
     data: ListItemCreate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> ListItemResponse:
     """
     Add a gift to a list.

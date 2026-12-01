@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { getQueryClient } from '@/lib/query-client';
 import { useRouter } from 'next/navigation';
 import type { User, AuthState } from '../auth/types';
 import { getToken, storeToken, clearToken } from '../auth/storage';
@@ -72,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const response = await apiLogin({ email, password });
 
       // Store token
+      getQueryClient().clear();
       storeToken(response.token.access_token, response.token.expires_in);
 
       // Set user state
@@ -110,6 +112,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const response = await apiLogin({ email, password });
 
       // Store token
+      getQueryClient().clear();
       storeToken(response.token.access_token, response.token.expires_in);
 
       // Set user state
@@ -138,6 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    */
   const logout = useCallback(() => {
     clearToken();
+    getQueryClient().clear();
     setUser(null);
     setToken(null);
     setError(null);

@@ -12,7 +12,7 @@
 
 'use client';
 
-import Image from 'next/image';
+import Image from '@/components/common/MediaImage';
 import { Icon, IconNames } from '@/components/ui/icon';
 import { GiftTitleLink } from '@/components/common/GiftTitleLink';
 import { cn } from '@/lib/utils';

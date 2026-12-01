@@ -35,6 +35,7 @@ def mock_list_item_repo() -> AsyncMock:
 def list_item_service(mock_list_item_repo: AsyncMock) -> ListItemService:
     """Create ListItemService with mocked repository."""
     service = ListItemService(session=AsyncMock(spec=AsyncSession))
+    service.session.info = {}
     service.repo = mock_list_item_repo
     return service
 

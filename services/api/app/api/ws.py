@@ -94,6 +94,7 @@ async def websocket_endpoint(
     # Note: Connection is accepted without initial topic subscription
     # Clients must send "subscribe" message to subscribe to topics
     await websocket.accept()
+    manager.authenticate(websocket, token)
 
     try:
         while True:

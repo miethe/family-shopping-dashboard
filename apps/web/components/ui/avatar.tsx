@@ -3,6 +3,7 @@
 import * as React from 'react';
 import * as AvatarPrimitive from '@radix-ui/react-avatar';
 import { cva, type VariantProps } from 'class-variance-authority';
+import { useMediaSource } from '@/hooks/useMediaSource';
 import { cn } from '@/lib/utils';
 
 const avatarVariants = cva(
@@ -141,14 +142,16 @@ Avatar.displayName = AvatarPrimitive.Root.displayName;
 const AvatarImage = React.forwardRef<
   React.ElementRef<typeof AvatarPrimitive.Image>,
   React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Image>
->(({ className, alt, ...props }, ref) => (
-  <AvatarPrimitive.Image
+>(({ className, alt, src, ...props }, ref) => {
+  const resolved = useMediaSource(src);
+  return <AvatarPrimitive.Image
     ref={ref}
     className={cn('aspect-square h-full w-full object-cover', className)}
     alt={alt || ''}
+    src={resolved}
     {...props}
-  />
-));
+  />;
+});
 AvatarImage.displayName = AvatarPrimitive.Image.displayName;
 
 const AvatarFallback = React.forwardRef<

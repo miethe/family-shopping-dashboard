@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError
 from app.schemas.base import PaginatedResponse
 from app.schemas.person import (
@@ -35,7 +35,7 @@ async def list_persons(
         None, description="Filter by group ID (None for no filter)"
     ),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PaginatedResponse[PersonResponse]:
     """
     List all persons with cursor-based pagination and optional group filtering.
@@ -115,7 +115,7 @@ async def list_persons(
 async def create_person(
     data: PersonCreate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PersonResponse:
     """
     Create a new person (gift recipient).
@@ -180,7 +180,7 @@ async def create_person(
 async def get_person(
     person_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PersonResponse:
     """
     Get a person by ID.
@@ -244,7 +244,7 @@ async def update_person(
     person_id: int,
     data: PersonUpdate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PersonResponse:
     """
     Update a person's details.
@@ -317,7 +317,7 @@ async def update_person(
 async def delete_person(
     person_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """
     Delete a person by ID.
@@ -373,7 +373,7 @@ async def get_person_budget(
     person_id: int,
     occasion_id: int | None = Query(None, description="Filter by occasion ID"),
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PersonBudget:
     """
     Get gift budget totals for a person.
@@ -441,7 +441,7 @@ async def get_person_occasion_budget(
     person_id: int,
     occasion_id: int,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PersonOccasionBudgetResponse:
     """
     Get budget and spending progress for person-occasion pair.
@@ -479,7 +479,7 @@ async def update_person_occasion_budget(
     occasion_id: int,
     data: PersonOccasionBudgetUpdate,
     current_user_id: int = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_gift_db),
 ) -> PersonOccasionBudgetResponse:
     """
     Update budget for person-occasion pair.

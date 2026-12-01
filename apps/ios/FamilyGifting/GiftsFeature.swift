@@ -583,10 +583,7 @@ private struct GiftArtwork: View {
     var body: some View {
         let image = SwiftUI.Group {
             if let url {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image { image.resizable().scaledToFill() }
-                    else { fallback }
-                }
+                ConfettiRemoteImage(url: url) { fallback }
             } else {
                 fallback
             }

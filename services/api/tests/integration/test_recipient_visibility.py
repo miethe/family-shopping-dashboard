@@ -1,0 +1,280 @@
+"""Compare recipient-visible API and event output before and after a synthetic surprise."""
+
+from datetime import date
+from decimal import Decimal
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import true
+
+from app.core.config import settings
+from app.models.activity import ActivityLog
+from app.models.comment import Comment
+from app.models.entity_budget import EntityBudget
+from app.models.gift import Gift, GiftStatus
+from app.models.gift_person import GiftPerson, GiftPersonRole
+from app.models.list_item import ListItem
+from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
+from app.models.person import Person
+from app.models.user import User
+from app.repositories import gift_visibility
+from app.services.ws_manager import manager
+
+BASE = "/api/v1"
+TITLE = "Quartz sentinel telescope"
+IMAGE = "/uploads/9dc3c7f583104e43a826fbd003898c29.png"
+
+
+async def get_json(client, path, headers):
+    response = await client.get(f"{BASE}{path}", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def assert_same_snapshot(expected, actual):
+    for path in expected:
+        assert actual[path] == expected[path], f"Surprise changes {path}"
+
+
+@pytest.mark.asyncio
+async def test_paired_household_and_mutation(
+    client,
+    async_session,
+    auth_service,
+    auth_headers,
+    test_list,
+    test_person,
+    test_occasion,
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    recipient_headers = auth_headers
+    buyer = User(email="buyer@example.test", password_hash="unused")
+    async_session.add(buyer)
+    await async_session.flush()
+    buyer_token = auth_service.create_access_token(user_id=buyer.id)
+    buyer_headers = {"Authorization": f"Bearer {buyer_token}"}
+    recipient_token = recipient_headers["Authorization"].split(" ")[1]
+    buyer_person = Person(display_name="Synthetic buyer")
+    async_session.add(buyer_person)
+    await async_session.commit()
+    for person, headers in ((test_person, recipient_headers), (buyer_person, buyer_headers)):
+        assert (
+            await client.post(f"{BASE}/person-bindings/{person.id}", headers=headers)
+        ).status_code == 204
+
+    occurrence = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 25))
+    async_session.add(occurrence)
+    await async_session.flush()
+    envelope = RecipientEnvelope(occurrence_id=occurrence.id, person_id=test_person.id)
+    async_session.add(envelope)
+    await async_session.commit()
+
+    list_id, occasion_id, person_id = test_list.id, test_occasion.id, test_person.id
+    paths = [
+        "/gifts?limit=1",
+        f"/gifts?person_ids={person_id}",
+        f"/gifts?linked_person_ids={person_id}",
+        f"/gifts?purchaser_id={buyer_person.id}",
+        f"/gifts/linked-to-person/{person_id}",
+        "/gifts?search=Quartz",
+        "/gifts/search?q=Quartz",
+        "/lists",
+        f"/lists/{list_id}",
+        f"/lists/{list_id}/items",
+        f"/persons/{person_id}/budgets",
+        f"/persons/{buyer_person.id}/budgets",
+        f"/budgets/occasions/{occasion_id}/meter",
+        f"/budgets/occasions/{occasion_id}/warning",
+        f"/budgets/occasions/{occasion_id}/entities",
+        "/dashboard",
+        "/ideas/inbox",
+        "/gifting/occurrences",
+        f"/gifting/occurrences/{occurrence.id}",
+        f"/gifting/people/{person_id}",
+        "/gifting/ideas",
+        "/gifting/budgets?year=2026",
+        "/activity",
+        f"/activity/user/{buyer.id}",
+        "/activity/entity/gift/47",
+        "/comments?entity_type=gift&entity_id=47",
+        "/comments?entity_type=list_item&entity_id=58",
+    ]
+    before = {path: await get_json(client, path, recipient_headers) for path in paths}
+    gift_before = await client.get(f"{BASE}/gifts/47", headers=recipient_headers)
+    media_before = await client.get(IMAGE, headers=recipient_headers)
+
+    surprise = Gift(
+        id=47,
+        name=TITLE,
+        image_url=IMAGE,
+        notes="Telescope tracking number 6417",
+        price=Decimal("321.67"),
+        purchaser_id=buyer_person.id,
+        status=GiftStatus.PURCHASED,
+        purchase_date=date(2026, 12, 1),
+    )
+    async_session.add(surprise)
+    await async_session.flush()
+    async_session.add_all(
+        [
+            GiftPerson(gift_id=47, person_id=person_id, role=GiftPersonRole.RECIPIENT),
+            GiftPerson(gift_id=47, person_id=buyer_person.id, role=GiftPersonRole.CONTRIBUTOR),
+            OccurrenceGift(
+                envelope_id=envelope.id, gift_id=47, phase="bought", unit_price=surprise.price
+            ),
+            ActivityLog(
+                action="GIFT_ADDED",
+                actor_id=buyer.id,
+                entity_type="gift",
+                entity_id=47,
+                entity_name=TITLE,
+            ),
+            Comment(content=TITLE, author_id=buyer.id, parent_type="gift", parent_id=47),
+            ListItem(id=58, gift_id=47, list_id=list_id, price=surprise.price, status="selected"),
+            ActivityLog(
+                action="STATUS_CHANGED",
+                actor_id=buyer.id,
+                entity_type="list_item",
+                entity_id=58,
+                entity_name=TITLE,
+            ),
+            Comment(content=TITLE, author_id=buyer.id, parent_type="list_item", parent_id=58),
+            EntityBudget(
+                occasion_id=occasion_id,
+                entity_type="gift",
+                entity_id=47,
+                budget_amount=surprise.price,
+            ),
+        ]
+    )
+    await async_session.commit()
+    (tmp_path / IMAGE.split("/")[-1]).write_bytes(b"synthetic image")
+    (tmp_path / "avatar.png").write_bytes(b"synthetic avatar")
+
+    recipient_socket, buyer_socket = AsyncMock(), AsyncMock()
+    for socket, token in ((recipient_socket, recipient_token), (buyer_socket, buyer_token)):
+        manager.authenticate(socket, token)
+        manager.subscribe(socket, f"list:{list_id}")
+    try:
+        response = await client.put(
+            f"{BASE}/list-items/58/status", headers=buyer_headers, json={"status": "purchased"}
+        )
+        assert response.status_code == 200, response.text
+        buyer_socket.send_json.assert_awaited_once()
+        assert buyer_socket.send_json.await_args.args[0]["data"]["payload"]["gift_id"] == 47
+        recipient_socket.send_json.assert_not_awaited()
+    finally:
+        manager.disconnect(recipient_socket)
+        manager.disconnect(buyer_socket)
+
+    buyer_gift = await get_json(client, "/gifts/47", buyer_headers)
+    assert (buyer_gift["name"], buyer_gift["image_url"], buyer_gift["notes"]) == (
+        TITLE,
+        IMAGE,
+        surprise.notes,
+    )
+    assert (await client.get(IMAGE, headers=buyer_headers)).content == b"synthetic image"
+    assert (
+        await client.get("/uploads/avatar.png", headers=recipient_headers)
+    ).content == b"synthetic avatar"
+    assert (await client.get(IMAGE)).status_code in (401, 403)
+    assert (await get_json(client, "/activity", buyer_headers))["total"] == before["/activity"][
+        "total"
+    ] + 2
+    assert (
+        Decimal(
+            (await get_json(client, "/gifting/budgets?year=2026", buyer_headers))["events"][0][
+                "spent"
+            ]
+        )
+        == surprise.price
+    )
+
+    after = {path: await get_json(client, path, recipient_headers) for path in paths}
+    assert_same_snapshot(before, after)
+    gift_after = await client.get(f"{BASE}/gifts/47", headers=recipient_headers)
+    media_after = await client.get(IMAGE, headers=recipient_headers)
+    assert gift_before.status_code == gift_after.status_code == 404
+    assert gift_before.json()["error"]["message"] == gift_after.json()["error"]["message"]
+    assert media_before.status_code == media_after.status_code == 404
+    assert media_before.json() == media_after.json()
+
+    monkeypatch.setattr(gift_visibility, "visible_gift_predicate", lambda *_args, **_kwargs: true())
+    path = "/gifts?search=Quartz"
+    with pytest.raises(AssertionError, match="Surprise changes"):
+        assert_same_snapshot(
+            {path: before[path]}, {path: await get_json(client, path, recipient_headers)}
+        )
+
+
+@pytest.mark.asyncio
+async def test_claim_uniqueness_unbound_multi_recipient_and_undo(
+    client,
+    async_session,
+    auth_service,
+    auth_headers,
+    test_person,
+    test_list,
+):
+    other_person = Person(display_name="Synthetic second recipient")
+    other_user = User(email="another@example.test", password_hash="unused")
+    async_session.add_all([other_person, other_user])
+    await async_session.flush()
+    other_headers = {
+        "Authorization": f"Bearer {auth_service.create_access_token(user_id=other_user.id)}"
+    }
+
+    direct = Gift(name="Shared surprise")
+    listed = Gift(name="List-only surprise")
+    async_session.add_all([direct, listed])
+    await async_session.flush()
+    async_session.add_all(
+        [
+            GiftPerson(gift_id=direct.id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT),
+            GiftPerson(gift_id=direct.id, person_id=other_person.id, role=GiftPersonRole.RECIPIENT),
+            ListItem(gift_id=listed.id, list_id=test_list.id),
+        ]
+    )
+    await async_session.commit()
+    route = f"{BASE}/person-bindings"
+    first_id, other_id = test_person.id, other_person.id
+    other_user_id = other_user.id
+    direct_id, direct_name, listed_name = direct.id, direct.name, listed.name
+
+    async def visible_names(headers):
+        return {row["name"] for row in (await get_json(client, "/gifts", headers))["items"]}
+
+    assert await visible_names(auth_headers) == set()
+    assert (await client.post(f"{route}/{first_id}", headers=auth_headers)).status_code == 204
+    assert (await client.post(f"{route}/{first_id}", headers=other_headers)).status_code == 409
+    assert (await client.post(f"{route}/{other_id}", headers=auth_headers)).status_code == 409
+    assert (await client.post(f"{route}/{other_id}", headers=other_headers)).status_code == 204
+    assert await visible_names(auth_headers) == set()
+    assert await visible_names(other_headers) == {listed_name}
+
+    # A third, unbound account may see the surprises only after all recipients are claimed.
+    observer = User(email="observer@example.test", password_hash="unused")
+    async_session.add(observer)
+    await async_session.commit()
+    observer_headers = {
+        "Authorization": f"Bearer {auth_service.create_access_token(user_id=observer.id)}"
+    }
+    assert await visible_names(observer_headers) == {direct_name, listed_name}
+    assert (await client.delete(f"{route}/{first_id}", headers=other_headers)).status_code == 204
+    assert (await get_json(client, "/person-bindings", auth_headers))["viewer_person_id"] is None
+    assert await visible_names(observer_headers) == set()
+
+    direct = await async_session.get(Gift, direct_id)
+    direct.status = GiftStatus.RECEIVED
+    await async_session.commit()
+    assert await visible_names(auth_headers) == {direct_name}
+    audit = await get_json(client, "/activity", auth_headers)
+    assert {event["action"] for event in audit["events"]} == {"PERSON_CLAIMED", "PERSON_UNBOUND"}
+    assert (
+        next(event for event in audit["events"] if event["action"] == "PERSON_UNBOUND")["actor"][
+            "id"
+        ]
+        == other_user_id
+    )

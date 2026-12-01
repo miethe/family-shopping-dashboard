@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import Image from 'next/image';
+import Image from '@/components/common/MediaImage';
 import { usePersons } from '@/hooks/usePersons';
 import { useOccasions } from '@/hooks/useOccasions';
 import { useGroups, useCreateGroup } from '@/hooks/useGroups';
