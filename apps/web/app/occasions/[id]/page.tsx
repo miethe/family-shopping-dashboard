@@ -23,6 +23,7 @@ import { AddOccasionModal } from '@/components/occasions/AddOccasionModal';
 import { BudgetMeter, BudgetMeterSkeleton, BudgetWarningCard } from '@/components/budget';
 import { Card, CardContent } from '@/components/ui/card';
 import { useConfirmDialog, useToast } from '@/components/ui';
+import { formatDateCustom } from '@/lib/date-utils';
 
 interface OccasionDetailPageProps {
   params: Promise<{ id: string }>;
@@ -30,7 +31,7 @@ interface OccasionDetailPageProps {
 
 // Format date for page header subtitle
 function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString('en-US', {
+  return formatDateCustom(dateStr, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',

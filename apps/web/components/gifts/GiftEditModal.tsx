@@ -18,6 +18,7 @@ import { EntityModal } from '@/components/modals/EntityModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { GiftNotesField } from './GiftNotesField';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select } from '@/components/ui/select';
 import { StatusSelector } from '@/components/ui/status-selector';
@@ -299,16 +300,7 @@ export function GiftEditModal({
           disabled={isUpdating}
         />
 
-        {/* Notes Textarea (internal) */}
-        <Textarea
-          label="Where it is / notes"
-          placeholder="Private notes about this gift..."
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          rows={2}
-          helperText="Shared with your household, e.g. hidden in the hall closet"
-          disabled={isUpdating}
-        />
+        <GiftNotesField value={notes} onChange={setNotes} disabled={isUpdating} />
 
         {/* Priority */}
         <Select
