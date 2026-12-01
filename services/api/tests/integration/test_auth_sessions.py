@@ -411,8 +411,14 @@ async def test_uvicorn_access_formatter_still_works():
     assert "private-credential" not in formatted
 
 
-async def test_no_credentials_logged(client, mobile, async_session, caplog):
-    caplog.set_level(logging.DEBUG)
+async def test_no_credentials_logged(client, mobile, async_session, caplog, monkeypatch):
+    # Capture at the source even if another test changed propagation or root handlers.
+    for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi", "httpx"):
+        logger = logging.getLogger(name)
+        monkeypatch.setattr(logger, "handlers", [*logger.handlers, caplog.handler])
+        monkeypatch.setattr(logger, "propagate", False)
+        monkeypatch.setattr(logger, "disabled", False)
+        caplog.set_level(5, logger=name)
     login = await client.post(f"{AUTH}/login", json={**CREDENTIALS, "client": "ios"})
     assert login.status_code == 200
     signup = await client.post(
