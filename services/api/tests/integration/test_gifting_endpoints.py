@@ -38,7 +38,7 @@ async def test_allowances_phases_history_and_rollups(
     )
     assert response.status_code == 201, response.text
     placement = response.json()["placement_id"]
-    for phase in ["bought", "in_hand", "given", "considering", "given"]:
+    for phase in ["bought", "in_hand", "wrapped", "given", "considering", "given"]:
         assert (
             await client.patch(
                 f"{BASE}/gifts/{placement}", headers=buyer_headers, json={"phase": phase}
@@ -49,9 +49,9 @@ async def test_allowances_phases_history_and_rollups(
     assert data["envelopes"][0]["remaining_money"] == "-10.00"
     assert data["envelopes"][0]["remaining_count"] == -1
     assert data["phases"]["given"] == 3
-    assert (await client.get(f"{BASE}/occurrences/{following['id']}", headers=buyer_headers)).json()[
-        "spent"
-    ] == "0"
+    assert (
+        await client.get(f"{BASE}/occurrences/{following['id']}", headers=buyer_headers)
+    ).json()["spent"] == "0"
     rollup = (await client.get(f"{BASE}/budgets?year=2026", headers=buyer_headers)).json()
     assert rollup["spent"] == "60.00"
     assert len(rollup["events"][0]["occurrences"]) == 1

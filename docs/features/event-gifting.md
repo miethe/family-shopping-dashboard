@@ -16,10 +16,10 @@ or both. Blank means no cap; zero is a real zero allowance. Caps are guidance:
 negative remaining values show an overage and do not block saving a gift. Attach
 an existing person idea/wishlist item, or capture a new gift with the global +.
 Each gift can be moved directly between **Considering**, **Bought**, **In hand**,
-and **Given**, including backwards to correct mistakes or returns.
+**Wrapped**, and **Given**, including backwards to correct mistakes or returns.
 
 Considering contributes to planned totals but not spending or purchased counts.
-The other three phases contribute `unit price × quantity` to spending and quantity
+The other phases contribute `unit price × quantity` to spending and quantity
 to purchased counts. Unknown prices are excluded from money totals and flagged as
 incomplete. A zero price is known and included. Person allowances roll up through
 occurrence and event to the selected calendar year. Allocated means the sum of set
@@ -33,6 +33,20 @@ links open directly in another tab. The capture drawer saves once and opens Idea
 so a saved thought can be found in one consistent place after capture. Ideas
 includes saved wishlist items too; wishlists also remain on the selected person.
 
+## Present Closet
+
+Open **Present Closet** from a dated event plan on web or iOS. Use **Shelves** to
+browse by recipient or **Photo grid** to filter by person and state. Shelves start
+with recipients who are under 18 on the event date, based on their saved birthdates.
+A considering gift marked Selected in the catalog appears as **To buy**. In-hand
+gifts appear under **Bought** until their occurrence phase is set to **Wrapped**.
+
+Closet applies the same viewer visibility rules as the gift catalog before building
+shelves or totals. A shelf can be shown for an occasion-linked envelope, an envelope
+with an allowance or a visible gift, or the person linked to the viewing account.
+The viewer's shelf always omits its count and dollar totals, including from the
+overall Closet total. An unlinked account has no own shelf.
+
 ## API and storage
 
 All `/api/v1/gifting` routes use the existing bearer authentication, DTOs, service,
@@ -42,6 +56,7 @@ and repository layers. They have no web-session or estate-shell dependency.
 | --- | --- |
 | `GET/POST /occurrences` | Read history or create one dated occurrence |
 | `GET/PATCH /occurrences/{id}` | Read occurrence or close/reopen it |
+| `GET /occurrences/{id}/closet` | Read viewer-scoped shelves and visible gifts |
 | `PUT /occurrences/{id}/people/{person_id}` | Replace recipient money/count allowances; omitted caps clear |
 | `POST /envelopes/{id}/gifts` | Attach a catalog gift with quantity and optional unit price |
 | `PATCH /gifts/{placement_id}` | Change the occurrence-specific gift phase |
@@ -65,6 +80,9 @@ phase, with provenance back to the source list item; all original rows, prices,
 purchaser budgets, and statuses remain untouched. Lists without a known recipient
 remain in the existing list interface. Downgrade removes the new feature tables
 and their occurrence history; it leaves all legacy records intact.
+
+Migration `cf02_wrapped_phase` extends the occurrence phase check. Downgrading
+maps **Wrapped** to **In hand** before restoring the original check.
 
 ## Verification
 

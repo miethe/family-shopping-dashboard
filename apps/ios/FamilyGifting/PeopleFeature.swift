@@ -250,7 +250,7 @@ struct PersonAvatar: View {
     }
 }
 
-private struct StickerAvatar: View {
+struct StickerAvatar: View {
     let name: String
     let sticker: StickerImage?
     var photoURL: URL? = nil
@@ -1381,7 +1381,7 @@ private enum PersonPhotoError: LocalizedError {
 }
 
 @MainActor
-private func personPhotoURL(_ value: String?, model: AppModel) -> URL? {
+func personPhotoURL(_ value: String?, model: AppModel) -> URL? {
     guard !model.fixture, let value = value?.nonEmpty, let origin = URL(string: model.address),
           let url = URL(string: value, relativeTo: origin)?.absoluteURL,
           let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),

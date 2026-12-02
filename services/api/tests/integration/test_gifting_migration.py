@@ -52,5 +52,25 @@ async def test_migrate_existing_gifting_rows(
             await connection.execute(text("SELECT money_allowance FROM recipient_envelopes"))
         ).scalar() == 100
         assert (await connection.execute(text("SELECT COUNT(*) FROM list_items"))).scalar() == 1
+        wrapped_path = path.with_name("cf02_wrapped_phase.py")
+        wrapped_spec = importlib.util.spec_from_file_location("wrapped_migration", wrapped_path)
+        wrapped_migration = importlib.util.module_from_spec(wrapped_spec)
+        wrapped_spec.loader.exec_module(wrapped_migration)
+
+        def wrapped_up(sync):
+            monkeypatch.setattr(
+                wrapped_migration, "op", Operations(MigrationContext.configure(sync))
+            )
+            wrapped_migration.upgrade()
+
+        await connection.run_sync(wrapped_up)
+        await connection.execute(text("UPDATE occurrence_gifts SET phase = 'wrapped'"))
+        await connection.run_sync(lambda sync: wrapped_migration.downgrade())
+        restored = (
+            await connection.execute(
+                text("SELECT phase, quantity, unit_price FROM occurrence_gifts")
+            )
+        ).one()
+        assert tuple(restored) == ("in_hand", 2, 25)
         await connection.run_sync(lambda sync: migration.downgrade())
         assert (await connection.execute(text("SELECT COUNT(*) FROM list_items"))).scalar() == 1

@@ -1,6 +1,6 @@
 """All persistence for occurrence gifting; legacy catalog and lists remain reusable."""
 
-from sqlalchemy import or_, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +12,7 @@ from app.models.list_item import ListItem, ListItemStatus
 from app.models.occasion import Occasion
 from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person, PersonOccasion
+from app.models.person_binding import PersonBinding
 
 
 class GiftingRepository:
@@ -54,23 +55,64 @@ class GiftingRepository:
             )
         ).all()
 
-    async def placements(self, user_id: int):
+    async def closet_event(self, occurrence_id: int):
+        row = (
+            await self.session.execute(
+                select(Occurrence, Occasion.name)
+                .join(Occasion, Occasion.id == Occurrence.occasion_id)
+                .where(Occurrence.id == occurrence_id)
+            )
+        ).one_or_none()
+        if row is None:
+            raise NotFoundError(message="Occurrence not found")
+        return row
+
+    async def closet_recipients(self, occurrence: Occurrence, user_id: int):
+        own = exists().where(PersonBinding.user_id == user_id, PersonBinding.person_id == Person.id)
+        linked = exists().where(
+            PersonOccasion.occasion_id == occurrence.occasion_id,
+            PersonOccasion.person_id == Person.id,
+        )
         return (
             await self.session.execute(
-                select(OccurrenceGift, Gift)
-                .join(Gift, Gift.id == OccurrenceGift.gift_id)
-                .outerjoin(ListItem, ListItem.id == OccurrenceGift.source_list_item_id)
-                .outerjoin(List, List.id == ListItem.list_id)
-                .where(
-                    or_(
-                        List.id.is_(None),
-                        List.visibility != ListVisibility.private,
-                        List.user_id == user_id,
-                    )
+                select(
+                    Person,
+                    RecipientEnvelope.id,
+                    own,
+                    linked,
+                    RecipientEnvelope.money_allowance,
+                    RecipientEnvelope.count_allowance,
                 )
-                .order_by(OccurrenceGift.id)
+                .outerjoin(
+                    RecipientEnvelope,
+                    (RecipientEnvelope.person_id == Person.id)
+                    & (RecipientEnvelope.occurrence_id == occurrence.id),
+                )
+                .where(or_(own, RecipientEnvelope.id.is_not(None)))
             )
         ).all()
+
+    async def placements(self, user_id: int, *, occurrence_id: int | None = None):
+        # Gift and source list reads also inherit the session's slice-1 ORM criteria.
+        query = (
+            select(OccurrenceGift, Gift)
+            .join(Gift, Gift.id == OccurrenceGift.gift_id)
+            .outerjoin(ListItem, ListItem.id == OccurrenceGift.source_list_item_id)
+            .outerjoin(List, List.id == ListItem.list_id)
+            .where(
+                or_(
+                    List.id.is_(None),
+                    List.visibility != ListVisibility.private,
+                    List.user_id == user_id,
+                )
+            )
+            .order_by(OccurrenceGift.id)
+        )
+        if occurrence_id is not None:
+            query = query.join(
+                RecipientEnvelope, RecipientEnvelope.id == OccurrenceGift.envelope_id
+            ).where(RecipientEnvelope.occurrence_id == occurrence_id)
+        return (await self.session.execute(query)).all()
 
     async def create_occurrence(self, data):
         await self.require(Occasion, data.occasion_id)

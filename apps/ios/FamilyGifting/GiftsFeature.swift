@@ -862,7 +862,7 @@ private extension String {
     var nonempty: String? { isEmpty ? nil : self }
 }
 
-private func storeURL(_ value: String) -> URL? {
+func storeURL(_ value: String) -> URL? {
     guard let url = URL(string: value),
           let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
           let host = url.host(), !host.isEmpty, url.user() == nil, url.password() == nil else { return nil }
@@ -870,7 +870,7 @@ private func storeURL(_ value: String) -> URL? {
 }
 
 @MainActor
-private func giftImageURL(_ value: String?, model: AppModel) -> URL? {
+func giftImageURL(_ value: String?, model: AppModel) -> URL? {
     guard !model.fixture, let value,
           let origin = URL(string: model.address),
           let resolved = URL(string: value, relativeTo: origin)?.absoluteURL,

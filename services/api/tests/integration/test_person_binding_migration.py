@@ -44,7 +44,7 @@ def test_person_binding_migration_is_additive(tmp_path, monkeypatch):
         config = Config(str(API_DIR / "alembic.ini"))
         config.set_main_option("script_location", str(API_DIR / "alembic"))
         command.stamp(config, "b91_auth_sessions")
-        command.upgrade(config, "head")
+        command.upgrade(config, "cf01_person_bindings")
 
         with engine.connect() as connection:
             assert (

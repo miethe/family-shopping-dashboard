@@ -49,7 +49,18 @@ public actor FixtureTransport: HTTPTransport {
         let query = FixtureQuery(url)
         if let response = try mutation(request, fixtures: fixtures) { return response }
         if path == "/api/v1/gifting/occurrences" && method == "GET" { return try json(occurrenceRecords) }
-        if path.hasPrefix("/api/v1/gifting/occurrences/"), method == "GET", let id = Int(path.split(separator: "/").last ?? ""), let row = occurrenceRecords.first(where: { $0["id"] as? Int == id }) { return try json(row) }
+        if path.hasPrefix("/api/v1/gifting/occurrences/"), method == "GET" {
+            let segments = path.split(separator: "/")
+            if segments.count >= 5, let id = Int(segments[4]),
+               let row = occurrenceRecords.first(where: { $0["id"] as? Int == id }) {
+                if segments.count == 5 { return try json(row) }
+                if segments.count == 6, segments[5] == "closet" {
+                    return try json(["name": row["name"] ?? "Family day",
+                                     "date": row["date"] ?? "2026-12-25",
+                                     "shelves": []])
+                }
+            }
+        }
         switch (method, path) {
         case ("GET", "/api/v1/auth/me"):
             return try json(user)
@@ -235,7 +246,7 @@ public actor FixtureTransport: HTTPTransport {
         if path == "/api/v1/gifting/occurrences", method == "POST" {
             let occasionID = body["occasion_id"] as? Int ?? 0
             let occasion = records("occasions", in: fixtures).first { $0["id"] as? Int == occasionID }
-            let row: Object = ["id": occurrenceRecords.count + 1, "occasion_id": occasionID, "name": occasion?["name"] ?? "Family day", "date": body["date"] ?? "2026-12-25", "closed": false, "budget_total": body["budget_total"] ?? NSNull(), "spent": 0, "planned": 0, "purchased_count": 0, "unknown_prices": 0, "phases": ["considering": 0, "bought": 0, "in_hand": 0, "given": 0], "envelopes": []]
+            let row: Object = ["id": occurrenceRecords.count + 1, "occasion_id": occasionID, "name": occasion?["name"] ?? "Family day", "date": body["date"] ?? "2026-12-25", "closed": false, "budget_total": body["budget_total"] ?? NSNull(), "spent": 0, "planned": 0, "purchased_count": 0, "unknown_prices": 0, "phases": ["considering": 0, "bought": 0, "in_hand": 0, "wrapped": 0, "given": 0], "envelopes": []]
             occurrenceRecords.append(row); return try json(row, status: 201)
         }
         if path.hasPrefix("/api/v1/gifting/occurrences/"), method == "PATCH", let id = Int(parts.last ?? ""), let index = occurrenceRecords.firstIndex(where: { $0["id"] as? Int == id }) {

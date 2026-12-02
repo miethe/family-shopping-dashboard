@@ -1,11 +1,12 @@
 import { apiClient } from "./client";
 
-export const phases = ["considering", "bought", "in_hand", "given"] as const;
+export const phases = ["considering", "bought", "in_hand", "wrapped", "given"] as const;
 export type Phase = (typeof phases)[number];
 export const phaseLabel: Record<Phase, string> = {
   considering: "Considering",
   bought: "Bought",
   in_hand: "In hand",
+  wrapped: "Wrapped",
   given: "Given",
 };
 export interface GiftCardData {
@@ -22,7 +23,7 @@ export interface Totals {
   planned: string;
   purchased_count: number;
   unknown_prices: number;
-  phases: Record<Phase, number>;
+  phases: Record<Exclude<Phase, "wrapped">, number> & Partial<Record<"wrapped", number>>;
 }
 export interface Envelope extends Totals {
   id: number;
@@ -75,11 +76,35 @@ export interface Capture {
   occurrence_id?: number;
   kind: "ideas" | "wishlist";
 }
+export type ClosetState = "idea" | "to_buy" | "bought" | "wrapped" | "given";
+export interface ClosetGift {
+  id: number;
+  name: string;
+  url: string | null;
+  image_url: string | null;
+  price: string | null;
+  quantity: number;
+  state: ClosetState;
+}
+export interface ClosetShelf {
+  person_id: number;
+  person_name: string;
+  photo_url: string | null;
+  is_own: boolean;
+  gifts: ClosetGift[];
+}
+export interface ClosetData {
+  name: string;
+  date: string;
+  shelves: ClosetShelf[];
+}
+
 const base = "/gifting";
 export const giftingApi = {
   occurrences: () => apiClient.get<Occurrence[]>(`${base}/occurrences`),
   occurrence: (id: number) =>
     apiClient.get<Occurrence>(`${base}/occurrences/${id}`),
+  closet: (id: number) => apiClient.get<ClosetData>(`${base}/occurrences/${id}/closet`),
   create: (data: {
     occasion_id: number;
     date: string;

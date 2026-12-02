@@ -611,6 +611,148 @@
         "title": "CaptureCreate",
         "type": "object"
       },
+      "ClosetGift": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "idea",
+              "to_buy",
+              "bought",
+              "wrapped",
+              "given"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "image_url",
+          "price",
+          "quantity",
+          "state"
+        ],
+        "title": "ClosetGift",
+        "type": "object"
+      },
+      "ClosetShelf": {
+        "properties": {
+          "gifts": {
+            "items": {
+              "$ref": "#/components/schemas/ClosetGift"
+            },
+            "title": "Gifts",
+            "type": "array"
+          },
+          "is_own": {
+            "title": "Is Own",
+            "type": "boolean"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "person_name": {
+            "title": "Person Name",
+            "type": "string"
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url"
+          }
+        },
+        "required": [
+          "person_id",
+          "person_name",
+          "photo_url",
+          "is_own",
+          "gifts"
+        ],
+        "title": "ClosetShelf",
+        "type": "object"
+      },
+      "ClosetView": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "shelves": {
+            "items": {
+              "$ref": "#/components/schemas/ClosetShelf"
+            },
+            "title": "Shelves",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "date",
+          "shelves"
+        ],
+        "title": "ClosetView",
+        "type": "object"
+      },
       "CommentCreate": {
         "properties": {
           "content": {
@@ -1508,6 +1650,7 @@
               "considering",
               "bought",
               "in_hand",
+              "wrapped",
               "given"
             ],
             "title": "Phase",
@@ -3582,6 +3725,28 @@
             "title": "Id",
             "type": "integer"
           },
+          "refresh_expires_in": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Expires In"
+          },
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Token"
+          },
           "token": {
             "$ref": "#/components/schemas/TokenResponse"
           },
@@ -4372,6 +4537,57 @@
         "title": "PersonBudget",
         "type": "object"
       },
+      "PersonClaim": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "person_id",
+          "email"
+        ],
+        "title": "PersonClaim",
+        "type": "object"
+      },
+      "PersonClaims": {
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/PersonClaim"
+            },
+            "title": "Bindings",
+            "type": "array"
+          },
+          "viewer_person_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Person Id"
+          }
+        },
+        "required": [
+          "viewer_person_id",
+          "bindings"
+        ],
+        "title": "PersonClaims",
+        "type": "object"
+      },
       "PersonCreate": {
         "additionalProperties": false,
         "properties": {
@@ -5127,6 +5343,7 @@
               "considering",
               "bought",
               "in_hand",
+              "wrapped",
               "given"
             ],
             "title": "Phase",
@@ -5137,6 +5354,118 @@
           "phase"
         ],
         "title": "PlacementUpdate",
+        "type": "object"
+      },
+      "RegistrationResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "refresh_expires_in": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Expires In"
+          },
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Token"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "updated_at",
+          "id",
+          "email"
+        ],
+        "title": "RegistrationResponse",
+        "type": "object"
+      },
+      "SessionTokenRequest": {
+        "properties": {
+          "refresh_token": {
+            "format": "password",
+            "maxLength": 43,
+            "minLength": 43,
+            "title": "Refresh Token",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "refresh_token"
+        ],
+        "title": "SessionTokenRequest",
+        "type": "object"
+      },
+      "SessionTokenResponse": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "refresh_expires_in": {
+            "title": "Refresh Expires In",
+            "type": "integer"
+          },
+          "refresh_token": {
+            "title": "Refresh Token",
+            "type": "string"
+          },
+          "token_type": {
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_in",
+          "refresh_token",
+          "refresh_expires_in"
+        ],
+        "title": "SessionTokenResponse",
         "type": "object"
       },
       "SetBudgetRequest": {
@@ -5623,6 +5952,18 @@
       },
       "UserCreate": {
         "properties": {
+          "client": {
+            "anyOf": [
+              {
+                "const": "ios",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
           "email": {
             "maxLength": 320,
             "minLength": 3,
@@ -5645,6 +5986,18 @@
       },
       "UserLogin": {
         "properties": {
+          "client": {
+            "anyOf": [
+              {
+                "const": "ios",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
           "email": {
             "title": "Email",
             "type": "string"
@@ -6181,7 +6534,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserResponse"
+                  "$ref": "#/components/schemas/RegistrationResponse"
                 }
               }
             },
@@ -6199,6 +6552,100 @@
           }
         },
         "summary": "Register new user account",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/session/refresh": {
+      "post": {
+        "operationId": "refresh_session_api_v1_auth_session_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTokenResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Refresh Session",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/session/revoke": {
+      "post": {
+        "operationId": "revoke_session_api_v1_auth_session_revoke_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Revoke Session",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/sessions/revoke-all": {
+      "post": {
+        "operationId": "revoke_all_sessions_api_v1_auth_sessions_revoke_all_post",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke All Sessions",
         "tags": [
           "authentication"
         ]
@@ -7502,6 +7949,53 @@
           }
         ],
         "summary": "Close",
+        "tags": [
+          "gifting"
+        ]
+      }
+    },
+    "/api/v1/gifting/occurrences/{identifier}/closet": {
+      "get": {
+        "operationId": "closet_api_v1_gifting_occurrences__identifier__closet_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "title": "Identifier",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosetView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Closet",
         "tags": [
           "gifting"
         ]
@@ -9912,6 +10406,110 @@
         "summary": "Replace linked persons",
         "tags": [
           "occasions"
+        ]
+      }
+    },
+    "/api/v1/person-bindings": {
+      "get": {
+        "operationId": "list_bindings_api_v1_person_bindings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonClaims"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Bindings",
+        "tags": [
+          "person-bindings"
+        ]
+      }
+    },
+    "/api/v1/person-bindings/{person_id}": {
+      "delete": {
+        "operationId": "undo_claim_api_v1_person_bindings__person_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "title": "Person Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Undo Claim",
+        "tags": [
+          "person-bindings"
+        ]
+      },
+      "post": {
+        "operationId": "claim_person_api_v1_person_bindings__person_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "title": "Person Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Claim Person",
+        "tags": [
+          "person-bindings"
         ]
       }
     },

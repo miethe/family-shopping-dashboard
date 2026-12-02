@@ -759,6 +759,12 @@ struct NativeEventPlanView: View {
 
     @ViewBuilder private func planContent(_ event: EventPlan) -> some View {
         heading(event.name, date: event.date, closed: event.closed)
+        NavigationLink {
+            NativePresentCloset(model: model, eventID: event.id)
+        } label: {
+            Label("Present Closet", systemImage: "gift")
+        }
+        .buttonStyle(ConfettiButtonStyle(.primary))
         ConfettiCard(fill: ConfettiColor.lavender) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Budget").font(ConfettiFont.heading).accessibilityAddTraits(.isHeader)
@@ -838,28 +844,18 @@ struct NativeEventPlanView: View {
                 ForEach(Array(envelope.gifts.enumerated()), id: \.offset) { _, gift in
                     Divider()
                     Text(gift.quantity > 1 ? "\(gift.name) × \(gift.quantity)" : gift.name).font(ConfettiFont.body)
-                    ConfettiStatusPill(title: phaseTitle(gift.phase), tone: phaseTone(gift.phase))
+                    ConfettiStatusPill(title: gift.phase.title, tone: phaseTone(gift.phase))
                     if let price = gift.price { Text(money(price)).font(ConfettiFont.detail) }
                 }
             }
         }
     }
 
-    private func phaseTitle(_ phase: String) -> String {
+    private func phaseTone(_ phase: EventPlanPhase) -> ConfettiStatusTone {
         switch phase {
-        case "bought": "Bought"
-        case "in_hand": "In hand"
-        case "given": "Given"
-        case "considering": "Considering"
-        default: phase.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-    }
-
-    private func phaseTone(_ phase: String) -> ConfettiStatusTone {
-        switch phase {
-        case "bought": .purchased
-        case "in_hand", "given": .received
-        default: .idea
+        case .bought: .purchased
+        case .inHand, .wrapped, .given: .received
+        case .considering: .idea
         }
     }
 
@@ -924,7 +920,7 @@ private func resolvePlan(client: APIClient, occasionId: Int, date: CalendarDate,
     }
 }
 
-@MainActor private func eventError(_ error: Error, model: AppModel) -> String? {
+@MainActor func eventError(_ error: Error, model: AppModel) -> String? {
     if error is CancellationError { return nil }
     if let apiError = error as? APIError {
         if apiError == .sessionChanged { return nil }

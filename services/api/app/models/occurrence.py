@@ -50,7 +50,8 @@ class OccurrenceGift(BaseModel):
     __table_args__ = (
         UniqueConstraint("envelope_id", "gift_id", name="uq_envelope_gift"),
         CheckConstraint(
-            "phase IN ('considering', 'bought', 'in_hand', 'given')", name="ck_occurrence_phase"
+            "phase IN ('considering', 'bought', 'in_hand', 'wrapped', 'given')",
+            name="ck_occurrence_phase",
         ),
         CheckConstraint("quantity > 0", name="ck_occurrence_quantity"),
         CheckConstraint("unit_price >= 0", name="ck_occurrence_price"),

@@ -1,12 +1,19 @@
 """Allowance rules and DTO assembly. Null allowances mean unset; zero is a real cap."""
 
+from collections import defaultdict
+from datetime import date
 from decimal import Decimal
 
 from app.core.exceptions import ValidationError
+from app.models.gift import GiftStatus
 from app.models.occurrence import Occurrence, OccurrenceGift
 from app.models.person import Person
 from app.repositories.gifting import GiftingRepository
 from app.schemas.gifting import (
+    ClosetGift,
+    ClosetShelf,
+    ClosetState,
+    ClosetView,
     EnvelopeView,
     EventRollup,
     GiftCard,
@@ -25,6 +32,24 @@ def sum_totals(rows) -> Totals:
         for phase, count in row.phases.items():
             result.phases[phase] += count
     return result
+
+
+def closet_state(phase: str, status: GiftStatus) -> ClosetState:
+    if phase == "given":
+        return "given"
+    if phase == "wrapped":
+        return "wrapped"
+    if phase in ("bought", "in_hand"):
+        return "bought"
+    return "to_buy" if status == GiftStatus.SELECTED else "idea"
+
+
+def is_child(birthdate: date | None, event_date: date) -> bool:
+    if birthdate is None or birthdate > event_date:
+        return False
+    age = event_date.year - birthdate.year
+    age -= (event_date.month, event_date.day) < (birthdate.month, birthdate.day)
+    return age < 18
 
 
 class GiftingService:
@@ -105,6 +130,53 @@ class GiftingService:
         await self.repo.require(Occurrence, identifier)
         return next(row for row in await self.occurrences(user_id) if row.id == identifier)
 
+    async def closet(self, identifier: int, user_id: int) -> ClosetView:
+        occurrence, name = await self.repo.closet_event(identifier)
+        gifts_by_envelope: dict[int, list[ClosetGift]] = defaultdict(list)
+        for item, gift in await self.repo.placements(user_id, occurrence_id=identifier):
+            gifts_by_envelope[item.envelope_id].append(
+                ClosetGift(
+                    id=item.id,
+                    name=gift.name,
+                    url=gift.url,
+                    image_url=gift.image_url,
+                    price=item.unit_price,
+                    quantity=item.quantity,
+                    state=closet_state(item.phase, gift.status),
+                )
+            )
+
+        shelves = []
+        for person, envelope_id, own, linked, money, count in await self.repo.closet_recipients(
+            occurrence, user_id
+        ):
+            gifts = gifts_by_envelope.get(envelope_id, [])
+            # Capture can create a blank envelope as a side effect. An empty shelf
+            # needs evidence of participation independent of that capture.
+            if not (own or linked or money is not None or count is not None or gifts):
+                continue
+            shelves.append(
+                (
+                    (
+                        not is_child(person.birthdate, occurrence.date),
+                        person.display_name.casefold(),
+                        person.id,
+                    ),
+                    ClosetShelf(
+                        person_id=person.id,
+                        person_name=person.display_name,
+                        photo_url=person.photo_url,
+                        is_own=own,
+                        gifts=gifts,
+                    ),
+                )
+            )
+        return ClosetView(
+            name=name,
+            date=occurrence.date,
+            shelves=[shelf for _, shelf in sorted(shelves, key=lambda row: row[0])],
+        )
+
     async def create(self, data, user_id):
         row = await self.repo.create_occurrence(data)
         return await self.occurrence(row.id, user_id)
@@ -139,7 +211,7 @@ class GiftingService:
 
             raise NotFoundError()
         item = await self.repo.require(OccurrenceGift, identifier)
-        # All four phases are directly selectable, allowing corrections and returns.
+        # All phases are directly selectable, allowing corrections and returns.
         item.phase = data.phase
         await self.repo.save(item)
         return {"id": item.id, "phase": item.phase}
