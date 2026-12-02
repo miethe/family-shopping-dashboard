@@ -120,6 +120,7 @@ run_api() {
     -e "DATABASE_URL=postgresql+psycopg://gifting:${POSTGRES_PASSWORD}@postgres:5432/family_gifting" \
     -e "JWT_SECRET_KEY=${JWT_SECRET_KEY}" -e "CORS_ORIGINS=http://${LAN_BIND_IP}:${LAN_PORT}" \
     -e PUBLIC_API_URL= -e UPLOAD_DIR=/tmp/uploads \
+    -e "FAMILY_RECORD_INTERESTS_ENABLED=${FAMILY_RECORD_INTERESTS_ENABLED:-false}" \
     -e "APPLE_HOUSEHOLD_EMAILS=${APPLE_HOUSEHOLD_EMAILS:-}" -e "HOUSEHOLD_EMAILS=${HOUSEHOLD_EMAILS:-}" \
     -e UVICORN_HOST=127.0.0.1 -e FORWARDED_ALLOW_IPS=127.0.0.1 \
     -v "${UPVOL}:/tmp/uploads" "localhost/${POD}-api:current" >/dev/null
@@ -385,13 +386,55 @@ do_restore_test() {
   [ -n "$restored" ] || { echo "RESTORE FAILED" >&2; return 1; }
 }
 
+# A single revision is required: ambiguous or unreadable state must never trigger an image-only rollback.
+db_head() {
+  local head
+  head="$(pg psql -X -v ON_ERROR_STOP=1 -U gifting -d family_gifting -Atc 'SELECT version_num FROM alembic_version')" || return 1
+  [[ "$head" =~ ^[a-zA-Z0-9_]+$ ]] || return 1
+  printf '%s\n' "$head"
+}
+
+restore_redeploy_db() {
+  local dump="$1"
+  echo "Restoring pre-redeploy database dump"
+  # Disconnect all clients and replace the database so objects introduced by the failed migration disappear.
+  pg psql -X -v ON_ERROR_STOP=1 -U gifting -d postgres -c 'DROP DATABASE family_gifting WITH (FORCE)' >/dev/null &&
+    pg psql -X -v ON_ERROR_STOP=1 -U gifting -d postgres -c 'CREATE DATABASE family_gifting' >/dev/null &&
+    podman exec -i "${POD}-postgres" pg_restore --exit-on-error --no-owner -U gifting -d family_gifting < "$dump"
+}
+
+rollback_database() {
+  local old_head="$1" dump="$2" current_head
+  if current_head="$(db_head)" && [ "$current_head" = "$old_head" ]; then
+    echo "Database head unchanged: $old_head"
+    return 0
+  fi
+  echo "Database head moved or could not be read; downgrading to $old_head with new image"
+  if spawn_podman run --rm --pod "$POD" --entrypoint alembic \
+    -e "DATABASE_URL=postgresql+psycopg://gifting:${POSTGRES_PASSWORD}@postgres:5432/family_gifting" \
+    "localhost/${POD}-api:current" downgrade "$old_head" &&
+    current_head="$(db_head)" && [ "$current_head" = "$old_head" ]; then
+    echo "Database downgrade complete: $old_head"
+    return 0
+  fi
+  echo "Database downgrade failed; restoring backup" >&2
+  if restore_redeploy_db "$dump" && current_head="$(db_head)" && [ "$current_head" = "$old_head" ]; then
+    echo "Database restore complete: $old_head"
+    return 0
+  fi
+  echo "ERROR: database downgrade and backup restore failed; old images were not restarted; backup: $dump" >&2
+  return 1
+}
+
 do_redeploy() {
-  local sha="${1:?usage: redeploy <git-sha>}" bk old_api old_web old_sha old_nginx
+  local sha="${1:?usage: redeploy <git-sha>}" bk old_api old_web old_sha old_nginx old_head
   warn_service
   load_env
   bk="$(do_backup "pre-redeploy-${sha:0:12}")" || { echo "pre-redeploy backup failed; containers untouched" >&2; exit 1; }
   validate_dump "$bk" || { echo "pre-redeploy backup invalid; containers untouched" >&2; exit 1; }
   echo "pre-redeploy backup: $bk"
+  old_head="$(db_head)" || { echo "cannot determine a single live database head; containers untouched" >&2; exit 1; }
+  echo "pre-redeploy alembic head: $old_head"
   old_api="$(podman image inspect --format '{{.Id}}' "localhost/${POD}-api:current")" || exit 1
   old_web="$(podman image inspect --format '{{.Id}}' "localhost/${POD}-web:current")" || exit 1
   old_sha="$(cat "$ROOT/DEPLOYED_SHA")" || { echo "missing deployed SHA" >&2; exit 1; }
@@ -417,7 +460,13 @@ do_redeploy() {
       return 2
     fi
   fi
-  echo "deployment failed; restoring previous images; database is not automatically restored" >&2
+  echo "deployment failed; stopping new containers before database rollback" >&2
+  if ! podman rm -f --ignore "${POD}-api" "${POD}-web" >/dev/null 2>&1; then
+    echo "ERROR: cannot stop new containers; database rollback aborted; backup: $bk" >&2
+    exit 3
+  fi
+  rollback_database "$old_head" "$bk" || exit 3
+  echo "Restoring previous images and restarting containers" >&2
   if printf '%s' "${old_nginx% .}" > "$ROOT/nginx.conf" &&
      podman tag "$old_api" "localhost/${POD}-api:current" &&
      podman tag "$old_web" "localhost/${POD}-web:current" &&
@@ -436,7 +485,7 @@ do_redeploy() {
     fi
   fi
   rm -f "$ROOT/DEPLOYED_SHA.pending"
-  echo "ROLLBACK UNHEALTHY; pre-redeploy backup: $bk; database not automatically restored" >&2
+  echo "ROLLBACK UNHEALTHY; pre-redeploy backup: $bk" >&2
   exit 3
 }
 
