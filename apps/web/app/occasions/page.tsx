@@ -31,6 +31,7 @@ export default function OccasionsPage() {
     <div className="space-y-6">
       {/* Page Header */}
       <PageHeader
+        confetti
         title="Occasions"
         subtitle="Holidays, birthdays, and special events"
         actions={

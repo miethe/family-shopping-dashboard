@@ -418,3 +418,30 @@
   .hero p { font-size: 0.95rem; max-width: 72%; }
   .sprig { font-size: 36px; right: 16px; bottom: 10px; }
 }
+
+/* Keeps the shared utility header's navigation and actions in place. */
+.sectionHeader {
+  background: rgb(var(--accent-soft));
+  border: 1px solid rgb(var(--line));
+  border-radius: 24px;
+  color: rgb(var(--ink));
+}
+.sectionHeader h1 {
+  font: 700 clamp(1.75rem, 4vw, 2.65rem) / 1.12 var(--font-family-display);
+  letter-spacing: -0.035em;
+  color: rgb(var(--accent));
+  overflow-wrap: anywhere;
+}
+
+.authHero.hero {
+  margin-bottom: 0;
+}
+
+.allowanceWarning {
+  margin: 8px 0;
+  padding: 12px;
+  font-size: .875rem;
+  color: rgb(var(--ochre));
+  background: rgb(var(--selected));
+  border-radius: 12px;
+}

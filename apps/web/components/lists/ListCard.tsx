@@ -66,7 +66,7 @@ export function ListCard({ list, ownerName, ownerAvatar }: ListCardProps) {
         onClick={() => openModal(String(list.id))}
         className="w-full text-left group"
       >
-        <div className="bg-white rounded-[2rem] p-6 shadow-sm hover:shadow-lg transition-all cursor-pointer border border-transparent hover:border-salmon/20">
+        <div className="bg-surface-primary rounded-xlarge p-6 transition-all cursor-pointer border border-[rgb(var(--line))] hover:border-primary-600">
           {/* Top row: Icon and Owner Badge */}
           <div className="flex justify-between items-start mb-4">
             {/* List Type Icon */}
@@ -93,7 +93,7 @@ export function ListCard({ list, ownerName, ownerAvatar }: ListCardProps) {
           </div>
 
           {/* List Title and Item Count */}
-          <h3 className="text-lg font-bold text-gray-800 mb-1 group-hover:text-salmon transition-colors">
+          <h3 className="font-display text-lg font-bold text-[rgb(var(--ink))] mb-1 group-hover:text-primary-600 transition-colors">
             {list.name}
           </h3>
           <p className="text-gray-500 text-sm font-medium mb-6">

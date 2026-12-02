@@ -1,6 +1,6 @@
 """All persistence for occurrence gifting; legacy catalog and lists remain reusable."""
 
-from sqlalchemy import delete, exists, or_, select
+from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,7 @@ from app.models.occurrence import (
 )
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
+from app.repositories.placement_status import STATUS_BY_PHASE, placement_source_visible, synced_metadata
 
 
 class GiftingRepository:
@@ -157,26 +158,25 @@ class GiftingRepository:
                 "CONFLICT", "This group name is already used in the event", 409
             ) from None
 
-    async def placements(self, user_id: int, *, occurrence_id: int | None = None):
-        # Gift and source list reads also inherit the session's slice-1 ORM criteria.
+    async def placements(
+        self, user_id: int, *, occurrence_id: int | None = None,
+        placement_id: int | None = None, lock: bool = False,
+    ):
+        # Gift reads inherit the session's slice-1 ORM criteria.
         query = (
             select(OccurrenceGift, Gift)
             .join(Gift, Gift.id == OccurrenceGift.gift_id)
-            .outerjoin(ListItem, ListItem.id == OccurrenceGift.source_list_item_id)
-            .outerjoin(List, List.id == ListItem.list_id)
-            .where(
-                or_(
-                    List.id.is_(None),
-                    List.visibility != ListVisibility.private,
-                    List.user_id == user_id,
-                )
-            )
+            .where(placement_source_visible(user_id))
             .order_by(OccurrenceGift.id)
         )
         if occurrence_id is not None:
             query = query.join(
                 RecipientEnvelope, RecipientEnvelope.id == OccurrenceGift.envelope_id
             ).where(RecipientEnvelope.occurrence_id == occurrence_id)
+        if placement_id is not None:
+            query = query.where(OccurrenceGift.id == placement_id)
+        if lock:
+            query = query.with_for_update(of=OccurrenceGift).execution_options(populate_existing=True)
         return (await self.session.execute(query)).all()
 
     async def create_occurrence(self, data):
@@ -227,7 +227,8 @@ class GiftingRepository:
 
     async def lock_gift(self, identifier: int):
         gift = await self.session.scalar(
-            select(Gift).where(Gift.id == identifier).with_for_update()
+            select(Gift).where(Gift.id == identifier)
+            .with_for_update().execution_options(populate_existing=True)
         )
         if gift is None:
             raise NotFoundError(message="Gift not found")
@@ -287,10 +288,27 @@ class GiftingRepository:
         await self.session.commit()
         return removed is not None
 
-    async def lock_placement(self, identifier: int):
-        return await self.session.scalar(
-            select(OccurrenceGift).where(OccurrenceGift.id == identifier).with_for_update()
+    async def set_phase(self, placement_id: int, phase: str, user_id: int):
+        rows = await self.placements(user_id, placement_id=placement_id)
+        if not rows:
+            raise NotFoundError()
+        _, gift = rows[0]
+        # Serialize both catalog and phase writes on the gift first.
+        gift = await self.lock_gift(gift.id)
+        rows = await self.placements(user_id, placement_id=placement_id, lock=True)
+        if not rows:
+            raise NotFoundError()
+        item, _ = rows[0]
+        item.phase = phase
+        await self.session.execute(
+            update(Gift).where(Gift.id == gift.id).values(
+                status=STATUS_BY_PHASE[phase],
+                extra_data=synced_metadata(gift),
+                # A hidden placement must not change visible catalog timestamps.
+                updated_at=Gift.updated_at,
+            )
         )
+        return await self.save(item)
 
     async def person_lists(self, person_id, user_id):
         return (

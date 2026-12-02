@@ -173,3 +173,100 @@ async def test_private_wishlist_hidden_from_other_user(
     await async_session.commit()
     person = (await client.get(f"{BASE}/people/{test_person.id}", headers=buyer_headers)).json()
     assert person["wishlist"] == []
+
+
+@pytest.mark.asyncio
+async def test_catalog_status_uses_visible_phases_and_writes_through(
+    client, buyer_headers, test_occasion, test_person, test_gift, async_session
+):
+    gift_path = f"/api/v1/gifts/{test_gift.id}"
+
+    async def place(event):
+        response = await client.put(
+            f"{BASE}/occurrences/{event['id']}/people/{test_person.id}",
+            headers=buyer_headers, json={},
+        )
+        envelope = response.json()["envelopes"][0]
+        response = await client.post(
+            f"{BASE}/envelopes/{envelope['id']}/gifts",
+            headers=buyer_headers, json={"gift_id": test_gift.id},
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["placement_id"]
+
+    assert (await client.get(gift_path, headers=buyer_headers)).json()["status"] == "idea"
+    current = await occurrence(client, buyer_headers, test_occasion.id)
+    placement = await place(current)
+    result = (await client.get(gift_path, headers=buyer_headers)).json()
+    assert result["status"] == "selected"
+    assert [event["id"] for event in result["status_holidays"]] == [current["id"]]
+    await async_session.refresh(test_gift)
+    assert test_gift.status.value == "idea"  # The initial disagreement heals on read.
+
+    for status, expected_phase in [("purchased", "bought"), ("received", "in_hand"), ("selected", "considering")]:
+        result = await client.patch(gift_path, headers=buyer_headers, json={"status": status})
+        assert result.status_code == 200, result.text
+        plan = (await client.get(f"{BASE}/occurrences/{current['id']}", headers=buyer_headers)).json()
+        assert plan["envelopes"][0]["gifts"][0]["phase"] == expected_phase
+
+    for phase, expected in [("wrapped", "received"), ("given", "received"), ("bought", "purchased")]:
+        changed = await client.patch(f"{BASE}/gifts/{placement}", headers=buyer_headers, json={"phase": phase})
+        assert changed.status_code == 200, changed.text
+        await async_session.refresh(test_gift)
+        assert test_gift.status.value == expected
+        assert (await client.get(gift_path, headers=buyer_headers)).json()["status"] == expected
+
+    following = await occurrence(client, buyer_headers, test_occasion.id, "2027-12-25")
+    await place(following)
+    result = (await client.get(gift_path, headers=buyer_headers)).json()
+    assert result["status"] == "purchased"
+    assert [event["id"] for event in result["status_holidays"]] == [current["id"], following["id"]]
+    refused = await client.patch(gift_path, headers=buyer_headers, json={"status": "received"})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["message"] == "Set this in each holiday"
+    assert (await client.get(gift_path, headers=buyer_headers)).json() == result
+    selected = await client.get("/api/v1/gifts?statuses=selected", headers=buyer_headers)
+    purchased = await client.get("/api/v1/gifts?statuses=purchased", headers=buyer_headers)
+    assert selected.status_code == purchased.status_code == 200
+    assert test_gift.id not in {gift["id"] for gift in selected.json()["items"]}
+    assert test_gift.id in {gift["id"] for gift in purchased.json()["items"]}
+
+
+@pytest.mark.asyncio
+async def test_event_warnings_count_only_visible_envelopes_and_gifts(
+    client, buyer_headers, test_occasion, test_person, test_gift, async_session
+):
+    from app.models.person import Person
+    from app.models.person_binding import PersonBinding
+    from sqlalchemy import select
+
+    own = await async_session.scalar(select(PersonBinding.person_id))
+    second = Person(display_name="Synthetic second recipient")
+    async_session.add(second)
+    await async_session.commit()
+    current = await occurrence(client, buyer_headers, test_occasion.id)
+    path = f"{BASE}/occurrences/{current['id']}"
+    for person, allowance in [(own, "999.00"), (test_person.id, "90.00"), (second.id, "80.00")]:
+        result = await client.put(
+            f"{path}/people/{person}", headers=buyer_headers, json={"money_allowance": allowance}
+        )
+        assert result.status_code == 200, result.text
+    plan = result.json()
+    assert plan["allocated"] == "170.00"
+    assert plan["allowance_over_budget"] == "70.00"
+    assert plan["people_without_bought_gifts"] == 2
+    envelope = next(e for e in plan["envelopes"] if e["person_id"] == test_person.id)
+    placement = await client.post(
+        f"{BASE}/envelopes/{envelope['id']}/gifts", headers=buyer_headers,
+        json={"gift_id": test_gift.id, "quantity": 3},
+    )
+    assert placement.status_code == 201, placement.text
+    plan = (await client.get(path, headers=buyer_headers)).json()
+    assert (plan["gifts_not_given"], plan["people_without_bought_gifts"]) == (3, 2)
+    await client.patch(
+        f"{BASE}/gifts/{placement.json()['placement_id']}", headers=buyer_headers,
+        json={"phase": "wrapped"},
+    )
+    closed = (await client.patch(path, headers=buyer_headers, json={"closed": True})).json()
+    assert closed["closed"]
+    assert (closed["gifts_not_given"], closed["people_without_bought_gifts"]) == (3, 1)

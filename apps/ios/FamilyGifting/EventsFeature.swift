@@ -728,6 +728,7 @@ struct NativeEventPlanView: View {
     @State private var legacyBudget: BudgetMeter?
     @State private var error: String?
     @State private var busy = false
+    @State private var showCloseConfirmation = false
 
     var body: some View {
         ScrollView {
@@ -793,6 +794,10 @@ struct NativeEventPlanView: View {
                     Text("No budget set").font(ConfettiFont.detail)
                 }
                 Text("\(money(event.planned)) planned").font(ConfettiFont.detail)
+                if let excess = event.allowanceOverBudget, let limit = event.budgetTotal {
+                    Label("Allowances are \(money(excess)) over the \(money(limit)) budget", systemImage: "exclamationmark.triangle")
+                        .font(ConfettiFont.body)
+                }
                 if event.unknownPrices > 0 {
                     Text("Prices missing for \(event.unknownPrices) gifts").font(ConfettiFont.detail)
                 }
@@ -805,9 +810,23 @@ struct NativeEventPlanView: View {
             }
         }
         ForEach(event.envelopes) { envelope in recipient(envelope) }
-        Button(event.closed ? "Reopen event" : "Close event") { Task { await toggleClosed(event) } }
-            .buttonStyle(ConfettiButtonStyle(.secondary))
-            .disabled(busy)
+        let gifts = event.giftsNotGiven ?? 0
+        let people = event.peopleWithoutBoughtGifts ?? 0
+        Button(event.closed ? "Reopen event" : "Close event") {
+            if !event.closed && (gifts > 0 || people > 0) {
+                showCloseConfirmation = true
+            } else {
+                Task { await toggleClosed(event) }
+            }
+        }
+        .buttonStyle(ConfettiButtonStyle(.secondary))
+        .disabled(busy)
+        .alert("Close this event?", isPresented: $showCloseConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Close event") { Task { await toggleClosed(event) } }
+        } message: {
+            Text("\(gifts) \(gifts == 1 ? "gift" : "gifts") not given yet, \(people) \(people == 1 ? "person" : "people") with nothing bought.")
+        }
     }
 
     @ViewBuilder private func legacyContent(_ event: Occasion, date: CalendarDate) -> some View {

@@ -3,6 +3,7 @@
 import { useState, FormEvent } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/hooks/useAuth';
+import { Hero, styles } from '@/components/gifting/shared';
 import { Button } from '@/components/ui/button';
 
 export default function LoginPage() {
@@ -43,21 +44,19 @@ export default function LoginPage() {
   const displayError = validationError || error;
 
   const fieldClass =
-    'w-full px-4 py-3 bg-white border border-[#bdb3a6] rounded-[10px] text-base text-[#2b2622] placeholder:text-[#9e9285] focus:outline-none focus:border-[#214d40] focus:ring-2 focus:ring-[#214d40]/25 min-h-[44px]';
-  const labelClass = 'block mb-2 text-xs font-semibold text-[#474039] uppercase tracking-wide';
+    'w-full px-4 py-3 bg-white border border-[rgb(var(--line))] rounded-[10px] text-base text-[rgb(var(--ink))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 min-h-[44px]';
+  const labelClass = 'block mb-2 text-xs font-semibold text-[rgb(var(--ink))] uppercase tracking-wide';
 
   return (
-    <div className="fg-theme min-h-[100dvh] bg-[#f5f1e8] p-4 flex items-center justify-center">
+    <div className="min-h-[100dvh] bg-bg-base p-4 flex items-center justify-center">
       <div className="w-full max-w-md space-y-5">
         {/* Hero, same banner as the Events screens */}
-        <div className="bg-[#214d40] text-[#f5f1e8] px-5 pt-[18px] pb-[22px] sm:px-[25px] sm:pt-[30px] sm:pb-[38px] relative overflow-hidden rounded-[24px_24px_42%_8%/24px_24px_28px_18px]">
-          <p className="text-[0.72rem] font-bold uppercase tracking-[0.19em]">Gather &amp; give</p>
-          <h1 className="text-[1.9rem] sm:text-[clamp(2.1rem,5vw,3.6rem)] leading-[1.08] mt-3 text-[#f5f1e8]" style={{ fontFamily: 'Georgia, serif' }}>Family Gifting</h1>
-          <p className="mt-2 text-[#eee6d7] max-w-[78%]">Sign in to keep your gift plans together.</p>
-        </div>
+        <Hero eyebrow="Gather & give" title="Family Gifting" className={styles.authHero}>
+          <p>Sign in to keep your gift plans together.</p>
+        </Hero>
 
-        <div className="bg-[#fffdf8] border border-[#d1c8bc] rounded-[18px] p-6">
-          <h2 className="text-2xl font-bold mb-5 text-[#2b2622]">Log in</h2>
+        <div className="bg-surface-primary border border-[rgb(var(--line))] rounded-large p-6">
+          <h2 className="font-display text-2xl font-bold mb-5 text-[rgb(var(--ink))]">Log in</h2>
 
           <form onSubmit={handleSubmit} className="space-y-5">
             {displayError && (
@@ -99,20 +98,20 @@ export default function LoginPage() {
               />
             </div>
 
-            <button
+            <Button
               type="submit"
               disabled={loading}
-              className="w-full bg-[#214d40] text-[#f5f1e8] font-semibold py-3 rounded-full hover:bg-[#1a3d33] disabled:opacity-50 disabled:cursor-not-allowed min-h-[48px] transition-colors"
+              className="w-full rounded-full min-h-[48px]"
               aria-busy={loading}
             >
               {loading ? 'Signing in...' : 'Log In'}
-            </button>
+            </Button>
           </form>
         </div>
 
-        <p className="text-center text-[#635a50]">
+        <p className="text-center text-[rgb(var(--muted))]">
           Don&apos;t have an account?{' '}
-          <Link href="/register" className="font-semibold text-[#91462d] underline underline-offset-4 min-h-[44px] inline-flex items-center ml-1">
+          <Link href="/register" className="font-semibold text-primary-600 underline underline-offset-4 min-h-[44px] inline-flex items-center ml-1">
             Sign Up
           </Link>
         </p>

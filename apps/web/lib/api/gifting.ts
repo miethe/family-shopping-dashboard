@@ -49,6 +49,9 @@ export interface Occurrence extends Totals {
   closed: boolean;
   budget_total: string | null;
   allocated: string;
+  allowance_over_budget?: string | null;
+  gifts_not_given?: number;
+  people_without_bought_gifts?: number;
   remaining_money: string | null;
   envelopes: Envelope[];
 }

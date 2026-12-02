@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { EntityModal } from "./EntityModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { GiftStatusHolidays, statusManagedInHoliday } from "@/components/gifts/GiftStatusHolidays";
 import { StatusSelector } from "@/components/ui/status-selector";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
@@ -271,6 +272,8 @@ export function GiftDetailModal({
   const priceDisplay = hasPrice ? formatPrice(gift?.price) : '';
   const salePriceDisplay = hasSalePrice ? formatPrice(gift?.sale_price) : '';
   const giftStatus = gift?.status ?? 'idea';
+  const holidays = gift?.status_holidays ?? [];
+  const managedInHoliday = statusManagedInHoliday(holidays);
 
   // Reset tab and editing state when modal closes
   React.useEffect(() => {
@@ -558,20 +561,21 @@ export function GiftDetailModal({
                   )}
 
                   {/* Status Selector */}
-                  {giftStatus ? (
+                  {managedInHoliday ? <GiftStatusHolidays holidays={holidays} /> : (
                     <div className="flex flex-col gap-2">
                       <StatusSelector
                         status={giftStatus as GiftStatus}
+                        includeIdea={holidays.length === 0}
                         onChange={handleStatusChange}
                         size="md"
                         disabled={updateGiftMutation.isPending}
                         ariaLabel="Gift status"
                       />
                     </div>
-                  ) : null}
+                  )}
 
                   {/* Mark as Purchased Button */}
-                  {!gift.purchase_date && giftStatus !== 'purchased' && (
+                  {!managedInHoliday && !gift.purchase_date && giftStatus !== 'purchased' && (
                     <div>
                       <Button
                         variant="outline"

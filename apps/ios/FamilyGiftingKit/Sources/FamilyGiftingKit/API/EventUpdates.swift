@@ -46,6 +46,9 @@ public struct EventPlan: Decodable, Identifiable, Sendable {
     public let date: CalendarDate
     public let closed: Bool
     @OptionalMoney public var budgetTotal: Decimal?
+    @OptionalMoney public var allowanceOverBudget: Decimal?
+    public let giftsNotGiven: Int?
+    public let peopleWithoutBoughtGifts: Int?
     @Money public var spent: Decimal
     @Money public var planned: Decimal
     public let purchasedCount: Int

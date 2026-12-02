@@ -35,6 +35,7 @@ def mock_gift_repo() -> AsyncMock:
     # The service reloads via get_with_relations and falls back to the plain
     # object when it returns None; default to the fallback path.
     repo.get_with_relations.return_value = None
+    repo.status_placements.return_value = {}
     return repo
 
 

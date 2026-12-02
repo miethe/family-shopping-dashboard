@@ -70,6 +70,7 @@ export default function GiftDetailPage({ params }: Props) {
     return (
       <div className="space-y-6">
         <PageHeader
+          confetti
           title="Loading..."
           backHref="/gifts"
           breadcrumbItems={[
@@ -87,6 +88,7 @@ export default function GiftDetailPage({ params }: Props) {
     return (
       <div className="space-y-6">
         <PageHeader
+          confetti
           title="Error"
           backHref="/gifts"
           breadcrumbItems={[
@@ -108,6 +110,7 @@ export default function GiftDetailPage({ params }: Props) {
     return (
       <div className="space-y-6">
         <PageHeader
+          confetti
           title="Not Found"
           backHref="/gifts"
           breadcrumbItems={[
@@ -130,6 +133,7 @@ export default function GiftDetailPage({ params }: Props) {
       {dialog}
       <div className="space-y-6">
         <PageHeader
+          confetti
           title={gift.name}
           backHref="/gifts"
           breadcrumbItems={[

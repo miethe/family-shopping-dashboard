@@ -29,6 +29,21 @@ describe('walkthrough defects', () => {
     fireEvent.click(within(dialog).getByRole('option', { name: /Example Person/ }));
     expect(attach).toHaveBeenCalledWith([7]);
   });
+  it('links each holiday instead of providing a multi-event status control', () => {
+    render(<GiftCard gift={{
+      id: 1, name: 'Example gift', status: 'purchased', person_ids: [],
+      status_holidays: [
+        { id: 10, name: 'Christmas', date: '2026-12-25', closed: false },
+        { id: 11, name: 'New Year', date: '2027-01-01', closed: false },
+      ],
+    } as never} />);
+    expect(screen.getByText('Set this in each holiday')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Christmas' })).toHaveAttribute('href', '/events/10');
+    expect(screen.getByRole('link', { name: 'New Year' })).toHaveAttribute('href', '/events/11');
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.queryByRole('button', { name: /change status/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /change status from/i })).not.toBeInTheDocument();
+  });
   it('keeps Christmas on December 25 in a negative offset timezone', () => {
     const previous = process.env.TZ; process.env.TZ = 'America/New_York';
     try {

@@ -241,6 +241,7 @@ function GiftsPageContent({ onOpenDetail }: GiftsPageContentProps) {
   return (
     <div className="space-y-6 pb-24">
       <PageHeader
+        confetti
         title="Gift Catalog"
         subtitle="Browse and manage gift ideas"
         actions={

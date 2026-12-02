@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { GiftNotesField } from './GiftNotesField';
+import { GiftStatusHolidays, statusManagedInHoliday } from './GiftStatusHolidays';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select } from '@/components/ui/select';
 import { StatusSelector } from '@/components/ui/status-selector';
@@ -42,6 +43,8 @@ export function GiftEditModal({
   onClose,
   onSuccess,
 }: GiftEditModalProps) {
+  const holidays = gift.status_holidays ?? [];
+  const managedInHoliday = statusManagedInHoliday(holidays);
   // Basic fields
   const [name, setName] = useState(gift.name);
   const [url, setUrl] = useState(gift.url || '');
@@ -126,7 +129,7 @@ export function GiftEditModal({
       description: description.trim() || undefined,
       notes: notes.trim() || undefined,
       priority: priority,
-      status: giftStatus,
+      status: !managedInHoliday && giftStatus !== gift.status ? giftStatus : undefined,
       quantity: quantity,
       sale_price: salePrice ? parseFloat(salePrice) : undefined,
       purchase_date: purchaseDate || undefined,
@@ -219,13 +222,16 @@ export function GiftEditModal({
         {/* Gift Status - positioned between Price and URL per design spec */}
         <div className="space-y-2">
           <span className="sr-only">Gift status</span>
+          {managedInHoliday ? <GiftStatusHolidays holidays={holidays} /> : (
           <StatusSelector
+            includeIdea={holidays.length === 0}
             status={giftStatus as 'idea' | 'selected' | 'purchased' | 'received'}
             onChange={(value) => setGiftStatus(value as GiftStatus)}
             size="md"
             disabled={isUpdating}
             ariaLabel="Gift status"
           />
+          )}
         </div>
 
         {/* Gift Image Picker */}

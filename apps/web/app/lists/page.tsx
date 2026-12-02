@@ -8,6 +8,7 @@
 
 'use client';
 
+import styles from '@/components/gifting/gifting.module.css';
 import { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useLists } from '@/hooks/useLists';
@@ -93,9 +94,9 @@ export default function ListsPage() {
   return (
     <div className="p-4 md:p-8 max-w-7xl mx-auto h-full overflow-y-auto pb-20">
       {/* Header with Actions */}
-      <div className="flex flex-col md:flex-row justify-between items-end md:items-center mb-10 gap-4">
+      <div className={`${styles.sectionHeader} flex flex-col md:flex-row justify-between items-end md:items-center mb-10 gap-4 p-4 md:p-6`}>
         <div>
-          <h1 className="text-4xl font-extrabold text-charcoal mb-2">All Lists</h1>
+          <h1 className="mb-2">All Lists</h1>
           <p className="text-gray-500 font-medium">
             {totalLists} lists · {activeOccasions} active occasions
           </p>
@@ -123,7 +124,7 @@ export default function ListsPage() {
               setSelectedOccasionId(undefined);
               setIsAddModalOpen(true);
             }}
-            className="flex items-center gap-2 px-5 py-2 bg-salmon text-white rounded-full font-bold shadow-lg shadow-salmon/30 hover:bg-[#d66f56] transition-all min-h-[44px]"
+            className="flex items-center gap-2 px-5 py-2 bg-primary-600 text-white rounded-full font-bold hover:opacity-90 transition-all min-h-[44px]"
           >
             <PlusIcon className="w-[18px] h-[18px]" /> Create List
           </button>
@@ -162,7 +163,7 @@ export default function ListsPage() {
               setSelectedOccasionId(undefined);
               setIsAddModalOpen(true);
             }}
-            className="flex items-center gap-2 px-5 py-2 bg-salmon text-white rounded-full font-bold shadow-lg shadow-salmon/30 hover:bg-[#d66f56] transition-all min-h-[44px] mx-auto"
+            className="flex items-center gap-2 px-5 py-2 bg-primary-600 text-white rounded-full font-bold hover:opacity-90 transition-all min-h-[44px] mx-auto"
           >
             <PlusIcon className="w-[18px] h-[18px]" /> Create your first list
           </button>

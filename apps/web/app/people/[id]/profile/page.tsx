@@ -100,6 +100,7 @@ export default function PersonDetailPage({ params }: Props) {
     return (
       <div className="space-y-4">
         <PageHeader
+          confetti
           title="Error"
           backHref="/people"
           breadcrumbItems={[
@@ -121,6 +122,7 @@ export default function PersonDetailPage({ params }: Props) {
     return (
       <div className="space-y-4">
         <PageHeader
+          confetti
           title="Not Found"
           backHref="/people"
           breadcrumbItems={[
@@ -141,6 +143,7 @@ export default function PersonDetailPage({ params }: Props) {
       {dialog}
       <div className="space-y-6">
         <PageHeader
+          confetti
           title={person.display_name}
           backHref="/people"
           breadcrumbItems={[

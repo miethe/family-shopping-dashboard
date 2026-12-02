@@ -2,6 +2,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { useConfirmDialog } from "@/components/ui/confirm-dialog";
+import { usePersonBindings } from "@/hooks/usePersonBindings";
 import { Input } from "@/components/ui/input";
 import { usePersons } from "@/hooks/usePersons";
 import {
@@ -14,6 +16,7 @@ import {
   phases,
   phaseLabel,
   type Envelope,
+  type Occurrence,
   type Phase,
 } from "@/lib/api/gifting";
 import {
@@ -27,17 +30,36 @@ import {
   dateLabel,
 } from "./shared";
 
+function AllowanceWarning({ budget, excess }: {
+  budget: string | null;
+  excess: number;
+}) {
+  if (budget == null || excess <= 0) return null;
+  return (
+    <p role="status" className={styles.allowanceWarning}>
+      Allowances are {money(excess)} over the {money(budget)} budget
+    </p>
+  );
+}
+
+const cents = (amount: string | null | undefined) => Math.round(Number(amount || 0) * 100);
+
 export function AllowanceForm({
-  occurrenceId,
+  occurrence,
   personId,
   envelope,
+  isOwn = false,
 }: {
-  occurrenceId: number;
+  occurrence: Occurrence;
   personId: number;
   envelope?: Envelope;
+  isOwn?: boolean;
 }) {
+  const [draft, setDraft] = useState<string>();
+  const excess = cents(occurrence.allocated) - cents(occurrence.budget_total)
+    + (isOwn ? 0 : cents(draft ?? envelope?.money_allowance) - cents(envelope?.money_allowance));
   const mutation = useGiftingMutation((form: FormData) =>
-    giftingApi.allowance(occurrenceId, personId, {
+    giftingApi.allowance(occurrence.id, personId, {
       money_allowance:
         form.get("money") === "" ? null : String(form.get("money")),
       count_allowance:
@@ -59,7 +81,8 @@ export function AllowanceForm({
           type="number"
           min="0"
           step="0.01"
-          defaultValue={envelope?.money_allowance ?? ""}
+          value={draft ?? envelope?.money_allowance ?? ""}
+          onChange={(e) => setDraft(e.target.value)}
           placeholder="Not set"
         />
         <Input
@@ -75,6 +98,7 @@ export function AllowanceForm({
       <p className={styles.note}>
         Leave blank for no cap. Zero means no allowance.
       </p>
+      <AllowanceWarning budget={occurrence.budget_total} excess={excess / 100} />
       <Button type="submit" disabled={mutation.isPending}>
         Save allowance
       </Button>
@@ -89,10 +113,10 @@ export function AllowanceForm({
 }
 function EnvelopeCard({
   envelope,
-  occurrenceId,
+  occurrence,
 }: {
   envelope: Envelope;
-  occurrenceId: number;
+  occurrence: Occurrence;
 }) {
   const shelf = usePersonShelf(envelope.person_id);
   const phase = useGiftingMutation(
@@ -217,7 +241,7 @@ function EnvelopeCard({
       <details className="mt-3">
         <summary className={styles.textLink}>Edit allowance</summary>
         <AllowanceForm
-          occurrenceId={occurrenceId}
+          occurrence={occurrence}
           personId={envelope.person_id}
           envelope={envelope}
         />
@@ -228,11 +252,26 @@ function EnvelopeCard({
 export function EventOccurrence({ id }: { id: number }) {
   const query = useGiftingOccurrence(id);
   const people = usePersons({ limit: 100 });
+  const { data: bindings } = usePersonBindings();
+  const { confirm, dialog } = useConfirmDialog();
   const [recipient, setRecipient] = useState("");
   const close = useGiftingMutation((closed: boolean) =>
     giftingApi.close(id, closed),
   );
   const o = query.data;
+  const toggleClosed = async (event: Occurrence) => {
+    const gifts = event.gifts_not_given ?? 0;
+    const people = event.people_without_bought_gifts ?? 0;
+    if (!event.closed && (gifts || people)) {
+      const accepted = await confirm({
+        title: "Close this event?",
+        description: `${gifts} ${gifts === 1 ? "gift" : "gifts"} not given yet, ${people} ${people === 1 ? "person" : "people"} with nothing bought.`,
+        confirmLabel: "Close event",
+      });
+      if (!accepted) return;
+    }
+    close.mutate(!event.closed);
+  };
   return (
     <div className={styles.page}>
       <Link href="/dashboard" className={styles.textLink}>
@@ -243,6 +282,7 @@ export function EventOccurrence({ id }: { id: number }) {
         error={query.error}
         retry={() => query.refetch()}
       />
+      {dialog}
       {o && (
         <>
           <Hero
@@ -264,13 +304,14 @@ export function EventOccurrence({ id }: { id: number }) {
               : `${money(o.remaining_money)} remaining`}{" "}
             · {money(o.allocated)} in recipient allowances
           </p>
+          <AllowanceWarning budget={o.budget_total} excess={Number(o.allowance_over_budget ?? 0)} />
           <PhaseCounts totals={o} />
           <div className={styles.toolbar}>
             <h2>Recipient envelopes</h2>
             <Button
               variant="outline"
               disabled={close.isPending}
-              onClick={() => close.mutate(!o.closed)}
+              onClick={() => void toggleClosed(o)}
             >
               {o.closed ? "Reopen event" : "Close event"}
             </Button>
@@ -278,7 +319,7 @@ export function EventOccurrence({ id }: { id: number }) {
           {close.error && <p role="alert">{close.error.message}</p>}
           <div className={styles.grid}>
             {o.envelopes.map((e) => (
-              <EnvelopeCard key={e.id} envelope={e} occurrenceId={id} />
+              <EnvelopeCard key={e.id} envelope={e} occurrence={o} />
             ))}
           </div>
           <details className={styles.shelf}>
@@ -306,7 +347,8 @@ export function EventOccurrence({ id }: { id: number }) {
               {recipient && (
                 <AllowanceForm
                   key={recipient}
-                  occurrenceId={id}
+                  occurrence={o}
+                  isOwn={Number(recipient) === bindings?.viewer_person_id}
                   personId={Number(recipient)}
                 />
               )}

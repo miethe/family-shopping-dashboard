@@ -32,6 +32,7 @@ export default function AssignmentsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        confetti
         title="My Assignments"
         subtitle="Gifts assigned to you across all lists"
       />
@@ -80,7 +81,7 @@ export default function AssignmentsPage() {
         </div>
 
         {/* Group By Toggle */}
-        <div className="flex gap-2 bg-gray-100 rounded-lg p-1">
+        <div className="flex gap-2 bg-[rgb(var(--lavender))] rounded-large p-1">
           <button
             onClick={() => setGroupBy('list')}
             className={`
@@ -160,7 +161,7 @@ export default function AssignmentsPage() {
         </div>
       ) : assignments.length === 0 ? (
         /* Empty State */
-        <div className="text-center py-12 bg-gray-50 rounded-lg">
+        <div className="text-center py-12 bg-[rgb(var(--accent-soft))] rounded-large">
           <GiftIcon className="w-16 h-16 text-gray-300 mx-auto mb-4" />
           <h3 className="text-lg font-medium text-gray-900 mb-2">No assignments yet</h3>
           <p className="text-sm text-gray-500 mb-4">

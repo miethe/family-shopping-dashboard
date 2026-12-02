@@ -1,17 +1,30 @@
 """Gift repository with search and relationship loading capabilities."""
 
+from collections import defaultdict
+
 from sqlalchemy import asc, delete, desc, distinct, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.exceptions import AppException
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.list import List
 from app.models.list_item import ListItem
+from app.models.occasion import Occasion
+from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person
 from app.models.store import GiftStore, Store
 from app.models.tag import Tag, gift_tags
 from app.repositories.base import BaseRepository
+from app.repositories.placement_status import (
+    PHASE_BY_STATUS,
+    STANDALONE_STATUS,
+    STATUS_BY_PHASE,
+    catalog_status,
+    placement_source_visible,
+    synced_metadata,
+)
 
 
 class GiftRepository(BaseRepository[Gift]):
@@ -49,6 +62,61 @@ class GiftRepository(BaseRepository[Gift]):
             session: SQLAlchemy async session for database operations
         """
         super().__init__(session, Gift)
+
+    async def status_placements(self, gift_ids: list[int], *, lock: bool = False):
+        if not gift_ids:
+            return {}
+        query = (
+            select(OccurrenceGift, Occurrence, Occasion.name)
+            .join(Gift, Gift.id == OccurrenceGift.gift_id)
+            .join(RecipientEnvelope, RecipientEnvelope.id == OccurrenceGift.envelope_id)
+            .join(Occurrence, Occurrence.id == RecipientEnvelope.occurrence_id)
+            .join(Occasion, Occasion.id == Occurrence.occasion_id)
+            .where(
+                OccurrenceGift.gift_id.in_(gift_ids),
+                placement_source_visible(self.session.info.get("gift_viewer_id")),
+            )
+            .order_by(Occurrence.date, Occurrence.id, OccurrenceGift.id)
+        )
+        if lock:
+            query = query.with_for_update(of=(OccurrenceGift, Occurrence))
+        by_gift = defaultdict(list)
+        for item, event, name in (await self.session.execute(query)).all():
+            by_gift[item.gift_id].append((item, event, name))
+        return by_gift
+
+    async def update(self, id: int, obj_in: dict) -> Gift | None:
+        if "status" not in obj_in:
+            return await super().update(id, obj_in)
+        gift = await self.session.scalar(
+            select(Gift).where(Gift.id == id).with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if gift is None:
+            return None
+        status = GiftStatus(obj_in["status"])
+        placements = (await self.status_placements([id], lock=True)).get(id, [])
+        events = {event.id: event for _, event, _ in placements}
+        extra_data = obj_in.get("extra_data", gift.extra_data)
+        if len(events) > 1:
+            raise AppException("CONFLICT", "Set this in each holiday", 409)
+        if placements:
+            if next(iter(events.values())).closed:
+                raise AppException("CONFLICT", "Reopen the holiday to change its gift status", 409)
+            if status not in PHASE_BY_STATUS:
+                raise AppException("CONFLICT", "Set the gift phase in its holiday", 409)
+            for item, _, _ in placements:
+                # Saving an already received gift must not reset Wrapped or Given.
+                if STATUS_BY_PHASE[item.phase] != status:
+                    item.phase = PHASE_BY_STATUS[status]
+            obj_in = {**obj_in, "extra_data": synced_metadata(gift, extra_data)}
+        elif STANDALONE_STATUS in extra_data:
+            obj_in = {
+                **obj_in,
+                "extra_data": {key: value for key, value in extra_data.items()
+                               if key != STANDALONE_STATUS},
+            }
+        return await super().update(id, obj_in)
 
     async def search_by_name(self, query: str, limit: int = 20) -> list[Gift]:
         """
@@ -339,7 +407,7 @@ class GiftRepository(BaseRepository[Gift]):
         # Label the column explicitly so we can reference it after subquery()
 
         # Track if we need to join ListItem and List tables (for non-person filters)
-        need_list_item_join = bool(statuses or list_ids or occasion_ids)
+        need_list_item_join = bool(list_ids or occasion_ids)
 
         # Special handling for person_ids: UNION of list-based and GiftPerson-based gifts
         if person_ids:
@@ -393,11 +461,9 @@ class GiftRepository(BaseRepository[Gift]):
         if search:
             filters.append(func.lower(self.model.name).contains(func.lower(search)))
 
-        # Filter by gift status - directly on Gift model
         if statuses:
-            # Convert string values to enum (frontend sends strings like 'purchased')
-            enum_statuses = [GiftStatus(s) for s in statuses]
-            filters.append(self.model.status.in_(enum_statuses))
+            viewer = self.session.info.get("gift_viewer_id")
+            filters.append(catalog_status(self.model, viewer).in_(statuses))
 
         # Filter by list ID - OR logic within group
         # Include orphaned gifts (no ListItem records) along with matching list_ids
