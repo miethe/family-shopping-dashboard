@@ -760,6 +760,12 @@ struct NativeEventPlanView: View {
     @ViewBuilder private func planContent(_ event: EventPlan) -> some View {
         heading(event.name, date: event.date, closed: event.closed)
         NavigationLink {
+            NativeWhoNeedsGifts(model: model, eventID: event.id)
+        } label: {
+            Label("Who needs gifts?", systemImage: "checklist")
+        }
+        .buttonStyle(ConfettiButtonStyle(.primary))
+        NavigationLink {
             NativePresentCloset(model: model, eventID: event.id)
         } label: {
             Label("Present Closet", systemImage: "gift")
@@ -832,20 +838,24 @@ struct NativeEventPlanView: View {
         ConfettiCard {
             VStack(alignment: .leading, spacing: 8) {
                 Text(envelope.personName).font(ConfettiFont.subheading).accessibilityAddTraits(.isHeader)
-                if let allowance = envelope.moneyAllowance {
-                    Text("Allowance \(money(allowance))").font(ConfettiFont.detail)
-                }
-                if let limit = envelope.countAllowance {
-                    Text("Gift limit \(limit)").font(ConfettiFont.detail)
-                }
-                if envelope.gifts.isEmpty {
-                    Text("No gifts planned").font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
-                }
-                ForEach(Array(envelope.gifts.enumerated()), id: \.offset) { _, gift in
-                    Divider()
-                    Text(gift.quantity > 1 ? "\(gift.name) × \(gift.quantity)" : gift.name).font(ConfettiFont.body)
-                    ConfettiStatusPill(title: gift.phase.title, tone: phaseTone(gift.phase))
-                    if let price = gift.price { Text(money(price)).font(ConfettiFont.detail) }
+                if envelope.isOwn == true {
+                    Text("Surprises for you stay hidden.").font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
+                } else {
+                    if let allowance = envelope.moneyAllowance {
+                        Text("Allowance \(money(allowance))").font(ConfettiFont.detail)
+                    }
+                    if let limit = envelope.countAllowance {
+                        Text("Gift limit \(limit)").font(ConfettiFont.detail)
+                    }
+                    if envelope.gifts.isEmpty {
+                        Text("No gifts planned").font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
+                    }
+                    ForEach(Array(envelope.gifts.enumerated()), id: \.offset) { _, gift in
+                        Divider()
+                        Text(gift.quantity > 1 ? "\(gift.name) × \(gift.quantity)" : gift.name).font(ConfettiFont.body)
+                        ConfettiStatusPill(title: gift.phase.title, tone: phaseTone(gift.phase))
+                        if let price = gift.price { Text(money(price)).font(ConfettiFont.detail) }
+                    }
                 }
             }
         }

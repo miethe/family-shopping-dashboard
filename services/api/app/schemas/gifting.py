@@ -67,6 +67,12 @@ class EnvelopeView(Allowance, Totals):
     id: int
     person_id: int
     person_name: str
+    is_own: bool = False
+    spent: Decimal | None = None
+    planned: Decimal | None = None
+    purchased_count: int | None = None
+    unknown_prices: int | None = None
+    phases: dict[str, int] | None = None
     remaining_money: Decimal | None = None
     remaining_count: int | None = None
     gifts: list[GiftCard]
@@ -134,3 +140,46 @@ class ClosetView(BaseSchema):
     name: str
     date: date
     shelves: list[ClosetShelf]
+
+
+class RollCallPerson(BaseSchema):
+    person_id: int
+    person_name: str
+    photo_url: str | None
+    is_child: bool
+    bought: int
+    ideas: int
+    remaining: int
+    target: int
+
+
+class UnmatchedIdea(BaseSchema):
+    id: int
+    name: str
+    image_url: str | None
+    price: Decimal | None
+
+
+class RollCallView(BaseSchema):
+    name: str
+    date: date
+    closed: bool
+    people: list[RollCallPerson]
+    ideas: list[UnmatchedIdea]
+
+
+class QuickMatch(BaseSchema):
+    gift_id: int = Field(gt=0)
+    person_id: int = Field(gt=0)
+
+
+class PlacementReceipt(BaseSchema):
+    placement_id: int
+
+
+class MatchReceipt(PlacementReceipt):
+    undo_token: str
+
+
+class UndoMatch(BaseSchema):
+    undo_token: str = Field(pattern=r"^[0-9a-f]{64}$")

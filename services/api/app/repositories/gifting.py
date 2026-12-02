@@ -1,11 +1,11 @@
 """All persistence for occurrence gifting; legacy catalog and lists remain reusable."""
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import delete, exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppException, NotFoundError
-from app.models.gift import Gift
+from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
@@ -46,10 +46,15 @@ class GiftingRepository:
             )
         ).all()
 
-    async def envelopes(self):
+    def own_person(self, user_id: int):
+        return exists().where(
+            PersonBinding.user_id == user_id, PersonBinding.person_id == Person.id
+        )
+
+    async def envelopes(self, user_id: int):
         return (
             await self.session.execute(
-                select(RecipientEnvelope, Person).join(
+                select(RecipientEnvelope, Person, self.own_person(user_id)).join(
                     Person, Person.id == RecipientEnvelope.person_id
                 )
             )
@@ -68,7 +73,7 @@ class GiftingRepository:
         return row
 
     async def closet_recipients(self, occurrence: Occurrence, user_id: int):
-        own = exists().where(PersonBinding.user_id == user_id, PersonBinding.person_id == Person.id)
+        own = self.own_person(user_id)
         linked = exists().where(
             PersonOccasion.occasion_id == occurrence.occasion_id,
             PersonOccasion.person_id == Person.id,
@@ -157,11 +162,75 @@ class GiftingRepository:
 
     async def place(self, envelope_id, data):
         await self.require(RecipientEnvelope, envelope_id)
-        gift = await self.require(Gift, data.gift_id)
+        gift = await self.lock_gift(data.gift_id)
+        return await self.save_placement(envelope_id, data, gift), gift
+
+    async def lock_gift(self, identifier: int):
+        gift = await self.session.scalar(
+            select(Gift).where(Gift.id == identifier).with_for_update()
+        )
+        if gift is None:
+            raise NotFoundError(message="Gift not found")
+        return gift
+
+    async def save_placement(self, envelope_id, data, gift):
         values = data.model_dump()
         if values["unit_price"] is None:
             values["unit_price"] = gift.sale_price if gift.sale_price is not None else gift.price
-        return await self.save(OccurrenceGift(envelope_id=envelope_id, **values)), gift
+        return await self.save(OccurrenceGift(envelope_id=envelope_id, **values))
+
+    async def unmatched_ideas(self, user_id: int, *, gift_id: int | None = None):
+        # Raw relationship checks preserve assignment and list membership even
+        # when the scoped ORM filters hide other gift records.
+        items = ListItem.__table__
+        lists = List.__table__
+        assigned_directly = exists().where(
+            GiftPerson.gift_id == Gift.id, GiftPerson.role == GiftPersonRole.RECIPIENT
+        )
+        assigned_on_list = exists(
+            select(1)
+            .select_from(items.join(lists))
+            .where(items.c.gift_id == Gift.id, lists.c.person_id.is_not(None))
+        )
+        placed = exists().where(OccurrenceGift.gift_id == Gift.id)
+        listed = exists().where(items.c.gift_id == Gift.id)
+        available_on_list = exists(
+            select(1)
+            .select_from(items.join(lists))
+            .where(
+                items.c.gift_id == Gift.id,
+                lists.c.type == ListType.ideas,
+                or_(lists.c.visibility != ListVisibility.private, lists.c.user_id == user_id),
+            )
+        )
+        query = select(Gift).where(
+            Gift.status == GiftStatus.IDEA,
+            ~assigned_directly,
+            ~assigned_on_list,
+            ~placed,
+            or_(~listed, available_on_list),
+        )
+        if gift_id is not None:
+            query = query.where(Gift.id == gift_id)
+        return (await self.session.scalars(query.order_by(Gift.id.desc()))).all()
+
+    async def remove_considering_placement(self, identifier: int) -> bool:
+        removed = await self.session.scalar(
+            delete(OccurrenceGift)
+            .where(
+                OccurrenceGift.id == identifier,
+                OccurrenceGift.phase == "considering",
+                OccurrenceGift.source_list_item_id.is_(None),
+            )
+            .returning(OccurrenceGift.id)
+        )
+        await self.session.commit()
+        return removed is not None
+
+    async def lock_placement(self, identifier: int):
+        return await self.session.scalar(
+            select(OccurrenceGift).where(OccurrenceGift.id == identifier).with_for_update()
+        )
 
     async def person_lists(self, person_id, user_id):
         return (

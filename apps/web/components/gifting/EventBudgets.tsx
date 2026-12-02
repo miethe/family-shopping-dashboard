@@ -93,28 +93,32 @@ export function EventBudgets() {
                             {e.person_name}
                           </Link>
                         </h3>
-                        <p>{money(e.money_allowance)} allowance</p>
-                        <p>
-                          {money(e.spent)} bought ·{" "}
-                          {e.remaining_money == null
-                            ? "Money cap not set"
-                            : `${money(e.remaining_money)} remaining`}
-                        </p>
-                        <p>
-                          {e.count_allowance == null
-                            ? "Gift cap not set"
-                            : `${e.count_allowance} gifts maximum · ${e.remaining_count} remaining`}
-                        </p>
-                        <details>
-                          <summary className={styles.textLink}>
-                            Adjust allowance
-                          </summary>
-                          <AllowanceForm
-                            occurrenceId={o.id}
-                            personId={e.person_id}
-                            envelope={e}
-                          />
-                        </details>
+                        {e.is_own ? null : (
+                          <>
+                            <p>{money(e.money_allowance)} allowance</p>
+                            <p>
+                              {money(e.spent)} bought ·{" "}
+                              {e.remaining_money == null
+                                ? "Money cap not set"
+                                : `${money(e.remaining_money)} remaining`}
+                            </p>
+                            <p>
+                              {e.count_allowance == null
+                                ? "Gift cap not set"
+                                : `${e.count_allowance} gifts maximum · ${e.remaining_count} remaining`}
+                            </p>
+                            <details>
+                              <summary className={styles.textLink}>
+                                Adjust allowance
+                              </summary>
+                              <AllowanceForm
+                                occurrenceId={o.id}
+                                personId={e.person_id}
+                                envelope={e}
+                              />
+                            </details>
+                          </>
+                        )}
                       </article>
                     ))}
                     {!o.envelopes.length && (

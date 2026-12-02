@@ -194,6 +194,7 @@ export function PresentCloset({ id }: { id: number }) {
   });
   return <div className={styles.page}>
     <Link className={styles.back} href={valid ? `/events/${id}` : "/events"}>← {valid ? "Event plan" : "Events"}</Link>
+    {valid && <Link className={styles.back} style={{ marginInlineStart: 16 }} href={`/events/${id}/who`}>Who needs gifts?</Link>}
     {!valid && <p role="alert">Event plan unavailable.</p>}
     {valid && <QueryState loading={query.isLoading} error={query.error} retry={() => query.refetch()} />}
     {query.data && !query.error && <ClosetContents key={id} data={query.data} />}

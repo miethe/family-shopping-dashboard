@@ -9,12 +9,17 @@ from app.schemas.gifting import (
     CaptureCreate,
     ClosetView,
     GiftCard,
+    MatchReceipt,
     OccurrenceCreate,
     OccurrenceUpdate,
     OccurrenceView,
     PersonView,
     PlacementCreate,
+    PlacementReceipt,
     PlacementUpdate,
+    QuickMatch,
+    RollCallView,
+    UndoMatch,
     YearRollup,
 )
 from app.services.gifting import GiftingService
@@ -44,6 +49,35 @@ async def occurrence(identifier: int, svc=Depends(service), user=Depends(get_cur
 @router.get("/occurrences/{identifier}/closet", response_model=ClosetView)
 async def closet(identifier: int, svc=Depends(service), user=Depends(get_current_user)):
     return await svc.closet(identifier, user)
+
+
+@router.get("/occurrences/{identifier}/roll-call", response_model=RollCallView)
+async def roll_call(identifier: int, svc=Depends(service), user=Depends(get_current_user)):
+    return await svc.roll_call(identifier, user)
+
+
+@router.post(
+    "/occurrences/{identifier}/roll-call/matches", response_model=MatchReceipt, status_code=201
+)
+async def quick_match(
+    identifier: int, data: QuickMatch, svc=Depends(service), user=Depends(get_current_user)
+):
+    return await svc.match_idea(identifier, data, user)
+
+
+@router.post(
+    "/occurrences/{identifier}/roll-call/matches/{placement_id}/undo",
+    response_model=PlacementReceipt,
+)
+async def undo_match(
+    identifier: int,
+    placement_id: int,
+    data: UndoMatch,
+    svc=Depends(service),
+    user=Depends(get_current_user),
+):
+    await svc.undo_match(identifier, placement_id, data, user)
+    return PlacementReceipt(placement_id=placement_id)
 
 
 @router.patch("/occurrences/{identifier}", response_model=OccurrenceView)
