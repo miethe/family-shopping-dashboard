@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/family_gifting"
     APPLE_HOUSEHOLD_EMAILS: str = ""
     HOUSEHOLD_EMAILS: str = ""
+    FAMILY_RECORD_INTERESTS_ENABLED: bool = False
 
     @property
     def apple_household_emails(self) -> frozenset[str]:

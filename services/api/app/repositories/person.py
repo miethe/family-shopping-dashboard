@@ -221,7 +221,9 @@ class PersonRepository(BaseRepository[Person]):
 
         return items, has_more, next_cursor
 
-    async def set_groups(self, person_id: int, group_ids: list[int]) -> None:
+    async def set_groups(
+        self, person_id: int, group_ids: list[int], *, commit: bool = True
+    ) -> None:
         """
         Replace all group memberships for a person.
 
@@ -244,7 +246,7 @@ class PersonRepository(BaseRepository[Person]):
         Note:
             - This replaces ALL existing group memberships
             - To add/remove individual groups, fetch current groups first
-            - Changes are committed immediately
+            - Set commit to false when the caller owns the transaction
             - Invalid group_ids will cause foreign key constraint errors
         """
         # Remove existing group memberships
@@ -257,8 +259,10 @@ class PersonRepository(BaseRepository[Person]):
             link = PersonGroup(person_id=person_id, group_id=group_id)
             self.session.add(link)
 
-        # Commit changes
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
+        else:
+            await self.session.flush()
 
     async def get_with_groups(self, person_id: int) -> Person | None:
         """

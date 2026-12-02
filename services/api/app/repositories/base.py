@@ -173,13 +173,14 @@ class BaseRepository(Generic[T]):
 
         return items, has_more, next_cursor
 
-    async def update(self, id: int, obj_in: dict[str, Any]) -> T | None:
+    async def update(self, id: int, obj_in: dict[str, Any], *, commit: bool = True) -> T | None:
         """
         Update an existing record.
 
         Args:
             id: Primary key of the record to update
             obj_in: Dictionary of fields to update
+            commit: Set to false when the caller owns the transaction.
 
         Returns:
             Updated model instance if found, None if not found
@@ -206,8 +207,10 @@ class BaseRepository(Generic[T]):
         for field, value in obj_in.items():
             setattr(db_obj, field, value)
 
-        # Commit changes
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
+        else:
+            await self.session.flush()
         # Server-side onupdate values (e.g. updated_at = func.now()) are expired by
         # the flush; reading them later would lazy-load outside the greenlet
         # (MissingGreenlet). Reload only those expired columns - a full refresh

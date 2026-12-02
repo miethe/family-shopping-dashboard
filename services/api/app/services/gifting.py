@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from app.core.config import settings
 from app.core.exceptions import AppException, NotFoundError, ValidationError
+from app.family_record.repository import FamilyRecordRepository
 from app.models.gift import GiftStatus
 from app.models.occurrence import Occurrence
 from app.models.person import Person
@@ -76,6 +77,7 @@ def match_undo_token(item, occurrence_id: int, user_id: int) -> str:
 class GiftingService:
     def __init__(self, session):
         self.repo = GiftingRepository(session)
+        self.family = FamilyRecordRepository(session)
 
     async def occurrences(self, user_id: int) -> list[OccurrenceView]:
         placements = await self.repo.placements(user_id)
@@ -492,6 +494,10 @@ class GiftingService:
 
     async def person(self, identifier, user_id):
         person = await self.repo.require(Person, identifier)
+        if settings.FAMILY_RECORD_INTERESTS_ENABLED:
+            interests = (await self.family.visible_interests([person.id], user_id)).get(person.id)
+        else:
+            interests = person.interests
         groups = {"ideas": {}, "wishlist": {}}
         for gift, kind in await self.repo.person_lists(identifier, user_id):
             groups[kind.value][gift.id] = GiftCard(
@@ -517,7 +523,7 @@ class GiftingService:
         return PersonView(
             id=person.id,
             name=person.display_name,
-            interests=person.interests or [],
+            interests=interests or [],
             ideas=list(groups["ideas"].values()),
             wishlist=list(groups["wishlist"].values()),
             past_gifts=past,
