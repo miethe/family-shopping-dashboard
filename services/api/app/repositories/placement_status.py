@@ -1,11 +1,12 @@
 """Catalog status mappings and shared placement scope."""
 
-from sqlalchemy import String, case, cast, func, or_, select
+from sqlalchemy import String, and_, case, cast, func, select
 
 from app.models.gift import GiftStatus
 from app.models.list import List, ListVisibility
 from app.models.list_item import ListItem
-from app.models.occurrence import OccurrenceGift
+from app.models.occurrence import OccurrenceGift, RecipientEnvelope
+from app.repositories.person_binding import recipient_ids_for
 
 # Preserve the standalone catalog status when the legacy column mirrors a
 # holiday phase. Slice 1 must never treat In hand or Wrapped as a disclosure.
@@ -41,6 +42,22 @@ def placement_source_visible(user_id):
     return ~private_source.where(lists.c.user_id != user_id).correlate(OccurrenceGift).exists()
 
 
+def catalog_placement_visible(user_id: int | None):
+    if user_id is None:
+        return True
+    envelopes = RecipientEnvelope.__table__
+    surprise = (
+        select(1)
+        .where(
+            envelopes.c.id == OccurrenceGift.envelope_id,
+            envelopes.c.person_id.in_(recipient_ids_for(user_id)),
+        )
+        .correlate(OccurrenceGift)
+        .exists()
+    )
+    return and_(placement_source_visible(user_id), ~surprise)
+
+
 def catalog_status(gift, user_id):
     phase = (
         select(
@@ -49,7 +66,7 @@ def catalog_status(gift, user_id):
                 value=OccurrenceGift.phase,
             )
         )
-        .where(OccurrenceGift.gift_id == gift.id, placement_source_visible(user_id))
+        .where(OccurrenceGift.gift_id == gift.id, catalog_placement_visible(user_id))
         .order_by(
             case({phase: rank for rank, phase in enumerate(PHASE_ORDER)}, value=OccurrenceGift.phase)
             .desc()

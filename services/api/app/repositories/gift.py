@@ -21,8 +21,8 @@ from app.repositories.placement_status import (
     PHASE_BY_STATUS,
     STANDALONE_STATUS,
     STATUS_BY_PHASE,
+    catalog_placement_visible,
     catalog_status,
-    placement_source_visible,
     synced_metadata,
 )
 
@@ -74,7 +74,7 @@ class GiftRepository(BaseRepository[Gift]):
             .join(Occasion, Occasion.id == Occurrence.occasion_id)
             .where(
                 OccurrenceGift.gift_id.in_(gift_ids),
-                placement_source_visible(self.session.info.get("gift_viewer_id")),
+                catalog_placement_visible(self.session.info.get("gift_viewer_id")),
             )
             .order_by(Occurrence.date, Occurrence.id, OccurrenceGift.id)
         )

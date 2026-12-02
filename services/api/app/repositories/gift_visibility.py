@@ -16,20 +16,9 @@ from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.list import List
 from app.models.list_item import ListItem
 from app.models.occurrence import OccurrenceGift, RecipientEnvelope
-from app.models.person import Person
-from app.models.person_binding import PersonBinding
 from app.models.store import GiftStore
+from app.repositories.person_binding import recipient_ids_for
 from app.repositories.placement_status import standalone_status
-
-
-def recipient_ids_for(user_id: int) -> CompoundSelect:
-    """Resolve the current claim, or all unclaimed people, in the read statement."""
-    bindings = PersonBinding.__table__
-    people = Person.__table__
-    own = select(bindings.c.person_id).where(bindings.c.user_id == user_id).correlate(None)
-    claimed = select(bindings.c.person_id).correlate(None)
-    candidates = select(people.c.id).where(~exists(own), people.c.id.not_in(claimed))
-    return own.union_all(candidates)
 
 
 def visible_gift_predicate(
