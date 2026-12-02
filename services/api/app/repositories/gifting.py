@@ -20,7 +20,12 @@ from app.models.occurrence import (
 )
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
-from app.repositories.placement_status import STATUS_BY_PHASE, placement_source_visible, synced_metadata
+from app.repositories.placement_status import (
+    STANDALONE_STATUS,
+    STATUS_BY_PHASE,
+    placement_source_visible,
+    synced_metadata,
+)
 
 
 class GiftingRepository:
@@ -275,7 +280,8 @@ class GiftingRepository:
             query = query.where(Gift.id == gift_id)
         return (await self.session.scalars(query.order_by(Gift.id.desc()))).all()
 
-    async def remove_considering_placement(self, identifier: int) -> bool:
+    async def remove_considering_placement(self, identifier: int, gift_id: int) -> bool:
+        gift = await self.lock_gift(gift_id)
         removed = await self.session.scalar(
             delete(OccurrenceGift)
             .where(
@@ -285,6 +291,14 @@ class GiftingRepository:
             )
             .returning(OccurrenceGift.id)
         )
+        if removed and STANDALONE_STATUS in gift.extra_data:
+            has_placements = await self.session.scalar(
+                select(exists().where(OccurrenceGift.gift_id == gift.id))
+            )
+            if not has_placements:
+                metadata = dict(gift.extra_data)
+                status = GiftStatus(metadata.pop(STANDALONE_STATUS))
+                await self._write_catalog_status(gift.id, status, metadata)
         await self.session.commit()
         return removed is not None
 
@@ -300,15 +314,18 @@ class GiftingRepository:
             raise NotFoundError()
         item, _ = rows[0]
         item.phase = phase
+        await self._write_catalog_status(gift.id, STATUS_BY_PHASE[phase], synced_metadata(gift))
+        return await self.save(item)
+
+    async def _write_catalog_status(self, gift_id: int, status: GiftStatus, metadata: dict):
         await self.session.execute(
-            update(Gift).where(Gift.id == gift.id).values(
-                status=STATUS_BY_PHASE[phase],
-                extra_data=synced_metadata(gift),
+            update(Gift).where(Gift.id == gift_id).values(
+                status=status,
+                extra_data=metadata,
                 # A hidden placement must not change visible catalog timestamps.
                 updated_at=Gift.updated_at,
             )
         )
-        return await self.save(item)
 
     async def person_lists(self, person_id, user_id):
         return (

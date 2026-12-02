@@ -155,6 +155,11 @@ async def test_matching_and_undo_are_scoped_to_the_event_idea_and_actor(
     assert (
         await client.post(undo_path, headers=buyer_headers, json={"undo_token": "0" * 64})
     ).status_code == 404
+    for phase in ("bought", "considering"):
+        result = await client.patch(
+            f"{BASE}/gifts/{receipt['placement_id']}", headers=buyer_headers, json={"phase": phase}
+        )
+        assert result.status_code == 200, result.text
     assert (await client.post(undo_path, headers=buyer_headers, json=undo)).status_code == 200
     assert await read(client, path, buyer_headers) == before
 

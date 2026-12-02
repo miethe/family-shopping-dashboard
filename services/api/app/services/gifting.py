@@ -433,7 +433,7 @@ class GiftingService:
         if occurrence.closed:
             raise AppException("CONFLICT", "Reopen the event to undo a match", 409)
         recipients = {envelope for envelope, _ in await self.roll_call_people(occurrence, user_id)}
-        for item, _ in await self.repo.placements(user_id, occurrence_id=identifier):
+        for item, gift in await self.repo.placements(user_id, occurrence_id=identifier):
             if (
                 item.id == placement_id
                 and item.envelope_id in recipients
@@ -441,7 +441,7 @@ class GiftingService:
                     data.undo_token, match_undo_token(item, identifier, user_id)
                 )
             ):
-                if await self.repo.remove_considering_placement(placement_id):
+                if await self.repo.remove_considering_placement(placement_id, gift.id):
                     return
                 raise AppException("CONFLICT", "This gift has moved on from the ideas stage", 409)
         raise NotFoundError(message="Matched idea not found")
