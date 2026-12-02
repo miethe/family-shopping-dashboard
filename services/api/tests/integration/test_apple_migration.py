@@ -40,7 +40,7 @@ def test_apple_migration_preserves_legacy_accounts_and_data(
             old_indexes = sa.inspect(conn).get_indexes("users")
 
         command.stamp(config, "a84_holidays")
-        command.upgrade(config, "head")
+        command.upgrade(config, "b49_apple_subject")
         with engine.begin() as conn:
             assert "apple_challenges" in sa.inspect(conn).get_table_names()
             conn.exec_driver_sql(
