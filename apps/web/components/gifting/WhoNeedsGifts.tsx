@@ -78,6 +78,7 @@ function RollCall({ id, data }: { id: number; data: RollCallData }) {
           <Link href={`/events/${id}`}>Plan</Link>
           <Link href={`/events/${id}/who`} aria-current="page">Who</Link>
           <Link href={`/events/${id}/closet`}>Closet</Link>
+          <Link href={`/events/${id}/groups`}>Groups</Link>
         </nav>
         <h1>Who needs gifts?</h1>
         <p><strong>{remaining} {remaining === 1 ? "person still needs a gift" : "people still need gifts"}</strong> · {data.people.length - remaining} done</p>

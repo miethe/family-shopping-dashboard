@@ -55,6 +55,10 @@ struct FixtureScreen: View {
             }
         case "events": NativeEventsView(model: model)
         case "holiday": NativeEventCreator(model: model) { _ in }
+        case "closet": NativePresentCloset(model: model, eventID: FixtureTransport.recipientEventID)
+        case "who": NativeWhoNeedsGifts(model: model, eventID: FixtureTransport.recipientEventID)
+        case "groups": NativeRecipientGroups(model: model, eventID: FixtureTransport.recipientEventID)
+        case "budgets": NativeRecipientGroups(model: model, eventID: FixtureTransport.recipientEventID, budgets: true)
         case "more": MoreView(model: model)
         case let value where value.hasPrefix("creator-"): PersonCreatorView(model: model, initialStep: Int(value.replacingOccurrences(of: "creator-", with: "")) ?? 1)
         default: HomeView(model: model)

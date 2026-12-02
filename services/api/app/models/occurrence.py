@@ -56,3 +56,29 @@ class OccurrenceGift(BaseModel):
         CheckConstraint("quantity > 0", name="ck_occurrence_quantity"),
         CheckConstraint("unit_price >= 0", name="ck_occurrence_price"),
     )
+
+
+class OccurrenceGroup(BaseModel):
+    __tablename__ = "occurrence_groups"
+    occurrence_id: Mapped[int] = mapped_column(ForeignKey("occurrences.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    name_key: Mapped[str] = mapped_column(String(300))
+    shape: Mapped[str] = mapped_column(String(20))
+    count_target: Mapped[int | None] = mapped_column(Integer)
+    money_target: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    __table_args__ = (
+        UniqueConstraint("occurrence_id", "name_key", name="uq_occurrence_group_name"),
+        CheckConstraint(
+            "shape IN ('per_person', 'shared_pot', 'exchange')",
+            name="ck_occurrence_group_shape",
+        ),
+        CheckConstraint("count_target >= 0", name="ck_occurrence_group_count"),
+        CheckConstraint("money_target >= 0", name="ck_occurrence_group_money"),
+    )
+
+
+class OccurrenceGroupMember(BaseModel):
+    __tablename__ = "occurrence_group_members"
+    group_id: Mapped[int] = mapped_column(ForeignKey("occurrence_groups.id", ondelete="CASCADE"))
+    person_id: Mapped[int] = mapped_column(ForeignKey("persons.id", ondelete="CASCADE"))
+    __table_args__ = (UniqueConstraint("group_id", "person_id", name="uq_occurrence_group_member"),)

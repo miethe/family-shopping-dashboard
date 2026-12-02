@@ -771,6 +771,18 @@ struct NativeEventPlanView: View {
             Label("Present Closet", systemImage: "gift")
         }
         .buttonStyle(ConfettiButtonStyle(.primary))
+        NavigationLink {
+            NativeRecipientGroups(model: model, eventID: event.id)
+        } label: {
+            Label("Recipient groups", systemImage: "person.3")
+        }
+        .buttonStyle(ConfettiButtonStyle(.secondary))
+        NavigationLink {
+            NativeRecipientGroups(model: model, eventID: event.id, budgets: true)
+        } label: {
+            Label("Budgets", systemImage: "envelope")
+        }
+        .buttonStyle(ConfettiButtonStyle(.secondary))
         ConfettiCard(fill: ConfettiColor.lavender) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Budget").font(ConfettiFont.heading).accessibilityAddTraits(.isHeader)

@@ -7,6 +7,7 @@ public enum FixtureScenario: String, CaseIterable, Sendable {
 /// In-memory HTTP transport for previews, UI tests, and the app's demo launch modes.
 public actor FixtureTransport: HTTPTransport {
     public static let token = "fixture-token"
+    public static let recipientEventID = 9001
 
     public let scenario: FixtureScenario
     private var fixtures: Object?
@@ -14,6 +15,7 @@ public actor FixtureTransport: HTTPTransport {
     private var changed: [String: [Object]] = [:]
     private var occurrenceRecords: [Object] = []
     private var createdChristmas = false
+    private var groupRecords: [Int: [Object]] = [:]
     private let offlineWrites: Bool
 
     public init(scenario: FixtureScenario, offlineWrites: Bool = false) {
@@ -54,10 +56,8 @@ public actor FixtureTransport: HTTPTransport {
             if segments.count >= 5, let id = Int(segments[4]),
                let row = occurrenceRecords.first(where: { $0["id"] as? Int == id }) {
                 if segments.count == 5 { return try json(row) }
-                if segments.count == 6, segments[5] == "closet" {
-                    return try json(["name": row["name"] ?? "Family day",
-                                     "date": row["date"] ?? "2026-12-25",
-                                     "shelves": []])
+                if segments.count == 6, let result = eventSurface(String(segments[5]), row: row, fixtures: fixtures) {
+                    return try json(result)
                 }
             }
         }
@@ -110,6 +110,15 @@ public actor FixtureTransport: HTTPTransport {
               let data = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? Object
         else { throw APIError.invalidPayload }
         fixtures = data
+        if scenario != .empty {
+            occurrenceRecords.append([
+                "id": Self.recipientEventID, "occasion_id": 9001, "name": "Winter Gift Exchange",
+                "date": "2026-12-25", "closed": false, "budget_total": "360.00",
+                "spent": "79.50", "planned": "96.50", "purchased_count": 3, "unknown_prices": 0,
+                "phases": ["considering": 1, "bought": 2, "in_hand": 0, "wrapped": 1, "given": 0],
+                "envelopes": [],
+            ])
+        }
         return data
     }
 
@@ -243,6 +252,11 @@ public actor FixtureTransport: HTTPTransport {
         let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? Object) ?? [:]
         let parts = path.split(separator: "/").map(String.init)
         let now = ISO8601DateFormatter().string(from: .now)
+        if parts.count == 6, parts.prefix(4) == ["api", "v1", "gifting", "occurrences"][...],
+           parts[5] == "groups", method == "POST", let eventID = Int(parts[4]),
+           let row = occurrenceRecords.first(where: { $0["id"] as? Int == eventID }) {
+            return try createFixtureGroup(eventID: eventID, row: row, body: body, fixtures: fixtures)
+        }
         if path == "/api/v1/gifting/occurrences", method == "POST" {
             let occasionID = body["occasion_id"] as? Int ?? 0
             let occasion = records("occasions", in: fixtures).first { $0["id"] as? Int == occasionID }
@@ -329,5 +343,140 @@ private struct FixtureQuery {
 
     func limit(default defaultValue: Int, maximum: Int) -> Int {
         min(max(integers("limit").first ?? defaultValue, 1), maximum)
+    }
+}
+
+extension FixtureTransport {
+    private func eventSurface(_ surface: String, row: Object, fixtures: Object) -> Object? {
+        let eventID = row["id"] as? Int ?? 0
+        let seeded = eventID == Self.recipientEventID
+        let people = seeded ? sampleGroupPeople : []
+        var result: Object = ["name": row["name"] ?? "Family day", "date": row["date"] ?? "2026-12-25",
+                              "closed": row["closed"] ?? false]
+        switch surface {
+        case "closet":
+            result["shelves"] = people.map { $0.filter { ["person_id", "person_name", "photo_url", "is_own", "gifts"].contains($0.key) } }
+        case "roll-call":
+            result["people"] = people.compactMap { person -> Object? in
+                guard let progress = person["progress"] as? Object,
+                      let bought = progress["bought"] as? Int,
+                      let target = person["count_target"] as? Int else { return nil }
+                return ["person_id": person["person_id"]!, "person_name": person["person_name"]!,
+                        "photo_url": person["photo_url"]!, "is_child": target > 1,
+                        "bought": bought, "ideas": progress["planned_count"] ?? 0,
+                        "remaining": max(0, target - bought), "target": target]
+            }
+            result["ideas"] = seeded ? [["id": 991, "name": "Paper lantern kit", "price": "14", "image_url": NSNull()]] : []
+        case "groups", "budgets":
+            let candidates = people.map { ["id": $0["person_id"]!, "name": $0["person_name"]!, "photo_url": $0["photo_url"]!] }
+            let seededGroups = seeded ? sampleGroupCards(people) : []
+            result["budget_total"] = row["budget_total"] ?? NSNull()
+            result["total"] = seeded ? fixtureProgress(3, 1, "79.50", "17.00") : fixtureProgress()
+            let nullable: Object = [
+                "count_target": NSNull(), "money_target": NSNull(), "unit_count_target": NSNull(),
+                "unit_money_target": NSNull(), "covered": NSNull(), "eligible": NSNull(), "fairness": NSNull(),
+            ]
+            result["groups"] = (seededGroups + (groupRecords[eventID] ?? [])).map {
+                nullable.merging($0) { _, value in value }
+            }
+            result["ungrouped"] = []
+            result["candidates"] = seeded ? candidates : records("persons", in: fixtures).compactMap { person -> Object? in
+                guard let id = person["id"], let name = person["display_name"] else { return nil }
+                return ["id": id, "name": name, "photo_url": person["photo_url"] ?? NSNull()]
+            }
+            result["segments"] = seeded ? [
+                ["id": "kids", "name": "Kids", "spent": "62.00", "planned": "17.00"],
+                ["id": "neighbors", "name": "Neighbors", "spent": "17.50", "planned": "0"],
+            ] : []
+        default: return nil
+        }
+        return result
+    }
+
+    private func fixtureProgress(_ bought: Int = 0, _ plannedCount: Int = 0, _ spent: String = "0", _ planned: String = "0") -> Object {
+        ["bought": bought, "planned_count": plannedCount, "spent": spent, "planned": planned]
+    }
+
+    private var sampleGroupPeople: [Object] {
+        func gift(_ id: Int, _ name: String, _ state: String, _ price: String) -> Object {
+            ["id": id, "name": name, "state": state, "price": price, "quantity": 1,
+             "url": NSNull(), "image_url": NSNull()]
+        }
+        return [
+            ["person_id": 901, "person_name": "Avery", "photo_url": StickerImage(icon: .fox, tint: .pink).dataURI,
+             "is_own": false, "progress": fixtureProgress(2, 1, "62.00", "17.00"),
+             "count_target": 4, "money_target": "90", "covered": false,
+             "gifts": [gift(911, "Solar robot", "wrapped", "42"), gift(912, "Kite kit", "bought", "20"),
+                       gift(913, "Block printing set", "idea", "17")]],
+            ["person_id": 902, "person_name": "Parker", "photo_url": StickerImage(icon: .dinosaur, tint: .mint).dataURI,
+             "is_own": false, "progress": fixtureProgress(), "count_target": 4, "money_target": "90",
+             "covered": false, "gifts": []],
+            ["person_id": 903, "person_name": "Morgan", "photo_url": NSNull(), "is_own": true,
+             "progress": NSNull(), "count_target": NSNull(), "money_target": NSNull(), "covered": NSNull(), "gifts": []],
+            ["person_id": 904, "person_name": "Harper", "photo_url": NSNull(), "is_own": false,
+             "progress": fixtureProgress(1, 0, "17.50"), "count_target": 1, "money_target": NSNull(),
+             "covered": true, "gifts": [gift(914, "Herb drying rack", "bought", "17.50")]],
+        ]
+    }
+
+    private func sampleGroupCards(_ people: [Object]) -> [Object] {
+        [
+            ["id": "kids", "name": "Kids", "shape": "per_person", "is_kids": true, "people": Array(people.prefix(2)),
+             "progress": fixtureProgress(2, 1, "62.00", "17.00"), "count_target": 8, "money_target": "180",
+             "unit_count_target": 4, "unit_money_target": "90", "covered": 0, "eligible": 2,
+             "fairness": ["ahead": "Avery", "behind": "Parker", "count": 2, "money": "62"]],
+            ["id": "neighbors", "name": "Neighbors", "shape": "per_person", "is_kids": false, "people": Array(people.suffix(2)),
+             "progress": fixtureProgress(1, 0, "17.50"), "covered": 1, "eligible": 1],
+            ["id": "studio", "name": "Studio", "shape": "shared_pot", "is_kids": false,
+             "people": [], "progress": fixtureProgress(), "money_target": "60", "unit_money_target": "60"],
+            ["id": "swap", "name": "Book swap", "shape": "exchange", "is_kids": false,
+             "people": [], "progress": fixtureProgress(), "count_target": 1, "money_target": "25", "unit_money_target": "25"],
+        ]
+    }
+
+    private func createFixtureGroup(eventID: Int, row: Object, body: Object, fixtures: Object) throws -> HTTPResponse {
+        guard row["closed"] as? Bool != true,
+              let name = body["name"] as? String,
+              let shape = body["shape"] as? String,
+              let members = body["member_ids"] as? [Int],
+              let view = eventSurface("groups", row: row, fixtures: fixtures) else { return try notFound() }
+        let existing = view["groups"] as? [Object] ?? []
+        if existing.contains(where: { ($0["name"] as? String)?.caseInsensitiveCompare(name) == .orderedSame }) {
+            return try error(409, code: "CONFLICT", message: "This group name is already used in the event")
+        }
+        let candidates = view["candidates"] as? [Object] ?? []
+        let selected = candidates.filter { members.contains($0["id"] as? Int ?? 0) }
+        let people = selected.map { candidate -> Object in
+            if let person = sampleGroupPeople.first(where: { $0["person_id"] as? Int == candidate["id"] as? Int }) {
+                return person
+            }
+            return ["person_id": candidate["id"]!, "person_name": candidate["name"]!,
+                    "photo_url": candidate["photo_url"]!, "is_own": false, "gifts": [],
+                    "progress": fixtureProgress(), "covered": false, "count_target": NSNull(), "money_target": NSNull()]
+        }
+        let visible = people.filter { $0["is_own"] as? Bool != true }
+        let records = visible.compactMap { $0["progress"] as? Object }
+        let total = records.reduce(into: (bought: 0, count: 0, spent: Decimal(0), planned: Decimal(0))) { sum, progress in
+            sum.bought += progress["bought"] as? Int ?? 0
+            sum.count += progress["planned_count"] as? Int ?? 0
+            sum.spent += Decimal(string: progress["spent"] as? String ?? "0") ?? 0
+            sum.planned += Decimal(string: progress["planned"] as? String ?? "0") ?? 0
+        }
+        let ownOnly = !people.isEmpty && visible.isEmpty
+        let target = (body["money_target"] as? NSNumber)?.decimalValue
+        let envelopeTarget = shape == "per_person" ? target.map { $0 * Decimal(visible.count) } : target
+        let group: Object = [
+            "id": "added-\(existing.count + 1)", "name": name, "shape": shape,
+            "is_kids": name.lowercased() == "kids" && shape == "per_person", "people": people,
+            "progress": ownOnly ? NSNull() as Any : fixtureProgress(total.bought, total.count, "\(total.spent)", "\(total.planned)"),
+            "unit_money_target": ownOnly ? NSNull() : body["money_target"] ?? NSNull(),
+            "unit_count_target": ownOnly ? NSNull() : body["count_target"] ?? NSNull(),
+            "count_target": ownOnly ? NSNull() : body["count_target"] ?? NSNull(),
+            "money_target": (ownOnly ? nil : envelopeTarget).map { "\($0)" } as Any? ?? NSNull(),
+            "covered": !ownOnly && shape == "per_person" ? visible.filter { $0["covered"] as? Bool == true }.count as Any : NSNull(),
+            "eligible": !ownOnly && shape == "per_person" ? visible.count as Any : NSNull(),
+        ]
+        groupRecords[eventID, default: []].append(group)
+        return try json(eventSurface("groups", row: row, fixtures: fixtures) ?? [:], status: 201)
     }
 }

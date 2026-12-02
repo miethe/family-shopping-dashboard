@@ -60,6 +60,29 @@ struct OpenAPIContractTests {
         #expect(try await client.containsCapture(idea.id, session: session))
     }
 
+    @Test func populatedGiftingSurfacesUseTheSignedInClient() async throws {
+        let transport = try ContractTransport()
+        let client = APIClient(address: .fixture, transport: transport, tokenStore: MemoryTokenStore())
+        _ = try await client.register(email: "reader@example.test", password: "fixture-password")
+        let eventID = FixtureTransport.recipientEventID
+
+        let closet = try await client.closet(id: eventID)
+        #expect(closet.shelves.contains { !$0.gifts.isEmpty })
+        let roll = try await client.giftRollCall(eventID: eventID)
+        #expect(!roll.people.isEmpty && !roll.ideas.isEmpty)
+        let groups = try await client.recipientGroups(eventID: eventID)
+        #expect(groups.groups.contains { $0.isKids && !$0.people.isEmpty })
+        let budgets = try await client.recipientBudgets(eventID: eventID)
+        #expect(!budgets.segments.isEmpty)
+        let ownRow = budgets.groups.flatMap(\.people).first(where: \.isOwn)
+        let own = try #require(ownRow)
+        #expect(own.progress == nil && own.moneyTarget == nil && own.countTarget == nil)
+        let input = RecipientGroupInput(name: "Synthetic pot", shape: .sharedPot, countTarget: nil,
+                                        moneyTarget: 35, memberIds: [901])
+        let updated = try await client.createRecipientGroup(eventID: eventID, input: input)
+        #expect(updated.groups.contains { $0.name == input.name && $0.moneyTarget == input.moneyTarget })
+    }
+
     @Test func fixtureRejectsUndocumentedPatchEvenForExistingRecords() async throws {
         let contract = try OpenAPI()
         let fixture = FixtureTransport(scenario: .sample)

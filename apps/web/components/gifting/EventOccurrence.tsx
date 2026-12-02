@@ -254,6 +254,8 @@ export function EventOccurrence({ id }: { id: number }) {
           <div className="mb-4 flex flex-wrap gap-2">
             <Button asChild><Link href={`/events/${id}/who`}>Who needs gifts?</Link></Button>
             <Button asChild variant="outline"><Link href={`/events/${id}/closet`}>Present Closet</Link></Button>
+            <Button asChild variant="outline"><Link href={`/events/${id}/groups`}>Recipient groups</Link></Button>
+            <Button asChild variant="outline"><Link href={`/events/${id}/budgets`}>Budgets</Link></Button>
           </div>
           <p className={styles.total}>{money(o.spent)} bought</p>
           <p>
