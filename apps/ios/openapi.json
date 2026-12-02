@@ -440,6 +440,36 @@
         "title": "BudgetMeterDTO",
         "type": "object"
       },
+      "BudgetSegment": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "planned": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Planned",
+            "type": "string"
+          },
+          "spent": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "spent",
+          "planned"
+        ],
+        "title": "BudgetSegment",
+        "type": "object"
+      },
       "BudgetWarningDTO": {
         "properties": {
           "current_percent": {
@@ -1285,6 +1315,35 @@
           "occurrences"
         ],
         "title": "EventRollup",
+        "type": "object"
+      },
+      "FairnessGap": {
+        "properties": {
+          "ahead": {
+            "title": "Ahead",
+            "type": "string"
+          },
+          "behind": {
+            "title": "Behind",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "money": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Money",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ahead",
+          "behind",
+          "count",
+          "money"
+        ],
+        "title": "FairnessGap",
         "type": "object"
       },
       "FieldOptionCreate": {
@@ -2506,6 +2565,172 @@
         "title": "GiftUpdate",
         "type": "object"
       },
+      "GroupCandidate": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "photo_url"
+        ],
+        "title": "GroupCandidate",
+        "type": "object"
+      },
+      "GroupCard": {
+        "properties": {
+          "count_target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count Target"
+          },
+          "covered": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered"
+          },
+          "eligible": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eligible"
+          },
+          "fairness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FairnessGap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_kids": {
+            "default": false,
+            "title": "Is Kids",
+            "type": "boolean"
+          },
+          "money_target": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Money Target"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/GroupPerson"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shape": {
+            "enum": [
+              "per_person",
+              "shared_pot",
+              "exchange"
+            ],
+            "title": "Shape",
+            "type": "string"
+          },
+          "unit_count_target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Count Target"
+          },
+          "unit_money_target": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Money Target"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "shape",
+          "people",
+          "progress",
+          "count_target",
+          "money_target",
+          "unit_count_target",
+          "unit_money_target",
+          "covered",
+          "eligible"
+        ],
+        "title": "GroupCard",
+        "type": "object"
+      },
       "GroupCreate": {
         "properties": {
           "color": {
@@ -2571,6 +2796,125 @@
           "name"
         ],
         "title": "GroupMinimal",
+        "type": "object"
+      },
+      "GroupPerson": {
+        "properties": {
+          "count_target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count Target"
+          },
+          "covered": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered"
+          },
+          "gifts": {
+            "items": {
+              "$ref": "#/components/schemas/ClosetGift"
+            },
+            "title": "Gifts",
+            "type": "array"
+          },
+          "is_own": {
+            "title": "Is Own",
+            "type": "boolean"
+          },
+          "money_target": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Money Target"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "person_name": {
+            "title": "Person Name",
+            "type": "string"
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "person_id",
+          "person_name",
+          "photo_url",
+          "is_own",
+          "gifts",
+          "progress",
+          "count_target",
+          "money_target",
+          "covered"
+        ],
+        "title": "GroupPerson",
+        "type": "object"
+      },
+      "GroupProgress": {
+        "properties": {
+          "bought": {
+            "default": 0,
+            "title": "Bought",
+            "type": "integer"
+          },
+          "planned": {
+            "default": "0",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Planned",
+            "type": "string"
+          },
+          "planned_count": {
+            "default": 0,
+            "title": "Planned Count",
+            "type": "integer"
+          },
+          "spent": {
+            "default": "0",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Spent",
+            "type": "string"
+          }
+        },
+        "title": "GroupProgress",
         "type": "object"
       },
       "GroupResponse": {
@@ -5443,6 +5787,143 @@
         "title": "QuickMatch",
         "type": "object"
       },
+      "RecipientGroupCreate": {
+        "properties": {
+          "count_target": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count Target"
+          },
+          "member_ids": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Member Ids",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "money_target": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,11}0*$)\\d{0,8}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Money Target"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "shape": {
+            "enum": [
+              "per_person",
+              "shared_pot",
+              "exchange"
+            ],
+            "title": "Shape",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "shape",
+          "member_ids"
+        ],
+        "title": "RecipientGroupCreate",
+        "type": "object"
+      },
+      "RecipientGroupsView": {
+        "properties": {
+          "budget_total": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Total"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/GroupCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GroupCard"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/BudgetSegment"
+            },
+            "title": "Segments",
+            "type": "array"
+          },
+          "total": {
+            "$ref": "#/components/schemas/GroupProgress"
+          },
+          "ungrouped": {
+            "items": {
+              "$ref": "#/components/schemas/GroupPerson"
+            },
+            "title": "Ungrouped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "date",
+          "closed",
+          "budget_total",
+          "total",
+          "segments",
+          "groups",
+          "ungrouped",
+          "candidates"
+        ],
+        "title": "RecipientGroupsView",
+        "type": "object"
+      },
       "RegistrationResponse": {
         "properties": {
           "created_at": {
@@ -8193,6 +8674,53 @@
         ]
       }
     },
+    "/api/v1/gifting/occurrences/{identifier}/budgets": {
+      "get": {
+        "operationId": "recipient_groups_api_v1_gifting_occurrences__identifier__budgets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "title": "Identifier",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecipientGroupsView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Recipient Groups",
+        "tags": [
+          "gifting"
+        ]
+      }
+    },
     "/api/v1/gifting/occurrences/{identifier}/closet": {
       "get": {
         "operationId": "closet_api_v1_gifting_occurrences__identifier__closet_get",
@@ -8235,6 +8763,108 @@
           }
         ],
         "summary": "Closet",
+        "tags": [
+          "gifting"
+        ]
+      }
+    },
+    "/api/v1/gifting/occurrences/{identifier}/groups": {
+      "get": {
+        "operationId": "recipient_groups_api_v1_gifting_occurrences__identifier__groups_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "title": "Identifier",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecipientGroupsView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Recipient Groups",
+        "tags": [
+          "gifting"
+        ]
+      },
+      "post": {
+        "operationId": "create_recipient_group_api_v1_gifting_occurrences__identifier__groups_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "title": "Identifier",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecipientGroupCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecipientGroupsView"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Recipient Group",
         "tags": [
           "gifting"
         ]

@@ -132,6 +132,52 @@ export interface MatchReceipt {
   placement_id: number;
   undo_token: string;
 }
+export type GroupShape = "per_person" | "shared_pot" | "exchange";
+export interface GroupProgress {
+  bought: number;
+  planned_count: number;
+  spent: string;
+  planned: string;
+}
+export interface GroupPerson extends ClosetShelf {
+  progress: GroupProgress | null;
+  count_target: number | null;
+  money_target: string | null;
+  covered: boolean | null;
+}
+export interface RecipientGroup {
+  id: string;
+  name: string;
+  shape: GroupShape;
+  is_kids: boolean;
+  people: GroupPerson[];
+  progress: GroupProgress | null;
+  count_target: number | null;
+  money_target: string | null;
+  unit_count_target: number | null;
+  unit_money_target: string | null;
+  covered: number | null;
+  eligible: number | null;
+  fairness: { ahead: string; behind: string; count: number; money: string } | null;
+}
+export interface RecipientGroupsData {
+  name: string;
+  date: string;
+  closed: boolean;
+  budget_total: string | null;
+  total: GroupProgress;
+  segments: { id: string; name: string; spent: string; planned: string }[];
+  groups: RecipientGroup[];
+  ungrouped: GroupPerson[];
+  candidates: { id: number; name: string; photo_url: string | null }[];
+}
+export interface RecipientGroupInput {
+  name: string;
+  shape: GroupShape;
+  count_target: number | null;
+  money_target: string | null;
+  member_ids: number[];
+}
 const base = "/gifting";
 const rollCallPath = (id: number) => `${base}/occurrences/${id}/roll-call`;
 export const giftingApi = {
@@ -139,6 +185,10 @@ export const giftingApi = {
   occurrence: (id: number) =>
     apiClient.get<Occurrence>(`${base}/occurrences/${id}`),
   closet: (id: number) => apiClient.get<ClosetData>(`${base}/occurrences/${id}/closet`),
+  recipientGroups: (id: number, view: "groups" | "budgets" = "groups") =>
+    apiClient.get<RecipientGroupsData>(`${base}/occurrences/${id}/${view}`),
+  createRecipientGroup: (id: number, input: RecipientGroupInput) =>
+    apiClient.post<RecipientGroupsData>(`${base}/occurrences/${id}/groups`, input),
   rollCall: (id: number) => apiClient.get<RollCallData>(rollCallPath(id)),
   match: (id: number, giftId: number, personId: number) =>
     apiClient.post<MatchReceipt>(`${rollCallPath(id)}/matches`, { gift_id: giftId, person_id: personId }),

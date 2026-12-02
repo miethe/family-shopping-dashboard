@@ -22,6 +22,7 @@ from app.schemas.gifting import (
     UndoMatch,
     YearRollup,
 )
+from app.schemas.recipient_groups import RecipientGroupCreate, RecipientGroupsView
 from app.services.gifting import GiftingService
 
 router = APIRouter(prefix="/gifting", tags=["gifting"], dependencies=[Depends(get_current_user)])
@@ -49,6 +50,24 @@ async def occurrence(identifier: int, svc=Depends(service), user=Depends(get_cur
 @router.get("/occurrences/{identifier}/closet", response_model=ClosetView)
 async def closet(identifier: int, svc=Depends(service), user=Depends(get_current_user)):
     return await svc.closet(identifier, user)
+
+
+@router.get("/occurrences/{identifier}/groups", response_model=RecipientGroupsView)
+@router.get("/occurrences/{identifier}/budgets", response_model=RecipientGroupsView)
+async def recipient_groups(identifier: int, svc=Depends(service), user=Depends(get_current_user)):
+    return await svc.recipient_groups(identifier, user)
+
+
+@router.post(
+    "/occurrences/{identifier}/groups", response_model=RecipientGroupsView, status_code=201
+)
+async def create_recipient_group(
+    identifier: int,
+    data: RecipientGroupCreate,
+    svc=Depends(service),
+    user=Depends(get_current_user),
+):
+    return await svc.create_recipient_group(identifier, data, user)
 
 
 @router.get("/occurrences/{identifier}/roll-call", response_model=RollCallView)

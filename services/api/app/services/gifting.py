@@ -29,6 +29,13 @@ from app.schemas.gifting import (
     UnmatchedIdea,
     YearRollup,
 )
+from app.schemas.recipient_groups import (
+    BudgetSegment,
+    GroupCandidate,
+    GroupPerson,
+    RecipientGroupsView,
+)
+from app.services.recipient_groups import group_card, is_covered, person_progress, sum_progress
 
 
 def sum_totals(rows) -> Totals:
@@ -144,8 +151,7 @@ class GiftingService:
         await self.repo.require(Occurrence, identifier)
         return next(row for row in await self.occurrences(user_id) if row.id == identifier)
 
-    async def closet(self, identifier: int, user_id: int) -> ClosetView:
-        occurrence, name = await self.repo.closet_event(identifier)
+    async def closet_gifts(self, identifier: int, user_id: int):
         gifts_by_envelope: dict[int, list[ClosetGift]] = defaultdict(list)
         for item, gift in await self.repo.placements(user_id, occurrence_id=identifier):
             gifts_by_envelope[item.envelope_id].append(
@@ -160,6 +166,11 @@ class GiftingService:
                 )
             )
 
+        return gifts_by_envelope
+
+    async def closet(self, identifier: int, user_id: int) -> ClosetView:
+        occurrence, name = await self.repo.closet_event(identifier)
+        gifts_by_envelope = await self.closet_gifts(identifier, user_id)
         shelves = []
         for person, envelope_id, own, linked, money, count in await self.repo.closet_recipients(
             occurrence, user_id
@@ -190,6 +201,146 @@ class GiftingService:
             date=occurrence.date,
             shelves=[shelf for _, shelf in sorted(shelves, key=lambda row: row[0])],
         )
+
+    async def recipient_groups(self, identifier: int, user_id: int) -> RecipientGroupsView:
+        occurrence, name = await self.repo.closet_event(identifier)
+        gifts_by_envelope = await self.closet_gifts(identifier, user_id)
+        people = {}
+        children = set()
+        participants = set()
+        for person, envelope, own, linked, money, count in sorted(
+            await self.repo.closet_recipients(occurrence, user_id, include_candidates=True),
+            key=lambda row: (row[0].display_name.casefold(), row[0].id),
+        ):
+            gifts = [] if own else gifts_by_envelope.get(envelope, [])
+            progress = None if own else person_progress(gifts)
+            people[person.id] = GroupPerson(
+                person_id=person.id,
+                person_name=person.display_name,
+                photo_url=person.photo_url,
+                is_own=own,
+                gifts=gifts,
+                progress=progress,
+                count_target=None if own else count,
+                money_target=None if own else money,
+                covered=None if own else is_covered(progress, count, money),
+            )
+            if own or linked or money is not None or count is not None or gifts:
+                participants.add(person.id)
+            if is_child(person.birthdate, occurrence.date):
+                children.add(person.id)
+
+        configured = {}
+        explicit_members = defaultdict(set)
+        for group, person_id in await self.repo.occurrence_groups(identifier):
+            configured[group.name_key] = group
+            if person_id is not None:
+                explicit_members[group.name_key].add(person_id)
+
+        legacy = {}
+        legacy_members = defaultdict(set)
+        for group, person_id in await self.repo.legacy_groups():
+            key = group.name.casefold()
+            if key not in configured and person_id in participants:
+                legacy.setdefault(key, group)
+                legacy_members[key].add(person_id)
+
+        # Event membership can replace the default Kids membership. Remaining
+        # participating children start in Kids even on plans created before groups.
+        if "kids" not in configured:
+            legacy_members["kids"].update(children & participants)
+
+        groups = []
+        for key in dict.fromkeys(("kids", *legacy, *configured)):
+            saved = configured.get(key)
+            shape = saved.shape if saved else "per_person"
+            is_kids = key == "kids" and shape == "per_person"
+            members = explicit_members[key] if saved else legacy_members[key]
+            if not saved and not members:
+                continue
+            rows = []
+            for person_id, row in people.items():
+                if person_id not in members:
+                    continue
+                if row.is_own or not saved or shape != "per_person":
+                    rows.append(row)
+                    continue
+                count = saved.count_target if saved.count_target is not None else row.count_target
+                money = saved.money_target if saved.money_target is not None else row.money_target
+                rows.append(
+                    row.model_copy(
+                        update={
+                            "count_target": count,
+                            "money_target": money,
+                            "covered": is_covered(row.progress, count, money),
+                        }
+                    )
+                )
+            groups.append(
+                group_card(
+                    f"event-{saved.id}"
+                    if saved
+                    else f"legacy-{legacy[key].id}"
+                    if key in legacy
+                    else "kids",
+                    saved.name if saved else legacy[key].name if key in legacy else "Kids",
+                    shape,
+                    rows,
+                    is_kids=is_kids,
+                    count=saved.count_target if saved else None,
+                    money=saved.money_target if saved else None,
+                )
+            )
+
+        # Membership can overlap. Split the holiday bar once per person, in
+        # displayed group order, while preserving every group's own rollup.
+        placed = set()
+        segments = []
+        for group in groups:
+            rows = [row for row in group.people if row.person_id not in placed and not row.is_own]
+            placed.update(row.person_id for row in group.people)
+            if rows:
+                progress = sum_progress(rows)
+                segments.append(
+                    BudgetSegment(
+                        id=group.id,
+                        name=group.name,
+                        spent=progress.spent,
+                        planned=progress.planned,
+                    )
+                )
+        ungrouped = [row for key, row in people.items() if key in participants - placed]
+        visible_ungrouped = [row for row in ungrouped if not row.is_own]
+        if visible_ungrouped:
+            progress = sum_progress(visible_ungrouped)
+            segments.append(
+                BudgetSegment(
+                    id="ungrouped",
+                    name="Ungrouped",
+                    spent=progress.spent,
+                    planned=progress.planned,
+                )
+            )
+        return RecipientGroupsView(
+            name=name,
+            date=occurrence.date,
+            closed=occurrence.closed,
+            budget_total=occurrence.budget_total,
+            total=sum_progress(
+                [row for key, row in people.items() if key in participants | placed]
+            ),
+            segments=segments,
+            groups=groups,
+            ungrouped=ungrouped,
+            candidates=[
+                GroupCandidate(id=row.person_id, name=row.person_name, photo_url=row.photo_url)
+                for row in people.values()
+            ],
+        )
+
+    async def create_recipient_group(self, identifier, data, user_id):
+        await self.repo.create_occurrence_group(identifier, data)
+        return await self.recipient_groups(identifier, user_id)
 
     async def roll_call_people(self, occurrence, user_id):
         placements = defaultdict(list)

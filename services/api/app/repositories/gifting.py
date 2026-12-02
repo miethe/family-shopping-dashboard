@@ -7,10 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import AppException, NotFoundError
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
+from app.models.group import Group, PersonGroup
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
 from app.models.occasion import Occasion
-from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
+from app.models.occurrence import (
+    Occurrence,
+    OccurrenceGift,
+    OccurrenceGroup,
+    OccurrenceGroupMember,
+    RecipientEnvelope,
+)
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
 
@@ -72,30 +79,83 @@ class GiftingRepository:
             raise NotFoundError(message="Occurrence not found")
         return row
 
-    async def closet_recipients(self, occurrence: Occurrence, user_id: int):
+    async def closet_recipients(
+        self, occurrence: Occurrence, user_id: int, *, include_candidates: bool = False
+    ):
         own = self.own_person(user_id)
         linked = exists().where(
             PersonOccasion.occasion_id == occurrence.occasion_id,
             PersonOccasion.person_id == Person.id,
         )
+        query = select(
+            Person,
+            RecipientEnvelope.id,
+            own,
+            linked,
+            RecipientEnvelope.money_allowance,
+            RecipientEnvelope.count_allowance,
+        ).outerjoin(
+            RecipientEnvelope,
+            (RecipientEnvelope.person_id == Person.id)
+            & (RecipientEnvelope.occurrence_id == occurrence.id),
+        )
+        if not include_candidates:
+            query = query.where(or_(own, RecipientEnvelope.id.is_not(None)))
+        return (await self.session.execute(query)).all()
+
+    async def occurrence_groups(self, occurrence_id: int):
         return (
             await self.session.execute(
-                select(
-                    Person,
-                    RecipientEnvelope.id,
-                    own,
-                    linked,
-                    RecipientEnvelope.money_allowance,
-                    RecipientEnvelope.count_allowance,
-                )
+                select(OccurrenceGroup, OccurrenceGroupMember.person_id)
                 .outerjoin(
-                    RecipientEnvelope,
-                    (RecipientEnvelope.person_id == Person.id)
-                    & (RecipientEnvelope.occurrence_id == occurrence.id),
+                    OccurrenceGroupMember, OccurrenceGroupMember.group_id == OccurrenceGroup.id
                 )
-                .where(or_(own, RecipientEnvelope.id.is_not(None)))
+                .where(OccurrenceGroup.occurrence_id == occurrence_id)
+                .order_by(OccurrenceGroup.id)
             )
         ).all()
+
+    async def legacy_groups(self):
+        return (
+            await self.session.execute(
+                select(Group, PersonGroup.person_id)
+                .join(PersonGroup, PersonGroup.group_id == Group.id)
+                .order_by(Group.id)
+            )
+        ).all()
+
+    async def create_occurrence_group(self, occurrence_id, data):
+        occurrence = await self.session.scalar(
+            select(Occurrence).where(Occurrence.id == occurrence_id).with_for_update()
+        )
+        if occurrence is None:
+            raise NotFoundError(message="Occurrence not found")
+        if occurrence.closed:
+            raise AppException("CONFLICT", "Reopen the event to add a group", 409)
+        if data.member_ids:
+            known = await self.session.scalars(
+                select(Person.id).where(Person.id.in_(data.member_ids))
+            )
+            if set(known) != data.member_ids:
+                raise NotFoundError(message="Group member not found")
+        group = OccurrenceGroup(
+            occurrence_id=occurrence_id,
+            name_key=data.name.casefold(),
+            **data.model_dump(exclude={"member_ids"}),
+        )
+        self.session.add(group)
+        try:
+            await self.session.flush()
+            self.session.add_all(
+                OccurrenceGroupMember(group_id=group.id, person_id=person_id)
+                for person_id in sorted(data.member_ids)
+            )
+            await self.session.commit()
+        except IntegrityError:
+            await self.session.rollback()
+            raise AppException(
+                "CONFLICT", "This group name is already used in the event", 409
+            ) from None
 
     async def placements(self, user_id: int, *, occurrence_id: int | None = None):
         # Gift and source list reads also inherit the session's slice-1 ORM criteria.
