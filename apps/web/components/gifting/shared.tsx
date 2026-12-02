@@ -27,13 +27,15 @@ export function Hero({
   eyebrow,
   title,
   children,
+  className,
 }: {
   eyebrow: string;
   title: string;
+  className?: string;
   children?: React.ReactNode;
 }) {
   return (
-    <header className={styles.hero}>
+    <header className={className ? `${styles.hero} ${className}` : styles.hero}>
       <span className={styles.eyebrow}>{eyebrow}</span>
       <h1>{title}</h1>
       {children}

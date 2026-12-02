@@ -2,6 +2,7 @@
 
 import Image from '@/components/common/MediaImage';
 import { Card, CardContent } from '@/components/ui/card';
+import { StatusPill } from '@/components/ui/status-pill';
 import { Badge } from '@/components/ui/badge';
 import { GiftIcon } from '@/components/layout/icons';
 import { GiftTitleLink } from '@/components/common/GiftTitleLink';
@@ -39,7 +40,7 @@ export function GiftDetail({ gift }: GiftDetailProps) {
   return (
     <div className="grid md:grid-cols-2 gap-6">
       {/* Image */}
-      <div className="aspect-square relative rounded-lg overflow-hidden bg-gray-100">
+      <div className="aspect-square relative rounded-xlarge overflow-hidden bg-[rgb(var(--accent-soft))]">
         {gift.image_url ? (
           <Image
             src={gift.image_url}
@@ -50,7 +51,7 @@ export function GiftDetail({ gift }: GiftDetailProps) {
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center">
-            <GiftIcon className="w-24 h-24 text-gray-300" />
+            <GiftIcon className="w-24 h-24 text-primary-600" />
           </div>
         )}
       </div>
@@ -58,9 +59,10 @@ export function GiftDetail({ gift }: GiftDetailProps) {
       {/* Info */}
       <Card>
         <CardContent className="p-6 space-y-4">
-          <h1 className="text-2xl font-bold text-gray-900">
+          <h1 className="font-display text-2xl font-bold text-[rgb(var(--ink))]">
             <GiftTitleLink name={gift.name} url={gift.url} showExternalIcon />
           </h1>
+          <StatusPill status={gift.status} size="md" />
 
           {gift.price !== undefined && gift.price !== null && (
             <p className="text-3xl font-bold text-primary-600">

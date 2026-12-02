@@ -11,6 +11,7 @@ interface StatusSelectorProps extends Omit<React.HTMLAttributes<HTMLDivElement>,
   status: GiftStatus;
   onChange: (status: GiftStatus) => void;
   disabled?: boolean;
+  includeIdea?: boolean;
   size?: 'sm' | 'md' | 'lg';
   /**
    * Optional accessible label
@@ -85,6 +86,7 @@ export function StatusSelector({
   status,
   onChange,
   disabled = false,
+  includeIdea = true,
   size = 'md',
   ariaLabel,
   className,
@@ -196,7 +198,7 @@ export function StatusSelector({
           role="listbox"
           aria-label="Select status"
         >
-          {(Object.keys(statusConfig) as GiftStatus[]).map((statusOption) => {
+          {(Object.keys(statusConfig) as GiftStatus[]).filter((option) => includeIdea || option !== "idea").map((statusOption) => {
             const optionConfig = statusConfig[statusOption];
             const isSelected = statusOption === status;
 

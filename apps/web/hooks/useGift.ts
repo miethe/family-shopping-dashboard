@@ -33,6 +33,7 @@ export function useUpdateGift(id: number) {
     mutationFn: (data: GiftUpdate) => giftApi.update(id, data),
     onSuccess: (updatedGift) => {
       syncGiftCaches(queryClient, updatedGift);
+      queryClient.invalidateQueries({ queryKey: ['gifting'] });
       queryClient.invalidateQueries({ queryKey: ['gifts'], exact: false });
     },
   });

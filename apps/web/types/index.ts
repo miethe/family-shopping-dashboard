@@ -372,6 +372,7 @@ export interface Gift extends TimestampFields {
   notes: string | null;
   priority: GiftPriority;
   status: GiftStatus;
+  status_holidays?: { id: number; name: string; date: string; closed: boolean }[];
   quantity: number;
   sale_price: number | null;
   purchase_date: string | null; // ISO date string

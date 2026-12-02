@@ -112,7 +112,7 @@ export function EventBudgets() {
                                 Adjust allowance
                               </summary>
                               <AllowanceForm
-                                occurrenceId={o.id}
+                                occurrence={o}
                                 personId={e.person_id}
                                 envelope={e}
                               />

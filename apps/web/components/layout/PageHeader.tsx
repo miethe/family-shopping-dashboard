@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import styles from '@/components/gifting/gifting.module.css';
 import { ChevronLeftIcon } from './icons';
 import { Breadcrumb, BreadcrumbItem } from './Breadcrumb';
 
@@ -8,6 +9,7 @@ export interface PageHeaderProps {
   title: string;
   subtitle?: string;
   actions?: React.ReactNode;
+  confetti?: boolean;
   backHref?: string | { pathname: string; query?: Record<string, string> };
   /** @deprecated Use breadcrumbItems instead */
   breadcrumb?: React.ReactNode;
@@ -38,6 +40,7 @@ export interface PageHeaderProps {
  */
 export function PageHeader({
   title,
+  confetti = false,
   subtitle,
   actions,
   backHref,
@@ -45,7 +48,7 @@ export function PageHeader({
   breadcrumbItems,
 }: PageHeaderProps) {
   return (
-    <div className="bg-bg-base dark:bg-background-dark">
+    <div className={confetti ? styles.sectionHeader : "bg-bg-base dark:bg-background-dark"}>
       <div className="px-4 py-6 md:px-6 md:py-8">
         {/* Breadcrumb Navigation - Desktop */}
         {breadcrumbItems && (

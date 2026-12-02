@@ -134,6 +134,7 @@ public struct Gift: Codable, Identifiable, Sendable {
     public let notes: String?
     public let priority: GiftPriority
     public let status: GiftStatus
+    public let statusHolidays: [GiftStatusHoliday]?
     public let quantity: Int
     @OptionalMoney public var salePrice: Decimal?
     public let purchaseDate: CalendarDate?
@@ -146,6 +147,13 @@ public struct Gift: Codable, Identifiable, Sendable {
     public let listItems: [GiftListItem]
     public let createdAt: Date
     public let updatedAt: Date
+}
+
+public struct GiftStatusHoliday: Codable, Identifiable, Sendable {
+    public let id: Int
+    public let name: String
+    public let date: CalendarDate
+    public let closed: Bool
 }
 
 public struct LabeledLink: Codable, Sendable {

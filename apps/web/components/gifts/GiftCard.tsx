@@ -17,6 +17,7 @@ import { StatusPill, type GiftStatus } from '@/components/ui/status-pill';
 import { LinkedEntityIcons, type LinkedPerson, type LinkedList } from './LinkedEntityIcons';
 import { QuickPurchaseButton, type ListItemInfo } from './QuickPurchaseButton';
 import { GiftQuickPurchaseButton } from './GiftQuickPurchaseButton';
+import { GiftStatusHolidays, statusManagedInHoliday } from './GiftStatusHolidays';
 import { StatusButton } from './StatusButton';
 import { ListPickerDropdown } from './ListPickerDropdown';
 import { PriceEditDialog } from './PriceEditDialog';
@@ -77,6 +78,9 @@ export function GiftCard({
   const [showMobileRecipientPicker, setShowMobileRecipientPicker] = React.useState(false);
   const [isPriceDialogOpen, setIsPriceDialogOpen] = React.useState(false);
   const mobileMenuRef = React.useRef<HTMLDivElement>(null);
+
+  const holidays = gift.status_holidays ?? [];
+  const managedInHoliday = statusManagedInHoliday(holidays);
 
   const handleStatusChange = (newStatus: GiftStatus) => {
     // Optimistically update the status with toast feedback
@@ -175,7 +179,7 @@ export function GiftCard({
 
   return (
     <TooltipProvider>
-      <button
+      <article
         onClick={handleCardClick}
         className="w-full text-left relative h-full"
       >
@@ -283,10 +287,11 @@ export function GiftCard({
                       <span className="text-base" role="img" aria-hidden="true">🎅</span>
                       <span>{gift.from_santa ? 'Unmark as from Santa' : 'Mark as from Santa'}</span>
                     </button>
-                    <div className="px-4 py-2 border-t border-warm-200">
-                      <div className="text-xs font-semibold text-warm-600 mb-2">Change Status</div>
-                      {gift.status && (
+                    {!managedInHoliday && gift.status && (
+                      <div className="px-4 py-2 border-t border-warm-200">
+                        <div className="text-xs font-semibold text-warm-600 mb-2">Change Status</div>
                         <StatusSelector
+                          includeIdea={holidays.length === 0}
                           status={gift.status}
                           onChange={(newStatus) => {
                             handleStatusChange(newStatus);
@@ -295,8 +300,8 @@ export function GiftCard({
                           size="sm"
                           disabled={updateGiftMutation.isPending}
                         />
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -311,7 +316,11 @@ export function GiftCard({
             </Dialog>
 
             {/* Image */}
-            <div className="aspect-square rounded-large overflow-hidden bg-warm-100 mb-3 relative">
+            <button
+              type="button"
+              className="aspect-square w-full rounded-large overflow-hidden bg-[rgb(var(--accent-soft))] mb-3 relative"
+              aria-label={selectionMode ? `Select ${gift.name}` : `Open ${gift.name}`}
+            >
               {gift.image_url ? (
                 <Image
                   src={gift.image_url}
@@ -323,7 +332,7 @@ export function GiftCard({
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center">
-                  <GiftIcon className="w-10 h-10 text-warm-300" />
+                  <GiftIcon className="w-10 h-10 text-primary-600" />
                 </div>
               )}
 
@@ -338,12 +347,12 @@ export function GiftCard({
                   🎅
                 </div>
               )}
-            </div>
+            </button>
 
             {/* Content Area - grows to fill space */}
             <div className="flex-grow min-h-0 overflow-hidden">
               {/* Title */}
-              <h3 className="text-base font-semibold text-warm-900 line-clamp-2 mb-2">
+              <h3 className="font-display text-base font-semibold text-[rgb(var(--ink))] line-clamp-2 mb-2">
                 <GiftTitleLink name={gift.name} url={gift.url} />
               </h3>
 
@@ -386,11 +395,13 @@ export function GiftCard({
               ) : null}
             </div>
 
-            {!selectionMode && (
+            {!selectionMode && (managedInHoliday ? (
+              <GiftStatusHolidays holidays={holidays} />
+            ) : (
               <div className="md:hidden" onClick={(e) => e.stopPropagation()}>
-                <StatusButton giftId={gift.id} currentStatus={gift.status || 'idea'} />
+                <StatusButton giftId={gift.id} currentStatus={gift.status || 'idea'} includeIdea={holidays.length === 0} />
               </div>
-            )}
+            ))}
 
             {/* Footer: Price + Quick Purchase */}
             <div className="flex items-center justify-between mt-3">
@@ -413,7 +424,7 @@ export function GiftCard({
               </button>
 
               {/* Quick Purchase Button - right side - shows for all unpurchased gifts */}
-              {gift.status !== 'purchased' && (
+              {!managedInHoliday && gift.status !== 'purchased' && (
                 <div onClick={(e) => e.stopPropagation()}>
                   <GiftQuickPurchaseButton
                     giftId={gift.id}
@@ -469,12 +480,15 @@ export function GiftCard({
                 </div>
 
                 {/* Status Button */}
-                <div onClick={(e) => e.stopPropagation()}>
-                  <StatusButton
-                    giftId={gift.id}
-                    currentStatus={gift.status || 'idea'}
-                  />
-                </div>
+                {!managedInHoliday && (
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <StatusButton
+                      giftId={gift.id}
+                      currentStatus={gift.status || 'idea'}
+                      includeIdea={holidays.length === 0}
+                    />
+                  </div>
+                )}
 
                 {/* List Picker Dropdown */}
                 <div onClick={(e) => e.stopPropagation()}>
@@ -522,7 +536,7 @@ export function GiftCard({
           giftId={gift.id}
           currentPrice={gift.price ?? null}
         />
-      </button>
+      </article>
     </TooltipProvider>
   );
 }

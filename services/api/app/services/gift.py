@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.gift import GiftRepository
+from app.repositories.placement_status import PHASE_ORDER, STANDALONE_STATUS, STATUS_BY_PHASE
 from app.schemas.gift import (
     AdditionalUrl,
     GiftCreate,
@@ -18,6 +19,7 @@ from app.schemas.gift import (
     GiftPersonLink,
     GiftResponse,
     GiftStatus,
+    GiftStatusHoliday,
     GiftUpdate,
     MarkPurchasedRequest,
     StoreMinimal,
@@ -184,7 +186,7 @@ class GiftService:
         if gift is None:
             return None
 
-        return self._to_response(gift)
+        return (await self._responses([gift]))[0]
 
     async def list(
         self,
@@ -272,7 +274,7 @@ class GiftService:
                 cursor=cursor, limit=limit, descending=True
             )
 
-        gift_dtos = [self._to_response(gift) for gift in gifts]
+        gift_dtos = await self._responses(gifts)
 
         return gift_dtos, has_more, next_cursor
 
@@ -307,7 +309,7 @@ class GiftService:
         # Search using repository
         gifts = await self.repo.search_by_name(query, limit=limit)
 
-        return [self._to_response(gift) for gift in gifts]
+        return await self._responses(gifts)
 
     async def update(self, gift_id: int, data: GiftUpdate) -> GiftResponse | None:
         """
@@ -389,7 +391,7 @@ class GiftService:
             await self.repo.set_stores(gift_id, data.store_ids)
 
         refreshed = await self.repo.get_with_relations(gift_id, write_receipt=True)
-        return self._to_response(refreshed or gift)
+        return (await self._responses([refreshed or gift]))[0]
 
     async def delete(self, gift_id: int) -> bool:
         """
@@ -505,7 +507,7 @@ class GiftService:
             - Returns empty list if person has no linked gifts
         """
         gifts = await self.repo.get_by_linked_person(person_id)
-        return [self._to_response(gift) for gift in gifts]
+        return await self._responses(gifts)
 
     async def list_by_linked_persons(self, person_ids: list[int]) -> list[GiftResponse]:
         """
@@ -528,7 +530,7 @@ class GiftService:
             - Returns empty list if no person_ids provided or no gifts found
         """
         gifts = await self.repo.get_by_linked_persons(person_ids)
-        return [self._to_response(gift) for gift in gifts]
+        return await self._responses(gifts)
 
     async def mark_as_purchased(self, gift_id: int, data: MarkPurchasedRequest) -> GiftResponse | None:
         """
@@ -552,14 +554,14 @@ class GiftService:
         update_payload = {
             "purchase_date": purchase_date,
             "extra_data": extra_data,
-            "status": GiftStatus(derived_status),
+            "status": GiftStatus.PURCHASED,
         }
         if data.sale_price is not None:
             update_payload["sale_price"] = data.sale_price
 
         updated = await self.repo.update(gift_id, update_payload)
         refreshed = await self.repo.get_with_relations(gift_id)
-        return self._to_response(refreshed or updated or gift)
+        return (await self._responses([refreshed or updated or gift]))[0]
 
     async def list_by_purchaser(
         self,
@@ -612,7 +614,7 @@ class GiftService:
             cursor=cursor,
             limit=limit,
         )
-        return [self._to_response(g) for g in gifts], has_more, next_cursor
+        return await self._responses(gifts), has_more, next_cursor
 
     async def assign_purchaser(
         self,
@@ -673,7 +675,7 @@ class GiftService:
             return None
 
         # Convert to DTO and return
-        return self._to_response(updated_gift)
+        return (await self._responses([updated_gift]))[0]
 
     async def bulk_action(
         self,
@@ -757,7 +759,11 @@ class GiftService:
             "errors": errors,
         }
 
-    def _to_response(self, gift: "Gift") -> GiftResponse:
+    async def _responses(self, gifts: list["Gift"]) -> list[GiftResponse]:
+        by_gift = await self.repo.status_placements([gift.id for gift in gifts])
+        return [self._to_response(gift, by_gift.get(gift.id, [])) for gift in gifts]
+
+    def _to_response(self, gift: "Gift", placements=()) -> GiftResponse:
         """
         Convert ORM Gift model to GiftResponse DTO.
 
@@ -789,6 +795,16 @@ class GiftService:
         gift_people_links = getattr(gift, "gift_people_links", []) or []
         list_items_raw = getattr(gift, "list_items", []) or []
 
+        extra_data = dict(gift.extra_data or {})
+        status = extra_data.pop(STANDALONE_STATUS, gift.status)
+        holidays = {
+            event.id: GiftStatusHoliday(id=event.id, name=name, date=event.date, closed=event.closed)
+            for _, event, name in placements
+        }
+        if placements:
+            phase = max((item.phase for item, _, _ in placements), key=PHASE_ORDER.index)
+            status = STATUS_BY_PHASE[phase]
+
         return GiftResponse(
             id=gift.id,
             name=gift.name,
@@ -799,12 +815,13 @@ class GiftService:
             description=getattr(gift, "description", None),
             notes=getattr(gift, "notes", None),
             priority=getattr(gift, "priority", None),
-            status=GiftStatus(getattr(gift, "status", GiftStatus.IDEA)),
+            status=GiftStatus(status),
+            status_holidays=list(holidays.values()),
             quantity=getattr(gift, "quantity", 1),
             sale_price=getattr(gift, "sale_price", None),
             purchase_date=getattr(gift, "purchase_date", None),
             additional_urls=normalized_urls,
-            extra_data=gift.extra_data,
+            extra_data=extra_data,
             stores=[
                 StoreMinimal(id=store.id, name=store.name, url=store.url)
                 for store in stores

@@ -207,6 +207,13 @@ class GiftListItemInfo(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class GiftStatusHoliday(BaseModel):
+    id: int
+    name: str
+    date: date
+    closed: bool
+
+
 class GiftResponse(TimestampSchema):
     """DTO for gift response."""
 
@@ -220,6 +227,7 @@ class GiftResponse(TimestampSchema):
     notes: str | None = None
     priority: GiftPriority = GiftPriority.MEDIUM
     status: GiftStatus = GiftStatus.IDEA
+    status_holidays: list[GiftStatusHoliday] = Field(default_factory=list)
     quantity: int = 1
     sale_price: Decimal | None = None
     purchase_date: date | None = None

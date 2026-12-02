@@ -46,6 +46,9 @@ public struct EventPlan: Decodable, Identifiable, Sendable {
     public let date: CalendarDate
     public let closed: Bool
     @OptionalMoney public var budgetTotal: Decimal?
+    @OptionalMoney public var allowanceOverBudget: Decimal?
+    public let giftsNotGiven: Int?
+    public let peopleWithoutBoughtGifts: Int?
     @Money public var spent: Decimal
     @Money public var planned: Decimal
     public let purchasedCount: Int
@@ -66,7 +69,7 @@ public struct EventEnvelope: Decodable, Identifiable, Sendable {
     public let gifts: [EventPlanGift]
 }
 
-public enum EventPlanPhase: String, Decodable, Sendable {
+public enum EventPlanPhase: String, Codable, CaseIterable, Sendable {
     case considering, bought, inHand = "in_hand", wrapped, given
 
     public var title: String {
@@ -207,6 +210,13 @@ extension APIClient {
         return try await request("/api/v1/gifting/occurrences", method: "POST", body: WireFormat.encoder().encode(input))
     }
 
+    public func setEventGiftPhase(id: Int, phase: EventPlanPhase) async throws {
+        let _: EventGiftPhase = try await request(
+            "/api/v1/gifting/gifts/\(id)", method: "PATCH",
+            body: WireFormat.encoder().encode(EventGiftPhase(phase: phase))
+        )
+    }
+
     public func setEventPlanClosed(id: Int, closed: Bool) async throws -> EventPlan {
         try await request("/api/v1/gifting/occurrences/\(id)", method: "PATCH",
                           body: WireFormat.encoder().encode(EventPlanClose(closed: closed)))
@@ -217,6 +227,10 @@ private struct EventPlanCreate: Encodable {
     let occasionId: Int
     let date: CalendarDate
     let budgetTotal: Decimal?
+}
+
+private struct EventGiftPhase: Codable {
+    let phase: EventPlanPhase
 }
 
 private struct EventPlanClose: Encodable {

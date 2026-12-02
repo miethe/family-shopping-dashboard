@@ -1,14 +1,25 @@
 """Read and change account claims, with an audit row in the same transaction."""
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import CompoundSelect
 
 from app.core.exceptions import AppException, NotFoundError
 from app.models.activity import ActivityLog
 from app.models.person import Person
 from app.models.person_binding import PersonBinding
 from app.models.user import User
+
+
+def recipient_ids_for(user_id: int) -> CompoundSelect:
+    """Resolve the current claim, or all unclaimed people, in the read statement."""
+    bindings = PersonBinding.__table__
+    people = Person.__table__
+    own = select(bindings.c.person_id).where(bindings.c.user_id == user_id).correlate(None)
+    claimed = select(bindings.c.person_id).correlate(None)
+    candidates = select(people.c.id).where(~exists(own), people.c.id.not_in(claimed))
+    return own.union_all(candidates)
 
 
 class PersonBindingRepository:

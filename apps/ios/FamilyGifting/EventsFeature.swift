@@ -728,6 +728,7 @@ struct NativeEventPlanView: View {
     @State private var legacyBudget: BudgetMeter?
     @State private var error: String?
     @State private var busy = false
+    @State private var showCloseConfirmation = false
 
     var body: some View {
         ScrollView {
@@ -793,6 +794,10 @@ struct NativeEventPlanView: View {
                     Text("No budget set").font(ConfettiFont.detail)
                 }
                 Text("\(money(event.planned)) planned").font(ConfettiFont.detail)
+                if let excess = event.allowanceOverBudget, let limit = event.budgetTotal {
+                    Label("Allowances are \(money(excess)) over the \(money(limit)) budget", systemImage: "exclamationmark.triangle")
+                        .font(ConfettiFont.body)
+                }
                 if event.unknownPrices > 0 {
                     Text("Prices missing for \(event.unknownPrices) gifts").font(ConfettiFont.detail)
                 }
@@ -804,10 +809,24 @@ struct NativeEventPlanView: View {
                 ConfettiEmptyState(title: "No recipients yet", message: "Recipients and their gifts will appear here.", systemImage: "gift")
             }
         }
-        ForEach(event.envelopes) { envelope in recipient(envelope) }
-        Button(event.closed ? "Reopen event" : "Close event") { Task { await toggleClosed(event) } }
-            .buttonStyle(ConfettiButtonStyle(.secondary))
-            .disabled(busy)
+        ForEach(event.envelopes) { envelope in recipient(envelope, event: event) }
+        let gifts = event.giftsNotGiven ?? 0
+        let people = event.peopleWithoutBoughtGifts ?? 0
+        Button(event.closed ? "Reopen event" : "Close event") {
+            if !event.closed && (gifts > 0 || people > 0) {
+                showCloseConfirmation = true
+            } else {
+                Task { await toggleClosed(event) }
+            }
+        }
+        .buttonStyle(ConfettiButtonStyle(.secondary))
+        .disabled(busy)
+        .alert("Close this event?", isPresented: $showCloseConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Close event") { Task { await toggleClosed(event) } }
+        } message: {
+            Text("\(gifts) \(gifts == 1 ? "gift" : "gifts") not given yet, \(people) \(people == 1 ? "person" : "people") with nothing bought.")
+        }
     }
 
     @ViewBuilder private func legacyContent(_ event: Occasion, date: CalendarDate) -> some View {
@@ -846,7 +865,7 @@ struct NativeEventPlanView: View {
         }
     }
 
-    private func recipient(_ envelope: EventEnvelope) -> some View {
+    private func recipient(_ envelope: EventEnvelope, event: EventPlan) -> some View {
         ConfettiCard {
             VStack(alignment: .leading, spacing: 8) {
                 Text(envelope.personName).font(ConfettiFont.subheading).accessibilityAddTraits(.isHeader)
@@ -865,7 +884,26 @@ struct NativeEventPlanView: View {
                     ForEach(Array(envelope.gifts.enumerated()), id: \.offset) { _, gift in
                         Divider()
                         Text(gift.quantity > 1 ? "\(gift.name) × \(gift.quantity)" : gift.name).font(ConfettiFont.body)
-                        ConfettiStatusPill(title: gift.phase.title, tone: phaseTone(gift.phase))
+                        if let placement = gift.placementId, !event.closed, !model.fixture {
+                            Menu {
+                                ForEach(EventPlanPhase.allCases, id: \.self) { phase in
+                                    Button {
+                                        Task { await changePhase(placement, to: phase, eventID: event.id) }
+                                    } label: {
+                                        if phase == gift.phase { Label(phase.title, systemImage: "checkmark") }
+                                        else { Text(phase.title) }
+                                    }
+                                }
+                            } label: {
+                                ConfettiStatusPill(title: gift.phase.title, tone: phaseTone(gift.phase))
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityLabel("Phase for \(gift.name)")
+                            .accessibilityValue(gift.phase.title)
+                            .disabled(busy)
+                        } else {
+                            ConfettiStatusPill(title: gift.phase.title, tone: phaseTone(gift.phase))
+                        }
                         if let price = gift.price { Text(money(price)).font(ConfettiFont.detail) }
                     }
                 }
@@ -915,6 +953,20 @@ struct NativeEventPlanView: View {
                                               budget: legacyBudget?.budgetTotal)
             plan = event
             onUpdate(event)
+        } catch { self.error = eventError(error, model: model) }
+    }
+
+    private func changePhase(_ placement: Int, to phase: EventPlanPhase, eventID: Int) async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await model.client.setEventGiftPhase(id: placement, phase: phase)
+            let event = try await model.client.eventPlan(id: eventID)
+            plan = event
+            onUpdate(event)
+            await model.reload()
         } catch { self.error = eventError(error, model: model) }
     }
 

@@ -17,6 +17,7 @@ import { StoreLink } from "../shared";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("@/hooks/usePersonBindings", () => ({ usePersonBindings: () => ({ data: { viewer_person_id: 2 } }) }));
 vi.mock("@/hooks/usePersons", () => ({
   usePersons: () => ({ data: { items: [{ id: 1, display_name: "Wren" }] } }),
 }));
@@ -170,7 +171,7 @@ describe("Event gifting screens", () => {
   });
   it("keeps zero allowance distinct from an unset allowance", async () => {
     const user = userEvent.setup();
-    mount(<AllowanceForm occurrenceId={1} personId={1} />);
+    mount(<AllowanceForm occurrence={event} personId={1} />);
     await user.type(screen.getByLabelText("Gift count allowance"), "0");
     await user.click(screen.getByRole("button", { name: "Save allowance" }));
     await waitFor(() =>
@@ -179,6 +180,39 @@ describe("Event gifting screens", () => {
         count_allowance: 0,
       }),
     );
+  });
+  it("shows the plan overage and previews allowance changes without blocking save", async () => {
+    const user = userEvent.setup();
+    const overBudget = { ...event, allocated: "250", allowance_over_budget: "70" };
+    vi.mocked(giftingApi.occurrence).mockResolvedValue(overBudget);
+    mount(<EventOccurrence id={1} />);
+    const warnings = await screen.findAllByText("Allowances are $70.00 over the $180.00 budget");
+    expect(warnings.find((warning) => !warning.closest("details"))).toBeVisible();
+    await user.click(screen.getByText("Edit allowance"));
+    const amount = screen.getByLabelText("Money allowance");
+    await user.clear(amount);
+    await user.type(amount, "150");
+    expect(screen.getByText("Allowances are $120.00 over the $180.00 budget")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save allowance" }));
+    expect(giftingApi.allowance).toHaveBeenCalledWith(1, 1, {
+      money_allowance: "150",
+      count_allowance: 2,
+    });
+  });
+  it("requires confirmation with visible counts before closing and allows cancellation", async () => {
+    const user = userEvent.setup();
+    const outstanding = { ...event, gifts_not_given: 3, people_without_bought_gifts: 2 };
+    vi.mocked(giftingApi.occurrence).mockResolvedValue(outstanding);
+    vi.mocked(giftingApi.close).mockResolvedValue({ ...outstanding, closed: true });
+    mount(<EventOccurrence id={1} />);
+    await user.click(await screen.findByRole("button", { name: "Close event" }));
+    const dialog = screen.getByRole("dialog", { name: "Close this event?" });
+    expect(within(dialog).getByText("3 gifts not given yet, 2 people with nothing bought.")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(giftingApi.close).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Close event" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close event" }));
+    expect(giftingApi.close).toHaveBeenCalledWith(1, true);
   });
   it("allows every person section to collapse and keeps store links", async () => {
     const user = userEvent.setup();

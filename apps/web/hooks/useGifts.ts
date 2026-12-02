@@ -127,6 +127,7 @@ export function useUpdateGift(id: number) {
     mutationFn: (data: GiftUpdate) => giftApi.update(id, data),
     onSuccess: (updatedGift) => {
       syncGiftCaches(queryClient, updatedGift);
+      queryClient.invalidateQueries({ queryKey: ['gifting'] });
       // Invalidate to stay in sync with any filtered queries
       queryClient.invalidateQueries({ queryKey: ['gifts'], exact: false });
     },
@@ -199,6 +200,7 @@ export function useMarkGiftPurchased(giftId: number) {
     mutationFn: (data: { quantity_purchased?: number }) => giftApi.markPurchased(giftId, data),
     onSuccess: (updatedGift) => {
       syncGiftCaches(queryClient, updatedGift);
+      queryClient.invalidateQueries({ queryKey: ['gifting'] });
       queryClient.invalidateQueries({ queryKey: ['gifts'], exact: false });
     },
   });

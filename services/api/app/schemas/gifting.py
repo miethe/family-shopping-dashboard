@@ -86,6 +86,9 @@ class OccurrenceView(Totals):
     closed: bool
     budget_total: Decimal | None = None
     allocated: Decimal = Decimal("0")
+    allowance_over_budget: Decimal | None = None
+    gifts_not_given: int = 0
+    people_without_bought_gifts: int = 0
     remaining_money: Decimal | None = None
     envelopes: list[EnvelopeView]
 

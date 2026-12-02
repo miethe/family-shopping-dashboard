@@ -11,6 +11,7 @@ from app.models.gift import GiftStatus
 from app.models.occurrence import Occurrence
 from app.models.person import Person
 from app.repositories.gifting import GiftingRepository
+from app.repositories.placement_status import STANDALONE_STATUS
 from app.schemas.gifting import (
     ClosetGift,
     ClosetShelf,
@@ -126,7 +127,13 @@ class GiftingService:
                         **({} if own else totals.model_dump()),
                     )
                 )
-            totals = sum_totals(e for e in envelopes if not e.is_own)
+            visible_envelopes = [e for e in envelopes if not e.is_own]
+            totals = sum_totals(visible_envelopes)
+            # The viewer's own allowance is hidden and excluded from the warning.
+            allocated = sum(
+                (e.money_allowance or Decimal("0") for e in visible_envelopes), Decimal("0")
+            )
+            budget = occurrence.budget_total
             views.append(
                 OccurrenceView(
                     id=occurrence.id,
@@ -135,8 +142,12 @@ class GiftingService:
                     date=occurrence.date,
                     closed=occurrence.closed,
                     budget_total=occurrence.budget_total,
-                    allocated=sum(
-                        (e.money_allowance or Decimal("0") for e in envelopes), Decimal("0")
+                    allocated=allocated,
+                    allowance_over_budget=allocated - budget
+                    if budget is not None and allocated > budget else None,
+                    gifts_not_given=sum(totals.phases.values()) - totals.phases["given"],
+                    people_without_bought_gifts=sum(
+                        e.purchased_count == 0 for e in visible_envelopes
                     ),
                     remaining_money=None
                     if occurrence.budget_total is None
@@ -162,7 +173,9 @@ class GiftingService:
                     image_url=gift.image_url,
                     price=item.unit_price,
                     quantity=item.quantity,
-                    state=closet_state(item.phase, gift.status),
+                    state=closet_state(
+                        item.phase, (gift.extra_data or {}).get(STANDALONE_STATUS, gift.status)
+                    ),
                 )
             )
 
@@ -420,7 +433,7 @@ class GiftingService:
         if occurrence.closed:
             raise AppException("CONFLICT", "Reopen the event to undo a match", 409)
         recipients = {envelope for envelope, _ in await self.roll_call_people(occurrence, user_id)}
-        for item, _ in await self.repo.placements(user_id, occurrence_id=identifier):
+        for item, gift in await self.repo.placements(user_id, occurrence_id=identifier):
             if (
                 item.id == placement_id
                 and item.envelope_id in recipients
@@ -428,7 +441,7 @@ class GiftingService:
                     data.undo_token, match_undo_token(item, identifier, user_id)
                 )
             ):
-                if await self.repo.remove_considering_placement(placement_id):
+                if await self.repo.remove_considering_placement(placement_id, gift.id):
                     return
                 raise AppException("CONFLICT", "This gift has moved on from the ideas stage", 409)
         raise NotFoundError(message="Matched idea not found")
@@ -460,16 +473,7 @@ class GiftingService:
         )
 
     async def phase(self, identifier, data, user_id):
-        # Checking visible placements also protects private legacy list items.
-        visible = {item.id for item, _ in await self.repo.placements(user_id)}
-        if identifier not in visible:
-            raise NotFoundError()
-        item = await self.repo.lock_placement(identifier)
-        if item is None:
-            raise NotFoundError()
-        # All phases are directly selectable, allowing corrections and returns.
-        item.phase = data.phase
-        await self.repo.save(item)
+        item = await self.repo.set_phase(identifier, data.phase, user_id)
         return {"id": item.id, "phase": item.phase}
 
     async def capture(self, data, user_id):

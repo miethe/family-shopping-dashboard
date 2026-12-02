@@ -5,7 +5,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import true
+from sqlalchemy import select, true
 
 from app.core.config import settings
 from app.models.activity import ActivityLog
@@ -192,6 +192,17 @@ async def test_paired_household_and_mutation(
         == surprise.price
     )
 
+    placement = await async_session.scalar(select(OccurrenceGift.id).where(OccurrenceGift.gift_id == 47))
+    for phase in ("in_hand", "wrapped", "given"):
+        result = await client.patch(
+            f"{BASE}/gifting/gifts/{placement}", headers=buyer_headers, json={"phase": phase}
+        )
+        assert result.status_code == 200, result.text
+        assert (await get_json(client, "/gifts/47", buyer_headers))["status"] == "received"
+        assert_same_snapshot(before, {
+            path: await get_json(client, path, recipient_headers) for path in paths
+        })
+
     after = {path: await get_json(client, path, recipient_headers) for path in paths}
     assert_same_snapshot(before, after)
     gift_after = await client.get(f"{BASE}/gifts/47", headers=recipient_headers)
@@ -364,3 +375,108 @@ async def test_closet_snapshot_ignores_surprises_and_their_implicit_envelopes(
         for shelf in buyer_view["shelves"]
         for gift in shelf["gifts"]
     )
+
+
+@pytest.mark.asyncio
+async def test_private_placement_phase_cannot_change_visible_catalog_status(
+    client, async_session, auth_service, buyer_headers, test_occasion, test_person, test_list, test_gift
+):
+    from app.models.list import ListVisibility
+
+    observer = User(email="observer@example.test", password_hash="unused")
+    observer_person = Person(display_name="Synthetic observer")
+    async_session.add_all([observer, observer_person])
+    test_list.visibility = ListVisibility.private
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 25))
+    async_session.add(event)
+    await async_session.flush()
+    envelope = RecipientEnvelope(occurrence_id=event.id, person_id=test_person.id)
+    source = ListItem(gift_id=test_gift.id, list_id=test_list.id)
+    async_session.add_all([envelope, source])
+    await async_session.commit()
+    observer_headers = {
+        "Authorization": f"Bearer {auth_service.create_access_token(user_id=observer.id)}"
+    }
+    assert (
+        await client.post(f"{BASE}/person-bindings/{observer_person.id}", headers=observer_headers)
+    ).status_code == 204
+
+    gift_path = f"/gifts/{test_gift.id}"
+    before = await get_json(client, gift_path, observer_headers)
+    placement = OccurrenceGift(envelope_id=envelope.id, gift_id=test_gift.id, source_list_item_id=source.id)
+    async_session.add(placement)
+    await async_session.commit()
+    phase = await client.patch(
+        f"{BASE}/gifting/gifts/{placement.id}", headers=buyer_headers, json={"phase": "wrapped"}
+    )
+    assert phase.status_code == 200, phase.text
+    assert (await get_json(client, gift_path, buyer_headers))["status"] == "received"
+    assert (await get_json(client, gift_path, observer_headers)) == before
+    filtered = await get_json(client, "/gifts?statuses=received", observer_headers)
+    assert test_gift.id not in {gift["id"] for gift in filtered["items"]}
+
+
+@pytest.mark.asyncio
+async def test_own_placement_does_not_control_received_gift_catalog_status(
+    client, async_session, auth_service, buyer_headers, test_occasion, test_person, test_gift
+):
+    recipient = User(email="recipient@example.test", password_hash="unused")
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 25))
+    test_gift.status = GiftStatus.RECEIVED
+    async_session.add_all([recipient, event])
+    await async_session.flush()
+    envelope = RecipientEnvelope(occurrence_id=event.id, person_id=test_person.id)
+    async_session.add(envelope)
+    await async_session.commit()
+
+    recipient_headers = {
+        "Authorization": f"Bearer {auth_service.create_access_token(user_id=recipient.id)}"
+    }
+    claim = await client.post(
+        f"{BASE}/person-bindings/{test_person.id}", headers=recipient_headers
+    )
+    assert claim.status_code == 204, claim.text
+
+    gift_path = f"/gifts/{test_gift.id}"
+    paths = [gift_path, "/gifts", "/gifts?statuses=received", "/gifts?statuses=selected"]
+    before = {path: await get_json(client, path, recipient_headers) for path in paths}
+    assert before[gift_path]["status"] == "received"
+    assert before[gift_path]["status_holidays"] == []
+    assert [gift["id"] for gift in before["/gifts?statuses=received"]["items"]] == [test_gift.id]
+
+    placed = await client.post(
+        f"{BASE}/gifting/envelopes/{envelope.id}/gifts",
+        headers=buyer_headers,
+        json={"gift_id": test_gift.id},
+    )
+    assert placed.status_code == 201, placed.text
+    assert placed.json()["phase"] == "considering"
+    placement_id = placed.json()["placement_id"]
+    assert_same_snapshot(
+        before, {path: await get_json(client, path, recipient_headers) for path in paths}
+    )
+    buyer_view = await get_json(client, gift_path, buyer_headers)
+    assert buyer_view["status"] == "selected"
+    assert [holiday["id"] for holiday in buyer_view["status_holidays"]] == [event.id]
+    selected = await get_json(client, "/gifts?statuses=selected", buyer_headers)
+    assert [gift["id"] for gift in selected["items"]] == [test_gift.id]
+
+    wrapped = await client.patch(
+        f"{BASE}/gifting/gifts/{placement_id}", headers=buyer_headers, json={"phase": "wrapped"}
+    )
+    assert wrapped.status_code == 200, wrapped.text
+    assert_same_snapshot(
+        before, {path: await get_json(client, path, recipient_headers) for path in paths}
+    )
+
+    updated = await client.patch(
+        f"{BASE}{gift_path}", headers=recipient_headers, json={"status": "purchased"}
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["status"] == "purchased"
+    assert updated.json()["status_holidays"] == []
+    plan = await get_json(client, f"/gifting/occurrences/{event.id}", buyer_headers)
+    assert plan["envelopes"][0]["gifts"][0]["phase"] == "wrapped"
+    buyer_view = await get_json(client, gift_path, buyer_headers)
+    assert buyer_view["status"] == "received"
+    assert [holiday["id"] for holiday in buyer_view["status_holidays"]] == [event.id]

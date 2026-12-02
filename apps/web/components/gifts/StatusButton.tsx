@@ -27,6 +27,7 @@ import type { GiftStatus } from '@/types';
 export interface StatusButtonProps {
   giftId: number;
   currentStatus: GiftStatus;
+  includeIdea?: boolean;
   onStatusChange?: (status: GiftStatus) => void;
 }
 
@@ -58,6 +59,7 @@ function capitalize(str: string): string {
 export function StatusButton({
   giftId,
   currentStatus,
+  includeIdea = true,
   onStatusChange,
 }: StatusButtonProps) {
   const [isOpen, setIsOpen] = React.useState(false);
@@ -160,7 +162,7 @@ export function StatusButton({
           role="menu"
           aria-label="Gift status options"
         >
-          {STATUS_OPTIONS.map((option) => {
+          {STATUS_OPTIONS.filter((option) => includeIdea || option.value !== 'idea').map((option) => {
             const isSelected = option.value === currentStatus;
             const OptionIcon = option.icon;
 

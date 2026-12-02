@@ -124,6 +124,7 @@ export default function OccasionDetailPage({ params }: OccasionDetailPageProps) 
     return (
       <div className="space-y-4">
         <PageHeader
+          confetti
           title="Error"
           backHref="/occasions"
           breadcrumbItems={[
@@ -153,6 +154,7 @@ export default function OccasionDetailPage({ params }: OccasionDetailPageProps) 
     return (
       <div className="space-y-4">
         <PageHeader
+          confetti
           title="Not Found"
           backHref="/occasions"
           breadcrumbItems={[
@@ -185,9 +187,10 @@ export default function OccasionDetailPage({ params }: OccasionDetailPageProps) 
   return (
     <>
       {dialog}
-      <div className="min-h-screen bg-gray-50">
+      <div className="min-h-screen bg-bg-base">
         {/* Page Header */}
         <PageHeader
+          confetti
           title={occasion.name}
           subtitle={formatDate(occasion.date)}
           backHref="/occasions"
@@ -234,7 +237,7 @@ export default function OccasionDetailPage({ params }: OccasionDetailPageProps) 
 
           {/* Budget Status Section */}
           {budgetData?.has_budget && (
-            <section className="bg-white rounded-lg border border-gray-200 p-6 shadow-sm">
+            <section className="bg-surface-primary rounded-large border border-[rgb(var(--line))] p-6">
               <h3 className="text-lg font-semibold mb-4 text-gray-900">Budget Status</h3>
               {budgetLoading ? (
                 <BudgetMeterSkeleton />
