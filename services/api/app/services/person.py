@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.family_record.repository import INTERESTS, FamilyRecordRepository
+from app.models.person import Person
 from app.repositories.person import PersonRepository
 from app.schemas.person import (
     PersonBudget,
@@ -37,7 +41,7 @@ class PersonService:
         ```
     """
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, viewer_id: int | None = None) -> None:
         """
         Initialize person service with database session.
 
@@ -47,6 +51,23 @@ class PersonService:
         self.session = session
         self.repo = PersonRepository(session)
         self.hooks = PersonOccasionHooks(session)
+        self.family = FamilyRecordRepository(session)
+        self.viewer_id = viewer_id
+        self.family_interests = settings.FAMILY_RECORD_INTERESTS_ENABLED
+
+    async def _responses(self, people: list[Person]) -> list[PersonResponse]:
+        if not self.family_interests:
+            return [PersonResponse.model_validate(person) for person in people]
+
+        interests = await self.family.visible_interests(
+            [person.id for person in people], self.viewer_id
+        )
+        responses = []
+        for person in people:
+            response = PersonResponse.model_validate(person)
+            response.interests = interests.get(person.id)
+            responses.append(response)
+        return responses
 
     async def create(self, data: PersonCreate) -> PersonResponse:
         """
@@ -82,12 +103,22 @@ class PersonService:
         )
         person_data = self._normalize_payload(person_data)
 
-        # Create person in database
-        person = await self.repo.create(person_data)
+        if self.family_interests:
+            await self.family.lock_writes()
+            interests = person_data.pop(INTERESTS, None)
+            person = await self.repo.create(person_data, commit=False)
+            if interests is not None:
+                await self.family.edit_interests(person.id, interests, self.viewer_id)
+            else:
+                await self.family.ensure_person(person.id)
+            if group_ids:
+                await self.repo.set_groups(person.id, group_ids, commit=False)
+            await self.session.commit()
+        else:
+            person = await self.repo.create(person_data)
 
-        # Link to groups if provided
-        if group_ids:
-            await self.repo.set_groups(person.id, group_ids)
+            if group_ids:
+                await self.repo.set_groups(person.id, group_ids)
 
         # Fetch person with groups loaded
         person_with_groups = await self.repo.get_with_groups(person.id)
@@ -99,7 +130,7 @@ class PersonService:
         await self.hooks.on_person_created(person_with_groups)
 
         # Convert ORM model to DTO
-        return PersonResponse.model_validate(person_with_groups)
+        return (await self._responses([person_with_groups]))[0]
 
     async def get(self, person_id: int) -> PersonResponse | None:
         """
@@ -127,7 +158,7 @@ class PersonService:
         if person is None:
             return None
 
-        return PersonResponse.model_validate(person)
+        return (await self._responses([person]))[0]
 
     async def list(
         self,
@@ -186,7 +217,7 @@ class PersonService:
         )
 
         # Convert ORM models to DTOs
-        people_dtos = [PersonResponse.model_validate(person) for person in people]
+        people_dtos = await self._responses(people)
 
         return people_dtos, has_more, next_cursor
 
@@ -221,6 +252,10 @@ class PersonService:
             - updated_at timestamp is automatically updated
             - group_ids=None means don't change groups; group_ids=[] removes all groups
         """
+        edit_family_interests = self.family_interests and INTERESTS in data.model_fields_set
+        if edit_family_interests:
+            await self.family.lock_writes()
+
         # Check person exists
         existing_person = await self.repo.get(person_id)
         if existing_person is None:
@@ -234,17 +269,27 @@ class PersonService:
         update_dict = data.model_dump(exclude_unset=True)
         group_ids = update_dict.pop("group_ids", None)
         update_dict = self._normalize_payload(update_dict)
+        if edit_family_interests:
+            await self.family.edit_interests(
+                person_id, update_dict.pop(INTERESTS), self.viewer_id
+            )
+            update_dict["updated_at"] = func.now()
 
         # Update person fields if there are changes
         if update_dict:
-            updated_person = await self.repo.update(person_id, update_dict)
+            updated_person = await self.repo.update(
+                person_id, update_dict, commit=not edit_family_interests
+            )
             if updated_person is None:
                 # Should not happen since we checked existence, but handle gracefully
                 return None
 
         # Update group memberships if provided (None means don't change)
         if group_ids is not None:
-            await self.repo.set_groups(person_id, group_ids)
+            await self.repo.set_groups(person_id, group_ids, commit=not edit_family_interests)
+
+        if edit_family_interests:
+            await self.session.commit()
 
         # Fetch person with groups loaded
         person_with_groups = await self.repo.get_with_groups(person_id)
@@ -258,7 +303,7 @@ class PersonService:
         )
 
         # Convert ORM model to DTO
-        return PersonResponse.model_validate(person_with_groups)
+        return (await self._responses([person_with_groups]))[0]
 
     async def delete(self, person_id: int) -> bool:
         """

@@ -97,7 +97,7 @@ async def list_persons(
         - User must be authenticated to list persons
         - Groups are eagerly loaded for all returned persons
     """
-    service = PersonService(db)
+    service = PersonService(db, viewer_id=current_user_id)
     persons, has_more, next_cursor = await service.list(
         cursor=cursor, limit=limit, group_id=group_id
     )
@@ -164,7 +164,7 @@ async def create_person(
         - Timestamps are auto-generated
         - User must be authenticated
     """
-    service = PersonService(db)
+    service = PersonService(db, viewer_id=current_user_id)
     person = await service.create(data)
 
     return person
@@ -220,7 +220,7 @@ async def get_person(
         - Returns 404 if person doesn't exist
         - User must be authenticated
     """
-    service = PersonService(db)
+    service = PersonService(db, viewer_id=current_user_id)
     person = await service.get(person_id)
 
     if person is None:
@@ -295,7 +295,7 @@ async def update_person(
         - updated_at timestamp is automatically updated
         - User must be authenticated
     """
-    service = PersonService(db)
+    service = PersonService(db, viewer_id=current_user_id)
     person = await service.update(person_id, data)
 
     if person is None:
