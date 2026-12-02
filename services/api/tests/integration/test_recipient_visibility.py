@@ -278,3 +278,89 @@ async def test_claim_uniqueness_unbound_multi_recipient_and_undo(
         ]
         == other_user_id
     )
+
+
+@pytest.mark.asyncio
+async def test_closet_snapshot_ignores_surprises_and_their_implicit_envelopes(
+    client, async_session, auth_service, auth_headers, test_occasion, test_person
+):
+    buyer = User(email="closet-buyer@example.test", password_hash="unused")
+    child = Person(display_name="Synthetic child", birthdate=date(2017, 3, 1))
+    buyer_person = Person(display_name="Synthetic planner")
+    other = Person(display_name="Synthetic additional recipient")
+    occurrence = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 25))
+    visible = Gift(name="Visible puzzle", image_url=IMAGE, status=GiftStatus.SELECTED)
+    async_session.add_all([buyer, child, buyer_person, other, occurrence, visible])
+    await async_session.flush()
+    child_envelope = RecipientEnvelope(
+        occurrence_id=occurrence.id, person_id=child.id, count_allowance=5
+    )
+    async_session.add(child_envelope)
+    await async_session.flush()
+    placement = OccurrenceGift(
+        envelope_id=child_envelope.id, gift_id=visible.id, unit_price=Decimal("11.50"), quantity=2
+    )
+    async_session.add(placement)
+    await async_session.commit()
+
+    buyer_headers = {
+        "Authorization": f"Bearer {auth_service.create_access_token(user_id=buyer.id)}"
+    }
+    for person, headers in ((test_person, auth_headers), (buyer_person, buyer_headers)):
+        response = await client.post(f"{BASE}/person-bindings/{person.id}", headers=headers)
+        assert response.status_code == 204, response.text
+    path = f"/gifting/occurrences/{occurrence.id}/closet"
+    assert (await client.get(f"{BASE}{path}")).status_code in (401, 403)
+    before = await get_json(client, path, auth_headers)
+    assert [row["person_id"] for row in before["shelves"]] == [child.id, test_person.id]
+    assert before["shelves"][0]["gifts"] == [
+        {
+            "id": placement.id,
+            "state": "to_buy",
+            "name": visible.name,
+            "image_url": IMAGE,
+            "url": None,
+            "price": "11.50",
+            "quantity": 2,
+        }
+    ]
+    assert before["shelves"][1] == {
+        "person_id": test_person.id,
+        "person_name": test_person.display_name,
+        "photo_url": test_person.photo_url,
+        "is_own": True,
+        "gifts": [],
+    }
+
+    response = await client.post(
+        f"{BASE}/gifting/ideas",
+        headers=buyer_headers,
+        json={
+            "name": TITLE,
+            "price": "321.67",
+            "occurrence_id": occurrence.id,
+            "person_id": test_person.id,
+        },
+    )
+    assert response.status_code == 201, response.text
+    surprise_id = response.json()["id"]
+    implicit = RecipientEnvelope(occurrence_id=occurrence.id, person_id=other.id)
+    async_session.add(implicit)
+    await async_session.flush()
+    async_session.add(
+        OccurrenceGift(
+            envelope_id=implicit.id,
+            gift_id=surprise_id,
+            phase="wrapped",
+            unit_price=Decimal("321.67"),
+        )
+    )
+    await async_session.commit()
+
+    assert await get_json(client, path, auth_headers) == before
+    buyer_view = await get_json(client, path, buyer_headers)
+    assert any(
+        gift["name"] == TITLE and gift["state"] == "wrapped"
+        for shelf in buyer_view["shelves"]
+        for gift in shelf["gifts"]
+    )

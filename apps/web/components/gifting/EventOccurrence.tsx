@@ -243,6 +243,9 @@ export function EventOccurrence({ id }: { id: number }) {
           >
             <p>{dateLabel(o.date)}</p>
           </Hero>
+          <Button asChild className="mb-4">
+            <Link href={`/events/${id}/closet`}>Present Closet</Link>
+          </Button>
           <p className={styles.total}>{money(o.spent)} bought</p>
           <p>
             {o.remaining_money == null

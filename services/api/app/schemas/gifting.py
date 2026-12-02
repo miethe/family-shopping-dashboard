@@ -2,13 +2,13 @@
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import Field, HttpUrl
 
 from app.schemas.base import BaseSchema
 
-Phase = Literal["considering", "bought", "in_hand", "given"]
+Phase = Literal["considering", "bought", "in_hand", "wrapped", "given"]
 
 
 class OccurrenceCreate(BaseSchema):
@@ -60,9 +60,7 @@ class Totals(BaseSchema):
     planned: Decimal = Decimal("0")
     purchased_count: int = 0
     unknown_prices: int = 0
-    phases: dict[str, int] = Field(
-        default_factory=lambda: dict.fromkeys(["considering", "bought", "in_hand", "given"], 0)
-    )
+    phases: dict[str, int] = Field(default_factory=lambda: dict.fromkeys(get_args(Phase), 0))
 
 
 class EnvelopeView(Allowance, Totals):
@@ -109,3 +107,30 @@ class YearRollup(Totals):
     allocated: Decimal
     budget_total: Decimal | None = None
     events: list[EventRollup]
+
+
+ClosetState = Literal["idea", "to_buy", "bought", "wrapped", "given"]
+
+
+class ClosetGift(BaseSchema):
+    id: int
+    name: str
+    url: str | None
+    image_url: str | None
+    price: Decimal | None
+    quantity: int
+    state: ClosetState
+
+
+class ClosetShelf(BaseSchema):
+    person_id: int
+    person_name: str
+    photo_url: str | None
+    is_own: bool
+    gifts: list[ClosetGift]
+
+
+class ClosetView(BaseSchema):
+    name: str
+    date: date
+    shelves: list[ClosetShelf]

@@ -7,6 +7,7 @@ from app.core.deps import get_current_user, get_gift_db
 from app.schemas.gifting import (
     Allowance,
     CaptureCreate,
+    ClosetView,
     GiftCard,
     OccurrenceCreate,
     OccurrenceUpdate,
@@ -38,6 +39,11 @@ async def create(data: OccurrenceCreate, svc=Depends(service), user=Depends(get_
 @router.get("/occurrences/{identifier}", response_model=OccurrenceView)
 async def occurrence(identifier: int, svc=Depends(service), user=Depends(get_current_user)):
     return await svc.occurrence(identifier, user)
+
+
+@router.get("/occurrences/{identifier}/closet", response_model=ClosetView)
+async def closet(identifier: int, svc=Depends(service), user=Depends(get_current_user)):
+    return await svc.closet(identifier, user)
 
 
 @router.patch("/occurrences/{identifier}", response_model=OccurrenceView)

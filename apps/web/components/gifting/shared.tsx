@@ -70,7 +70,7 @@ export function PhaseCounts({ totals }: { totals: Totals }) {
       {phases.map((p) => (
         <div key={p} data-phase={p}>
           <span>{phaseLabel[p]}</span>
-          <strong>{totals.phases[p]}</strong>
+          <strong>{totals.phases[p] ?? 0}</strong>
         </div>
       ))}
     </div>

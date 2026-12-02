@@ -65,16 +65,63 @@ public struct EventEnvelope: Decodable, Identifiable, Sendable {
     public let gifts: [EventPlanGift]
 }
 
+public enum EventPlanPhase: String, Decodable, Sendable {
+    case considering, bought, inHand = "in_hand", wrapped, given
+
+    public var title: String {
+        switch self {
+        case .considering: "Considering"
+        case .bought: "Bought"
+        case .inHand: "In hand"
+        case .wrapped: "Wrapped"
+        case .given: "Given"
+        }
+    }
+}
+
 public struct EventPlanGift: Decodable, Sendable {
     public let id: Int
     public let name: String
     public let placementId: Int?
     @OptionalMoney public var price: Decimal?
     public let quantity: Int
-    public let phase: String
+    public let phase: EventPlanPhase
+}
+
+public enum ClosetState: String, Decodable, CaseIterable, Sendable {
+    case idea, toBuy = "to_buy", bought, wrapped, given
+}
+
+public struct ClosetGift: Decodable, Identifiable, Sendable {
+    public let id: Int
+    public let name: String
+    public let url: String?
+    public let imageUrl: String?
+    @OptionalMoney public var price: Decimal?
+    public let quantity: Int
+    public let state: ClosetState
+}
+
+public struct ClosetShelf: Decodable, Identifiable, Sendable {
+    public var id: Int { personId }
+    public let personId: Int
+    public let personName: String
+    public let photoUrl: String?
+    public let isOwn: Bool
+    public let gifts: [ClosetGift]
+}
+
+public struct ClosetPlan: Decodable, Sendable {
+    public let name: String
+    public let date: CalendarDate
+    public let shelves: [ClosetShelf]
 }
 
 extension APIClient {
+    public func closet(id: Int) async throws -> ClosetPlan {
+        try await request("/api/v1/gifting/occurrences/\(id)/closet")
+    }
+
     public func createEventOccasion(_ input: EventOccasionCreate) async throws -> Occasion {
         try await request("/api/v1/occasions", method: "POST", body: WireFormat.encoder().encode(input))
     }

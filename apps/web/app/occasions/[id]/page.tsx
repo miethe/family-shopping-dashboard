@@ -11,8 +11,10 @@
 'use client';
 
 import { use, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
+import { useOccurrences } from '@/hooks/useGifting';
 import { useOccasion, useDeleteOccasion } from '@/hooks/useOccasion';
 import { useBudgetMeter, useBudgetWarning } from '@/hooks/useBudgetMeter';
 import { PageHeader } from '@/components/layout';
@@ -76,6 +78,9 @@ export default function OccasionDetailPage({ params }: OccasionDetailPageProps) 
 
   const { data: occasion, isLoading, error } = useOccasion(occasionId);
   const deleteMutation = useDeleteOccasion(occasionId);
+  const { data: occurrences } = useOccurrences();
+  const closetDate = occasion?.is_active ? occasion.next_occurrence ?? occasion.date : occasion?.date;
+  const closetPlan = occurrences?.find(plan => plan.occasion_id === occasionId && plan.date === closetDate);
 
   // Budget data - only fetch if occasion exists
   const { data: budgetData, isLoading: budgetLoading } = useBudgetMeter(occasionId);
@@ -212,6 +217,11 @@ export default function OccasionDetailPage({ params }: OccasionDetailPageProps) 
         <div className="px-4 py-6 md:px-6 space-y-6 max-w-4xl mx-auto">
           {/* Occasion Detail Card */}
           <OccasionDetail occasion={occasion} />
+          {closetPlan && (
+            <Button asChild>
+              <Link href={`/events/${closetPlan.id}/closet`}>Present Closet</Link>
+            </Button>
+          )}
 
           {/* Recipients Section */}
           {occasion.person_ids && occasion.person_ids.length > 0 && (
