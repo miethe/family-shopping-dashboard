@@ -35,9 +35,10 @@ public extension APIClient {
 }
 
 public extension Gift {
-    /// A list can move an idea forward independently of its catalog entry.
+    /// For gifts without holiday placements, list statuses can advance the catalog stage.
     var planningStatus: GiftStatus {
-        GiftStatus.allCases.last { stage in
+        if statusHolidays?.isEmpty == false { return status }
+        return GiftStatus.allCases.last { stage in
             stage == status || listItems.contains { $0.status == stage.rawValue }
         } ?? status
     }

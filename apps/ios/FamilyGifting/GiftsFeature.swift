@@ -51,7 +51,7 @@ struct NativeGiftsView: View {
                 .buttonStyle(.plain)
                 .giftListRow()
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    if let next = gift.planningStatus.followingStage {
+                    if !gift.statusManagedInHoliday, let next = gift.planningStatus.followingStage {
                         Button { Task { await advance(gift, to: next) } } label: {
                             Label(next.actionTitle, systemImage: next.stageSymbol)
                         }
@@ -200,7 +200,9 @@ struct NativeGiftDetailView: View {
                 if let error = model.error { ErrorNotice(message: error) }
                 locationCard
                 purchaseDetails
-                if let next = gift.planningStatus.followingStage {
+                if gift.statusManagedInHoliday, let holidays = gift.statusHolidays {
+                    holidayStatusLinks(holidays)
+                } else if let next = gift.planningStatus.followingStage {
                     Button {
                         Task { await advance(to: next) }
                     } label: {
@@ -218,6 +220,9 @@ struct NativeGiftDetailView: View {
         .background(theme.paper)
         .navigationTitle("Gift details")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            if let latest = try? await model.client.gift(id: gift.id) { gift = latest }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { editor = .details } label: {
@@ -227,6 +232,25 @@ struct NativeGiftDetailView: View {
         }
         .sheet(item: $editor) { mode in
             GiftEditor(model: model, gift: gift, notesOnly: mode == .notes) { gift = $0 }
+        }
+    }
+
+    private func holidayStatusLinks(_ holidays: [GiftStatusHoliday]) -> some View {
+        ConfettiCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(holidays.count > 1 ? "Set this in each holiday" : "Reopen the holiday to change its gift status")
+                    .font(ConfettiFont.subheading)
+                ForEach(holidays) { holiday in
+                    let date = holiday.date.date.formatted(date: .abbreviated, time: .omitted)
+                    NavigationLink {
+                        NativeEventPlanView(model: model, route: .plan(holiday.id))
+                    } label: {
+                        Label("\(holiday.name) · \(date)", systemImage: "calendar")
+                    }
+                    .buttonStyle(ConfettiButtonStyle(.secondary))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -532,6 +556,9 @@ private struct GiftCatalogRow: View {
                             if !summary.isEmpty { metadata(summary) }
                             statusPill(status)
                         }
+                    }
+                    if gift.statusManagedInHoliday {
+                        metadata((gift.statusHolidays?.count ?? 0) > 1 ? "Set this in each holiday" : "Reopen the holiday to change its gift status")
                     }
                     if let notes = gift.notes?.trimmed.nonempty {
                         Divider()
@@ -844,6 +871,11 @@ private extension AppModel {
 }
 
 private extension Gift {
+    var statusManagedInHoliday: Bool {
+        let holidays = statusHolidays ?? []
+        return holidays.count > 1 || holidays.first?.closed == true
+    }
+
     func recipients(from people: [Person]) -> [String] {
         let ids = giftPeople.isEmpty ? personIds : giftPeople.filter { $0.role == "recipient" }.map(\.personId)
         return people.filter { ids.contains($0.id) }.map(\.displayName)
