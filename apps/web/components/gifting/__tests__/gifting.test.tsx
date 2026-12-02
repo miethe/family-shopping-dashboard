@@ -241,3 +241,22 @@ describe("Event gifting screens", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });
+
+it("blanks the viewer's own receipt budget and gift counts", async () => {
+  const own = {
+    ...event.envelopes[0],
+    id: 2, person_id: 42, person_name: "Synthetic viewer", is_own: true,
+    money_allowance: "0", count_allowance: 0, spent: "0", remaining_money: "0",
+    remaining_count: 0, purchased_count: 0, gifts: [],
+  };
+  vi.mocked(giftingApi.budgets).mockResolvedValue({
+    ...totals, year: 2026, allocated: "100", budget_total: "180",
+    events: [{ ...totals, occasion_id: 1, name: "Winter gathering", allocated: "100",
+      budget_total: "180", occurrences: [{ ...event, envelopes: [...event.envelopes, own] }] }],
+  });
+  mount(<EventBudgets />);
+  const viewer = await screen.findByRole("heading", { name: "Synthetic viewer" });
+  expect(viewer.closest("article")).toHaveTextContent(/^Synthetic viewer$/);
+  expect(screen.getByText("$40.00 bought · $60.00 remaining")).toBeVisible();
+  expect(screen.getByText("2 gifts maximum · 1 remaining")).toBeVisible();
+});

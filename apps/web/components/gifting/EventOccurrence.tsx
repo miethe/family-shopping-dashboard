@@ -110,6 +110,14 @@ function EnvelopeCard({
       all.findIndex((x) => x.id === g.id) === i &&
       !envelope.gifts.some((x) => x.id === g.id),
   );
+  if (envelope.is_own) {
+    return (
+      <article className={styles.envelope}>
+        <h3><Link href={`/people/${envelope.person_id}`}>{envelope.person_name} →</Link></h3>
+        <p className={styles.note}>Surprises for you stay hidden.</p>
+      </article>
+    );
+  }
   return (
     <article className={styles.envelope}>
       <div className={styles.envelopeHeader}>
@@ -143,7 +151,7 @@ function EnvelopeCard({
             max={Number(envelope.money_allowance)}
           />
         )}
-      {envelope.unknown_prices > 0 && (
+      {(envelope.unknown_prices ?? 0) > 0 && (
         <p className={styles.note}>
           {envelope.unknown_prices} gifts have unknown prices; totals are
           incomplete.
@@ -243,9 +251,10 @@ export function EventOccurrence({ id }: { id: number }) {
           >
             <p>{dateLabel(o.date)}</p>
           </Hero>
-          <Button asChild className="mb-4">
-            <Link href={`/events/${id}/closet`}>Present Closet</Link>
-          </Button>
+          <div className="mb-4 flex flex-wrap gap-2">
+            <Button asChild><Link href={`/events/${id}/who`}>Who needs gifts?</Link></Button>
+            <Button asChild variant="outline"><Link href={`/events/${id}/closet`}>Present Closet</Link></Button>
+          </div>
           <p className={styles.total}>{money(o.spent)} bought</p>
           <p>
             {o.remaining_money == null

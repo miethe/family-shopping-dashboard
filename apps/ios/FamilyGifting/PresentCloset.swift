@@ -92,6 +92,13 @@ struct NativePresentCloset: View {
             Text(ownNote).font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
         }
 
+        NavigationLink {
+            NativeWhoNeedsGifts(model: model, eventID: eventID)
+        } label: {
+            Label("Who needs gifts?", systemImage: "checklist")
+        }
+        .buttonStyle(ConfettiButtonStyle(.secondary))
+
         Picker("Closet view", selection: $mode) {
             ForEach(ClosetMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }

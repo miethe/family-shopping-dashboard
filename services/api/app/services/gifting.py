@@ -1,12 +1,14 @@
 """Allowance rules and DTO assembly. Null allowances mean unset; zero is a real cap."""
 
+import hmac
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
-from app.core.exceptions import ValidationError
+from app.core.config import settings
+from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.models.gift import GiftStatus
-from app.models.occurrence import Occurrence, OccurrenceGift
+from app.models.occurrence import Occurrence
 from app.models.person import Person
 from app.repositories.gifting import GiftingRepository
 from app.schemas.gifting import (
@@ -17,9 +19,14 @@ from app.schemas.gifting import (
     EnvelopeView,
     EventRollup,
     GiftCard,
+    MatchReceipt,
     OccurrenceView,
     PersonView,
+    PlacementCreate,
+    RollCallPerson,
+    RollCallView,
     Totals,
+    UnmatchedIdea,
     YearRollup,
 )
 
@@ -52,17 +59,23 @@ def is_child(birthdate: date | None, event_date: date) -> bool:
     return age < 18
 
 
+def match_undo_token(item, occurrence_id: int, user_id: int) -> str:
+    # Scope the receipt to this match and its actor without storing a new column.
+    payload = f"roll-call:{user_id}:{occurrence_id}:{item.id}:{item.gift_id}:{item.created_at}"
+    return hmac.digest(settings.JWT_SECRET_KEY.encode(), payload.encode(), "sha256").hex()
+
+
 class GiftingService:
     def __init__(self, session):
         self.repo = GiftingRepository(session)
 
     async def occurrences(self, user_id: int) -> list[OccurrenceView]:
         placements = await self.repo.placements(user_id)
-        envelope_rows = await self.repo.envelopes()
+        envelope_rows = await self.repo.envelopes(user_id)
         views = []
         for occurrence, occasion in await self.repo.occurrences():
             envelopes = []
-            for envelope, person in envelope_rows:
+            for envelope, person, own in envelope_rows:
                 if envelope.occurrence_id != occurrence.id:
                     continue
                 gifts = [
@@ -93,19 +106,20 @@ class GiftingService:
                         id=envelope.id,
                         person_id=person.id,
                         person_name=person.display_name,
-                        money_allowance=envelope.money_allowance,
-                        count_allowance=envelope.count_allowance,
+                        is_own=own,
+                        money_allowance=None if own else envelope.money_allowance,
+                        count_allowance=None if own else envelope.count_allowance,
                         remaining_money=None
-                        if envelope.money_allowance is None
+                        if own or envelope.money_allowance is None
                         else envelope.money_allowance - totals.spent,
                         remaining_count=None
-                        if envelope.count_allowance is None
+                        if own or envelope.count_allowance is None
                         else envelope.count_allowance - totals.purchased_count,
                         gifts=gifts,
-                        **totals.model_dump(),
+                        **({} if own else totals.model_dump()),
                     )
                 )
-            totals = sum_totals(envelopes)
+            totals = sum_totals(e for e in envelopes if not e.is_own)
             views.append(
                 OccurrenceView(
                     id=occurrence.id,
@@ -177,6 +191,97 @@ class GiftingService:
             shelves=[shelf for _, shelf in sorted(shelves, key=lambda row: row[0])],
         )
 
+    async def roll_call_people(self, occurrence, user_id):
+        placements = defaultdict(list)
+        for item, _ in await self.repo.placements(user_id, occurrence_id=occurrence.id):
+            placements[item.envelope_id].append(item)
+        people = []
+        for person, envelope_id, own, linked, money, count in await self.repo.closet_recipients(
+            occurrence, user_id
+        ):
+            items = placements[envelope_id]
+            # Match the Closet's participation rule. A hidden capture can leave
+            # an incidental envelope, which alone must never add a row.
+            if own or not (linked or money is not None or count is not None or items):
+                continue
+            bought = sum(item.quantity for item in items if item.phase != "considering")
+            ideas = sum(item.quantity for item in items if item.phase == "considering")
+            target = count if count is not None else 1
+            row = RollCallPerson(
+                person_id=person.id,
+                person_name=person.display_name,
+                photo_url=person.photo_url,
+                is_child=is_child(person.birthdate, occurrence.date),
+                bought=bought,
+                ideas=ideas,
+                remaining=max(0, target - bought),
+                target=target,
+            )
+            people.append((envelope_id, row))
+        return sorted(
+            people,
+            key=lambda pair: (
+                -pair[1].remaining,
+                not pair[1].is_child,
+                pair[1].bought,
+                pair[1].person_name.casefold(),
+                pair[1].person_id,
+            ),
+        )
+
+    async def roll_call(self, identifier, user_id):
+        occurrence, name = await self.repo.closet_event(identifier)
+        return RollCallView(
+            name=name,
+            date=occurrence.date,
+            closed=occurrence.closed,
+            people=[row for _, row in await self.roll_call_people(occurrence, user_id)],
+            ideas=[
+                UnmatchedIdea(
+                    id=gift.id,
+                    name=gift.name,
+                    image_url=gift.image_url,
+                    price=gift.sale_price if gift.sale_price is not None else gift.price,
+                )
+                for gift in await self.repo.unmatched_ideas(user_id)
+            ],
+        )
+
+    async def match_idea(self, identifier, data, user_id):
+        occurrence, _ = await self.repo.closet_event(identifier)
+        if occurrence.closed:
+            raise AppException("CONFLICT", "Reopen the event to match ideas", 409)
+        gift = await self.repo.lock_gift(data.gift_id)
+        if not await self.repo.unmatched_ideas(user_id, gift_id=gift.id):
+            raise NotFoundError(message="Unmatched idea not found")
+        for envelope, row in await self.roll_call_people(occurrence, user_id):
+            if row.person_id == data.person_id and row.remaining > 0:
+                item = await self.repo.save_placement(
+                    envelope, PlacementCreate(gift_id=gift.id), gift
+                )
+                return MatchReceipt(
+                    placement_id=item.id, undo_token=match_undo_token(item, identifier, user_id)
+                )
+        raise NotFoundError(message="Recipient still needing a gift not found")
+
+    async def undo_match(self, identifier, placement_id, data, user_id):
+        occurrence, _ = await self.repo.closet_event(identifier)
+        if occurrence.closed:
+            raise AppException("CONFLICT", "Reopen the event to undo a match", 409)
+        recipients = {envelope for envelope, _ in await self.roll_call_people(occurrence, user_id)}
+        for item, _ in await self.repo.placements(user_id, occurrence_id=identifier):
+            if (
+                item.id == placement_id
+                and item.envelope_id in recipients
+                and hmac.compare_digest(
+                    data.undo_token, match_undo_token(item, identifier, user_id)
+                )
+            ):
+                if await self.repo.remove_considering_placement(placement_id):
+                    return
+                raise AppException("CONFLICT", "This gift has moved on from the ideas stage", 409)
+        raise NotFoundError(message="Matched idea not found")
+
     async def create(self, data, user_id):
         row = await self.repo.create_occurrence(data)
         return await self.occurrence(row.id, user_id)
@@ -207,10 +312,10 @@ class GiftingService:
         # Checking visible placements also protects private legacy list items.
         visible = {item.id for item, _ in await self.repo.placements(user_id)}
         if identifier not in visible:
-            from app.core.exceptions import NotFoundError
-
             raise NotFoundError()
-        item = await self.repo.require(OccurrenceGift, identifier)
+        item = await self.repo.lock_placement(identifier)
+        if item is None:
+            raise NotFoundError()
         # All phases are directly selectable, allowing corrections and returns.
         item.phase = data.phase
         await self.repo.save(item)

@@ -1096,6 +1096,11 @@
             "title": "Id",
             "type": "integer"
           },
+          "is_own": {
+            "default": false,
+            "title": "Is Own",
+            "type": "boolean"
+          },
           "money_allowance": {
             "anyOf": [
               {
@@ -1117,22 +1122,41 @@
             "type": "string"
           },
           "phases": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Phases",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phases"
           },
           "planned": {
-            "default": "0",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Planned",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned"
           },
           "purchased_count": {
-            "default": 0,
-            "title": "Purchased Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchased Count"
           },
           "remaining_count": {
             "anyOf": [
@@ -1158,15 +1182,27 @@
             "title": "Remaining Money"
           },
           "spent": {
-            "default": "0",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Spent",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spent"
           },
           "unknown_prices": {
-            "default": 0,
-            "title": "Unknown Prices",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unknown Prices"
           }
         },
         "required": [
@@ -3820,6 +3856,24 @@
         "title": "MarkPurchasedRequest",
         "type": "object"
       },
+      "MatchReceipt": {
+        "properties": {
+          "placement_id": {
+            "title": "Placement Id",
+            "type": "integer"
+          },
+          "undo_token": {
+            "title": "Undo Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "placement_id",
+          "undo_token"
+        ],
+        "title": "MatchReceipt",
+        "type": "object"
+      },
       "OccasionCreate": {
         "properties": {
           "date": {
@@ -5336,6 +5390,19 @@
         "title": "PlacementCreate",
         "type": "object"
       },
+      "PlacementReceipt": {
+        "properties": {
+          "placement_id": {
+            "title": "Placement Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "placement_id"
+        ],
+        "title": "PlacementReceipt",
+        "type": "object"
+      },
       "PlacementUpdate": {
         "properties": {
           "phase": {
@@ -5354,6 +5421,26 @@
           "phase"
         ],
         "title": "PlacementUpdate",
+        "type": "object"
+      },
+      "QuickMatch": {
+        "properties": {
+          "gift_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Gift Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Person Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gift_id",
+          "person_id"
+        ],
+        "title": "QuickMatch",
         "type": "object"
       },
       "RegistrationResponse": {
@@ -5416,6 +5503,101 @@
           "email"
         ],
         "title": "RegistrationResponse",
+        "type": "object"
+      },
+      "RollCallPerson": {
+        "properties": {
+          "bought": {
+            "title": "Bought",
+            "type": "integer"
+          },
+          "ideas": {
+            "title": "Ideas",
+            "type": "integer"
+          },
+          "is_child": {
+            "title": "Is Child",
+            "type": "boolean"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "person_name": {
+            "title": "Person Name",
+            "type": "string"
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Url"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "target": {
+            "title": "Target",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "person_id",
+          "person_name",
+          "photo_url",
+          "is_child",
+          "bought",
+          "ideas",
+          "remaining",
+          "target"
+        ],
+        "title": "RollCallPerson",
+        "type": "object"
+      },
+      "RollCallView": {
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "ideas": {
+            "items": {
+              "$ref": "#/components/schemas/UnmatchedIdea"
+            },
+            "title": "Ideas",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/RollCallPerson"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "date",
+          "closed",
+          "people",
+          "ideas"
+        ],
+        "title": "RollCallView",
         "type": "object"
       },
       "SessionTokenRequest": {
@@ -5948,6 +6130,63 @@
           "expires_in"
         ],
         "title": "TokenResponse",
+        "type": "object"
+      },
+      "UndoMatch": {
+        "properties": {
+          "undo_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Undo Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "undo_token"
+        ],
+        "title": "UndoMatch",
+        "type": "object"
+      },
+      "UnmatchedIdea": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "image_url",
+          "price"
+        ],
+        "title": "UnmatchedIdea",
         "type": "object"
       },
       "UserCreate": {
@@ -8062,6 +8301,176 @@
           }
         ],
         "summary": "Allowance",
+        "tags": [
+          "gifting"
+        ]
+      }
+    },
+    "/api/v1/gifting/occurrences/{identifier}/roll-call": {
+      "get": {
+        "operationId": "roll_call_api_v1_gifting_occurrences__identifier__roll_call_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "title": "Identifier",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollCallView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Roll Call",
+        "tags": [
+          "gifting"
+        ]
+      }
+    },
+    "/api/v1/gifting/occurrences/{identifier}/roll-call/matches": {
+      "post": {
+        "operationId": "quick_match_api_v1_gifting_occurrences__identifier__roll_call_matches_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "title": "Identifier",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickMatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchReceipt"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Quick Match",
+        "tags": [
+          "gifting"
+        ]
+      }
+    },
+    "/api/v1/gifting/occurrences/{identifier}/roll-call/matches/{placement_id}/undo": {
+      "post": {
+        "operationId": "undo_match_api_v1_gifting_occurrences__identifier__roll_call_matches__placement_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "title": "Identifier",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "placement_id",
+            "required": true,
+            "schema": {
+              "title": "Placement Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoMatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementReceipt"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Undo Match",
         "tags": [
           "gifting"
         ]

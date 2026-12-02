@@ -60,6 +60,7 @@ public struct EventEnvelope: Decodable, Identifiable, Sendable {
     public let id: Int
     public let personId: Int
     public let personName: String
+    public let isOwn: Bool?
     @OptionalMoney public var moneyAllowance: Decimal?
     public let countAllowance: Int?
     public let gifts: [EventPlanGift]
@@ -117,7 +118,70 @@ public struct ClosetPlan: Decodable, Sendable {
     public let shelves: [ClosetShelf]
 }
 
+public struct RollCallPerson: Decodable, Identifiable, Sendable {
+    public var id: Int { personId }
+    public let personId: Int
+    public let personName: String
+    public let photoUrl: String?
+    public let bought: Int
+    public let ideas: Int
+    public let remaining: Int
+    public let target: Int
+}
+
+public struct UnmatchedIdea: Decodable, Identifiable, Sendable {
+    public let id: Int
+    public let name: String
+    public let imageUrl: String?
+    @OptionalMoney public var price: Decimal?
+}
+
+public struct GiftRollCall: Decodable, Sendable {
+    public let name: String
+    public let date: CalendarDate
+    public let closed: Bool
+    public let people: [RollCallPerson]
+    public let ideas: [UnmatchedIdea]
+}
+
+private struct MatchInput: Encodable {
+    let giftId: Int
+    let personId: Int
+}
+
+public struct IdeaMatchReceipt: Decodable, Sendable {
+    public let placementId: Int
+    fileprivate let undoToken: String
+}
+
+private struct PlacementReceipt: Decodable {
+    let placementId: Int
+}
+
+private struct UndoMatchInput: Encodable {
+    let undoToken: String
+}
+
 extension APIClient {
+    public func giftRollCall(eventID: Int) async throws -> GiftRollCall {
+        try await request("/api/v1/gifting/occurrences/\(eventID)/roll-call")
+    }
+
+    public func matchIdea(eventID: Int, giftID: Int, personID: Int) async throws -> IdeaMatchReceipt {
+        let input = MatchInput(giftId: giftID, personId: personID)
+        return try await request(
+            "/api/v1/gifting/occurrences/\(eventID)/roll-call/matches", method: "POST",
+            body: WireFormat.encoder().encode(input)
+        )
+    }
+
+    public func undoIdeaMatch(eventID: Int, receipt: IdeaMatchReceipt) async throws {
+        let _: PlacementReceipt = try await request(
+            "/api/v1/gifting/occurrences/\(eventID)/roll-call/matches/\(receipt.placementId)/undo", method: "POST",
+            body: WireFormat.encoder().encode(UndoMatchInput(undoToken: receipt.undoToken))
+        )
+    }
+
     public func closet(id: Int) async throws -> ClosetPlan {
         try await request("/api/v1/gifting/occurrences/\(id)/closet")
     }

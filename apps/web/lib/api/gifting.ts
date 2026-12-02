@@ -25,7 +25,13 @@ export interface Totals {
   unknown_prices: number;
   phases: Record<Exclude<Phase, "wrapped">, number> & Partial<Record<"wrapped", number>>;
 }
-export interface Envelope extends Totals {
+export interface Envelope {
+  is_own?: boolean;
+  spent: string | null;
+  planned: string | null;
+  purchased_count: number | null;
+  unknown_prices: number | null;
+  phases: Totals["phases"] | null;
   id: number;
   person_id: number;
   person_name: string;
@@ -99,12 +105,45 @@ export interface ClosetData {
   shelves: ClosetShelf[];
 }
 
+export interface RollCallPerson {
+  person_id: number;
+  person_name: string;
+  photo_url: string | null;
+  is_child: boolean;
+  bought: number;
+  ideas: number;
+  remaining: number;
+  target: number;
+}
+export interface UnmatchedIdea {
+  id: number;
+  name: string;
+  image_url: string | null;
+  price: string | null;
+}
+export interface RollCallData {
+  name: string;
+  date: string;
+  closed: boolean;
+  people: RollCallPerson[];
+  ideas: UnmatchedIdea[];
+}
+export interface MatchReceipt {
+  placement_id: number;
+  undo_token: string;
+}
 const base = "/gifting";
+const rollCallPath = (id: number) => `${base}/occurrences/${id}/roll-call`;
 export const giftingApi = {
   occurrences: () => apiClient.get<Occurrence[]>(`${base}/occurrences`),
   occurrence: (id: number) =>
     apiClient.get<Occurrence>(`${base}/occurrences/${id}`),
   closet: (id: number) => apiClient.get<ClosetData>(`${base}/occurrences/${id}/closet`),
+  rollCall: (id: number) => apiClient.get<RollCallData>(rollCallPath(id)),
+  match: (id: number, giftId: number, personId: number) =>
+    apiClient.post<MatchReceipt>(`${rollCallPath(id)}/matches`, { gift_id: giftId, person_id: personId }),
+  undoMatch: (id: number, receipt: MatchReceipt) =>
+    apiClient.post<{ placement_id: number }>(`${rollCallPath(id)}/matches/${receipt.placement_id}/undo`, { undo_token: receipt.undo_token }),
   create: (data: {
     occasion_id: number;
     date: string;
