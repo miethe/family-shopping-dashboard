@@ -18,15 +18,21 @@ import { cn } from '@/lib/utils';
 import { GiftImage } from '@/components/common/GiftImage';
 import type { ListItemWithGift, ListItemStatus } from '@/types';
 
+export const kanbanStatusLabels: Record<ListItemStatus, string> = {
+  idea: 'Idea', selected: 'Selected', purchased: 'Purchased', received: 'Received',
+};
+
 interface KanbanCardProps {
   item: ListItemWithGift;
   status: ListItemStatus;
   onDragStart: (item: ListItemWithGift) => void;
   onDragEnd: () => void;
+  onMove: (item: ListItemWithGift, status: ListItemStatus) => void;
+  moving: boolean;
   onClick?: (item: ListItemWithGift) => void;
 }
 
-export function KanbanCard({ item, status, onDragStart, onDragEnd, onClick }: KanbanCardProps) {
+export function KanbanCard({ item, status, onDragStart, onDragEnd, onMove, moving, onClick }: KanbanCardProps) {
   const [isDragging, setIsDragging] = useState(false);
 
   // Handle case where gift might not be loaded
@@ -79,7 +85,7 @@ export function KanbanCard({ item, status, onDragStart, onDragEnd, onClick }: Ka
 
   return (
     <div
-      draggable={true}
+      draggable={!moving}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
       onClick={(e) => {
@@ -145,6 +151,27 @@ export function KanbanCard({ item, status, onDragStart, onDragEnd, onClick }: Ka
               status === 'received' && 'bg-gray-400'
             )}
           ></span>
+        </div>
+        <div className="flex items-center justify-between gap-2" onClick={(event) => event.stopPropagation()}>
+          <select
+            aria-label={`Move ${item.gift.name} to another status`}
+            className="min-h-11 max-w-full rounded-lg border bg-background px-2 text-sm"
+            disabled={moving}
+            value=""
+            onChange={(event) => onMove(item, event.target.value as ListItemStatus)}
+          >
+            <option value="" disabled>Move to…</option>
+            {Object.entries(kanbanStatusLabels).filter(([value]) => value !== status).map(([value, title]) => (
+              <option key={value} value={value}>{title}</option>
+            ))}
+          </select>
+          <span
+            aria-hidden="true"
+            data-kanban-handle={item.id}
+            className="grid size-11 shrink-0 touch-none select-none place-items-center rounded-lg border [@media(pointer:fine)]:hidden"
+          >
+            <span className="material-symbols-outlined pointer-events-none">drag_indicator</span>
+          </span>
         </div>
       </div>
     </div>
