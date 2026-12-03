@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+kit="$(cd "$(dirname "$0")/.." && pwd)/deploy.sh"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+export HOME="$tmp/home" PATH="$tmp/bin:$PATH" PODMAN_LOG="$tmp/podman.log"
+mkdir -p "$HOME" "$tmp/bin"
+cat > "$tmp/bin/podman" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$PODMAN_LOG"
+STUB
+chmod +x "$tmp/bin/podman"
+count=0
+ok() { count=$((count + 1)); }
+# Sourcing must neither change state nor dispatch, even with arguments.
+if bash -c 'source "$1" status' _ "$kit" >"$tmp/out" 2>&1; then exit 1; else [ "$?" -eq 2 ]; fi
+[ "$(wc -l < "$tmp/out" | tr -d ' ')" = 1 ]; [ ! -e "$PODMAN_LOG" ]; ok
+bash -c 'set +e; POD=original; FG_KIT_LIBRARY=1 source "$1" status; [ "$POD" = original ] && declare -F kit_init >/dev/null && [ ! -e "$PODMAN_LOG" ]' _ "$kit"; ok
+FG_POD=scratch "$kit" status > /dev/null
+[ "$(wc -l < "$PODMAN_LOG" | tr -d ' ')" = 2 ]; grep -q 'name=\^scratch\$' "$PODMAN_LOG"; ok
+for bad in '-bad' 'A' 'bad_name' 'abcdefghijklmnopqrstuvwxyz01234567890123456'; do
+  : > "$PODMAN_LOG"
+  if FG_POD="$bad" "$kit" status >"$tmp/out" 2>&1; then exit 1; else [ "$?" -eq 2 ]; fi
+  [ ! -s "$PODMAN_LOG" ]
+done; ok
+conf="$HOME/.config/family-gifting"; mkdir -p "$conf"
+[ "$("$kit" flags)" = 'FAMILY_RECORD_INTERESTS_ENABLED=false' ]; ok
+printf 'FAMILY_RECORD_INTERESTS_ENABLED=true\n' > "$conf/env"
+[ "$("$kit" flags)" = 'FAMILY_RECORD_INTERESTS_ENABLED=true' ]; ok
+printf 'FAMILY_RECORD_INTERESTS_ENABLED=false\n' > "$conf/flags.env"
+[ "$("$kit" flags)" = 'FAMILY_RECORD_INTERESTS_ENABLED=false' ]; ok
+for line in 'OTHER=true' 'FAMILY_RECORD_INTERESTS_ENABLED=yes' 'echo bad'; do
+  printf '%s\n' "$line" > "$conf/flags.env"
+  if "$kit" flags >"$tmp/out" 2>&1; then exit 1; else [ "$?" -eq 2 ]; fi
+  [ "$(wc -l < "$tmp/out" | tr -d ' ')" = 1 ]
+done; ok
+printf 'FAMILY_RECORD_INTERESTS_ENABLED=false\n' > "$conf/flags.env"
+# Observe the rename and check the old destination remains intact until that step.
+cat > "$tmp/bin/mv" <<'STUB'
+#!/usr/bin/env bash
+[ "$(cat "$3")" = 'FAMILY_RECORD_INTERESTS_ENABLED=false' ] || exit 1
+[ "$(cat "$2")" = 'FAMILY_RECORD_INTERESTS_ENABLED=true' ] || exit 1
+[ "$(stat -f %Lp "$2" 2>/dev/null || stat -c %a "$2")" = 644 ] || exit 1
+exec /bin/mv "$@"
+STUB
+chmod +x "$tmp/bin/mv"
+: > "$PODMAN_LOG"
+"$kit" flag set FAMILY_RECORD_INTERESTS_ENABLED true
+[ "$(cat "$conf/flags.env")" = 'FAMILY_RECORD_INTERESTS_ENABLED=true' ]; [ ! -s "$PODMAN_LOG" ]; ok
+printf 'safety tests passed: %s cases\n' "$count"
