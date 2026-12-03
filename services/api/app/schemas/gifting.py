@@ -26,6 +26,10 @@ class Allowance(BaseSchema):
     count_allowance: int | None = Field(default=None, ge=0)
 
 
+class RecipientPlanUpdate(Allowance):
+    start_planning: bool = False
+
+
 class PlacementCreate(BaseSchema):
     gift_id: int
     quantity: int = Field(default=1, ge=1)

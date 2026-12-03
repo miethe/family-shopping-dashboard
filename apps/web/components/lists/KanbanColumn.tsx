@@ -20,6 +20,8 @@ interface KanbanColumnProps {
   onDragStart: (item: ListItemWithGift) => void;
   onDragEnd: () => void;
   onDrop: (status: ListItemStatus) => void;
+  onMove: (item: ListItemWithGift, status: ListItemStatus) => void;
+  moving: boolean;
   isDragOver?: boolean;
   onItemClick?: (item: ListItemWithGift) => void;
 }
@@ -58,6 +60,8 @@ export function KanbanColumn({
   onDragStart,
   onDragEnd,
   onDrop,
+  onMove,
+  moving,
   isDragOver = false,
   onItemClick,
 }: KanbanColumnProps) {
@@ -173,6 +177,8 @@ export function KanbanColumn({
               status={status}
               onDragStart={onDragStart}
               onDragEnd={onDragEnd}
+              onMove={onMove}
+              moving={moving}
               onClick={onItemClick}
             />
           ))

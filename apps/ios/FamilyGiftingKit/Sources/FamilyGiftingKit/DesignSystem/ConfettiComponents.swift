@@ -8,11 +8,10 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Confetti uses light paper in both themes so content keeps its intended contrast.
+    /// Apply the seasonal palette and follow the system appearance.
     public func confettiTheme(_ theme: ConfettiTheme) -> some View {
         environment(\.confettiTheme, theme)
             .tint(theme.accent)
-            .preferredColorScheme(.light)
     }
 }
 
@@ -22,7 +21,7 @@ public struct ConfettiCard<Content: View>: View {
     private let content: Content
 
     public init(
-        fill: Color = ConfettiColor.white,
+        fill: Color = ConfettiColor.surface,
         padding: CGFloat = ConfettiSpacing.regular,
         @ViewBuilder content: () -> Content
     ) {
@@ -86,7 +85,7 @@ public struct ConfettiButtonStyle: ButtonStyle {
 
     private var ink: Color {
         switch kind {
-        case .primary: ConfettiColor.white
+        case .primary: ConfettiColor.onAccent
         case .secondary: ConfettiColor.ink
         case .tertiary: theme.accent
         }

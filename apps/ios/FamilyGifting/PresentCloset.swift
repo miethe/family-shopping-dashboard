@@ -46,8 +46,6 @@ struct NativePresentCloset: View {
         }
         .foregroundStyle(ConfettiColor.ink)
         .background(theme.paper)
-        .navigationTitle("Present Closet")
-        .navigationBarTitleDisplayMode(.inline)
         .task(id: eventID) { await load() }
         .refreshable { await load() }
         .sheet(item: $selection) { present in
@@ -82,9 +80,7 @@ struct NativePresentCloset: View {
         let otherShelves = shelves.filter { !$0.isOwn }
         let onlyOwn = mode == .grid && personID != nil && shelves.contains(where: \.isOwn)
 
-        Text(closet.name).font(ConfettiFont.subheading)
-        Text(closet.date.date.formatted(.dateTime.month(.abbreviated).day().year()))
-            .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
+        Text("Present Closet").font(ConfettiFont.display).accessibilityAddTraits(.isHeader)
         if !otherShelves.isEmpty {
             Text(totals(presents.filter { !$0.shelf.isOwn }.map(\.gift))).font(ConfettiFont.label)
         }
@@ -92,21 +88,12 @@ struct NativePresentCloset: View {
             Text(ownNote).font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
         }
 
-        NavigationLink {
-            NativeWhoNeedsGifts(model: model, eventID: eventID)
-        } label: {
-            Label("Who needs gifts?", systemImage: "checklist")
-        }
-        .buttonStyle(ConfettiButtonStyle(.secondary))
-
-        Picker("Closet view", selection: $mode) {
-            ForEach(ClosetMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .frame(minHeight: 44)
-        .onChange(of: mode) { _, next in
-            if next == .shelves, let state, !shelfFilters.contains(state) { self.state = nil }
-        }
+        EventSwitches(selection: $mode)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Closet view")
+            .onChange(of: mode) { _, next in
+                if next == .shelves, let state, !shelfFilters.contains(state) { self.state = nil }
+            }
 
         if mode == .shelves {
             ScrollView(.horizontal) {
@@ -159,7 +146,7 @@ struct NativePresentCloset: View {
                 .font(ConfettiFont.detail)
                 .padding(.horizontal, 10)
                 .frame(minHeight: 44)
-                .foregroundStyle(state == filter ? ConfettiColor.white : ConfettiColor.ink)
+                .foregroundStyle(state == filter ? theme.paper : ConfettiColor.ink)
                 .background(state == filter ? ConfettiColor.ink : ConfettiColor.subtle,
                             in: RoundedRectangle(cornerRadius: 12))
         }
@@ -201,7 +188,7 @@ struct NativePresentCloset: View {
             }
         }
         .padding(.vertical, 8)
-        .background(ConfettiColor.white, in: RoundedRectangle(cornerRadius: 18))
+        .background(ConfettiColor.surface, in: RoundedRectangle(cornerRadius: 18))
         .background(color, in: RoundedRectangle(cornerRadius: 18))
         .overlay {
             RoundedRectangle(cornerRadius: 18).fill(color.opacity(0.14)).allowsHitTesting(false)
@@ -218,7 +205,7 @@ struct NativePresentCloset: View {
         }
         .padding(7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ConfettiColor.white, in: RoundedRectangle(cornerRadius: 15))
+        .background(ConfettiColor.surface, in: RoundedRectangle(cornerRadius: 15))
         .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(ConfettiColor.line) }
     }
 

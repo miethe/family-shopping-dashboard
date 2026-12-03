@@ -130,7 +130,7 @@ struct NativeGiftsView: View {
             }
         }
         .padding(.horizontal, 14)
-        .background(ConfettiColor.white, in: RoundedRectangle(cornerRadius: ConfettiRadius.medium))
+        .background(ConfettiColor.surface, in: RoundedRectangle(cornerRadius: ConfettiRadius.medium))
         .overlay {
             RoundedRectangle(cornerRadius: ConfettiRadius.medium).strokeBorder(ConfettiColor.line)
                 .allowsHitTesting(false)
@@ -160,7 +160,7 @@ struct NativeGiftsView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .frame(minWidth: 44, minHeight: 44)
-                .foregroundStyle(option == filter ? ConfettiColor.white : ConfettiColor.ink)
+                .foregroundStyle(option == filter ? theme.paper : ConfettiColor.ink)
                 .background(option == filter ? ConfettiColor.ink : ConfettiColor.subtle, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -299,7 +299,7 @@ struct NativeGiftDetailView: View {
                 Circle().fill(isReached ? theme.accent : ConfettiColor.subtle)
                 if isReached {
                     Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ConfettiColor.white)
+                        .foregroundStyle(ConfettiColor.onAccent)
                 } else {
                     Text("\(index + 1)").font(.system(size: 12, weight: .semibold)).foregroundStyle(ConfettiColor.ink)
                 }
@@ -603,7 +603,7 @@ private struct GiftArtwork: View {
             }
             Image(systemName: isWrapped ? "gift.fill" : "gift")
                 .font(.system(size: hero ? 66 : 24, weight: .medium))
-                .foregroundStyle(isWrapped && !hero ? ConfettiColor.white : theme.accent)
+                .foregroundStyle(isWrapped && !hero ? ConfettiColor.onAccent : theme.accent)
         }
     }
 

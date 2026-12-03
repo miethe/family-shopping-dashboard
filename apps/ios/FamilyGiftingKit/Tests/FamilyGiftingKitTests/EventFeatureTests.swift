@@ -85,6 +85,22 @@ struct EventFeatureTests {
         #expect(encoded["recurrence_rule"] == .object(["month": .number(2), "day": .number(29)]))
     }
 
+    @Test func enrollingARecipientUsesTheDefaultTargetWithTheAdditiveUpdate() async throws {
+        let transport = EventRecordingTransport([(200, Self.christmasPlan)])
+        let client = APIClient(address: .fixture, transport: transport, tokenStore: MemoryTokenStore(token: "fixture-token"))
+
+        let plan = try await client.startPlanning(eventID: 31, personID: 14)
+
+        let request = try #require(await transport.requests.first)
+        #expect(plan.id == 31)
+        #expect(request.httpMethod == "PUT")
+        #expect(request.url?.path == "/api/v1/gifting/occurrences/31/people/14")
+        let body = try #require(request.httpBody)
+        #expect(try JSONDecoder().decode([String: JSONValue].self, from: body) == [
+            "start_planning": .bool(true), "count_allowance": .number(1),
+        ])
+    }
+
     private static let christmas = """
     {"id":12,"name":"Christmas","type":"holiday","date":"2026-12-25","description":null,
      "recurrence_rule":null,"is_active":true,"next_occurrence":null,"subtype":null,"holiday_id":2,

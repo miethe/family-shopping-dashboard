@@ -4,6 +4,7 @@ import SwiftUI
 struct NativeWhoNeedsGifts: View {
     let model: AppModel
     let eventID: Int
+    var onPlanUpdate: (EventPlan) -> Void = { _ in }
     @Environment(\.confettiTheme) private var theme
     @State private var roll: GiftRollCall?
     @State private var selectedID: Int?
@@ -11,6 +12,8 @@ struct NativeWhoNeedsGifts: View {
     @State private var busy = false
     @State private var error: String?
     @State private var receipt: Receipt?
+    @State private var showingRecipients = false
+    @State private var dropTarget: Int?
 
     private struct Receipt {
         let match: IdeaMatchReceipt
@@ -41,10 +44,11 @@ struct NativeWhoNeedsGifts: View {
         }
         .foregroundStyle(ConfettiColor.ink)
         .background(theme.paper)
-        .navigationTitle("Who needs gifts?")
-        .navigationBarTitleDisplayMode(.inline)
         .task(id: eventID) { await load() }
         .refreshable { await load() }
+        .sheet(isPresented: $showingRecipients, onDismiss: { Task { await load() } }) {
+            NativeEventRecipients(model: model, eventID: eventID, onUpdate: onPlanUpdate)
+        }
     }
 
     private func selected(in roll: GiftRollCall) -> UnmatchedIdea? {
@@ -55,38 +59,71 @@ struct NativeWhoNeedsGifts: View {
         let idea = selected(in: roll)
         let matching = idea != nil && !roll.closed
         let needing = roll.people.filter { $0.remaining > 0 }.count
-        Text(roll.name).font(ConfettiFont.subheading)
-        Text(roll.date.date.formatted(.dateTime.month(.abbreviated).day().year()))
-            .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
-        Text(needing == 1
-             ? "1 person still needs a gift · \(roll.people.count - needing) done"
-             : "\(needing) people still need gifts · \(roll.people.count - needing) done")
-            .font(ConfettiFont.body)
-        Text("Surprises for you stay hidden.")
-            .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
+        Text("Who needs gifts?").font(ConfettiFont.display).accessibilityAddTraits(.isHeader)
+        if !roll.people.isEmpty {
+            Text(needing == 1
+                 ? "1 person still needs a gift · \(roll.people.count - needing) done"
+                 : "\(needing) people still need gifts · \(roll.people.count - needing) done")
+                .font(ConfettiFont.body)
+            Text("Surprises for you stay hidden.")
+                .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
+        }
         ConfettiCard {
             VStack(alignment: .leading, spacing: 6) {
-                Text(matching ? "Who is it for?" : "Gift roll call")
+                Text(matching ? "Who is it for?" : roll.people.isEmpty ? "No recipients yet" : "Who still needs something")
                     .font(ConfettiFont.heading).accessibilityAddTraits(.isHeader)
                 if roll.people.isEmpty {
-                    Text("Add recipients in the event plan to start your roll call.").font(ConfettiFont.detail)
+                    if roll.closed {
+                        Text("Reopen the Event plan to add recipients.").font(ConfettiFont.detail)
+                        NavigationLink("Open Event plan") {
+                            NativeEventPlanView(model: model, route: .plan(eventID), onUpdate: onPlanUpdate)
+                        }
+                        .buttonStyle(ConfettiButtonStyle(.secondary))
+                    } else {
+                        Text("Add people to Event plan recipients to start your roll call.").font(ConfettiFont.detail)
+                        Button("Add Event plan recipients", systemImage: "person.badge.plus") {
+                            showingRecipients = true
+                        }
+                        .buttonStyle(ConfettiButtonStyle(.primary, expands: true))
+                    }
                 }
                 ForEach(roll.people) { person in
-                    if let idea, matching && person.remaining > 0 {
-                        Button { Task { await assign(idea, to: person) } } label: {
-                            row(person)
-                                .background(ConfettiColor.butter.opacity(0.38), in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(busy)
-                    } else {
-                        row(person)
-                            .opacity(matching ? 0.65 : 1)
-                    }
+                    recipient(person, in: roll)
                     if person.id != roll.people.last?.id { Divider() }
                 }
             }
         }
+    }
+
+    @ViewBuilder private func recipient(_ person: RollCallPerson, in roll: GiftRollCall) -> some View {
+        if let idea = selected(in: roll), !roll.closed && person.remaining > 0 {
+            Button { Task { await assign(idea, to: person) } } label: {
+                row(person)
+                    .background(theme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+        } else if canMatch(in: roll) && person.remaining > 0 {
+            row(person)
+                .background(dropTarget == person.id ? theme.accentSoft : .clear,
+                            in: RoundedRectangle(cornerRadius: 12))
+                .dropDestination(for: EventDragItem.self) { items, _ in
+                    guard !busy, items.count == 1, let item = items.first,
+                          item.kind == .idea, item.eventID == eventID,
+                          let idea = roll.ideas.first(where: { $0.id == item.itemID }) else { return false }
+                    Task { await assign(idea, to: person) }
+                    return true
+                } isTargeted: { targeted in
+                    if targeted { dropTarget = person.id }
+                    else if dropTarget == person.id { dropTarget = nil }
+                }
+        } else {
+            row(person).opacity(selected(in: roll) == nil ? 1 : 0.65)
+        }
+    }
+
+    private func canMatch(in roll: GiftRollCall) -> Bool {
+        !busy && !roll.closed && !roll.ideas.isEmpty && roll.people.contains { $0.remaining > 0 }
     }
 
     private func row(_ person: RollCallPerson) -> some View {
@@ -186,19 +223,15 @@ struct NativeWhoNeedsGifts: View {
                     .accessibilityLabel("Cancel matching")
                 }
             } else if !roll.ideas.isEmpty {
+                if expanded && canMatch(in: roll) {
+                    Text("Drag an idea to a person, or tap to match.")
+                        .font(ConfettiFont.caption)
+                        .foregroundStyle(ConfettiColor.muted)
+                }
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 8) {
                         ForEach(roll.ideas) { idea in
-                            Button { selectedID = idea.id; error = nil } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    picture(idea)
-                                    if expanded { ideaTitle(idea) }
-                                }
-                                .frame(width: expanded ? 94 : 44, alignment: .leading)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Match \(idea.name)")
-                            .disabled(busy || roll.closed || !roll.people.contains { $0.remaining > 0 })
+                            ideaTile(idea, enabled: canMatch(in: roll))
                         }
                     }
                 }
@@ -211,6 +244,23 @@ struct NativeWhoNeedsGifts: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
         .background(theme.paper)
+    }
+
+    @ViewBuilder private func ideaTile(_ idea: UnmatchedIdea, enabled: Bool) -> some View {
+        let tile = Button { selectedID = idea.id; error = nil } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                picture(idea)
+                if expanded { ideaTitle(idea) }
+            }
+            .frame(width: expanded ? 94 : 44, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Match \(idea.name)")
+        if enabled {
+            tile.draggable(EventDragItem(kind: .idea, eventID: eventID, itemID: idea.id))
+        } else {
+            tile.disabled(true)
+        }
     }
 
     private func picture(_ idea: UnmatchedIdea) -> some View {
@@ -257,6 +307,7 @@ struct NativeWhoNeedsGifts: View {
     private func assign(_ idea: UnmatchedIdea, to person: RollCallPerson) async {
         guard !busy else { return }
         busy = true
+        dropTarget = nil
         defer { busy = false }
         error = nil
         do {

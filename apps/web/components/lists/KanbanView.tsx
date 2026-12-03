@@ -13,8 +13,9 @@
 
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef, type PointerEvent } from 'react';
 import { KanbanColumn } from './KanbanColumn';
+import { kanbanStatusLabels } from './KanbanCard';
 import { useUpdateListItemStatus } from '@/hooks/useListItems';
 import type { ListItemWithGift, ListItemStatus } from '@/types';
 
@@ -28,13 +29,10 @@ interface KanbanViewProps {
 // Define the four columns for the Kanban board
 const kanbanColumns: ListItemStatus[] = ['idea', 'selected', 'purchased', 'received'];
 
-/**
- * Map frontend column status to API status value
- * Frontend uses user-friendly names, API uses original enum values
- */
-function mapToApiStatus(frontendStatus: ListItemStatus): string {
-  const statusMap: Record<string, string> = {};
-  return statusMap[frontendStatus] || frontendStatus;
+function touchDestination(x: number, y: number) {
+  const value = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-kanban-destination]')
+    ?.dataset.kanbanDestination;
+  return kanbanColumns.find((status) => status === value);
 }
 
 /**
@@ -61,6 +59,8 @@ export function KanbanView({ items, listId, onAddItem, onItemClick }: KanbanView
   // Local state for optimistic updates
   const [optimisticItems, setOptimisticItems] = useState<ListItemWithGift[]>(items);
   const [draggedItem, setDraggedItem] = useState<ListItemWithGift | null>(null);
+  const touchSource = useRef<{ pointer: number; item: ListItemWithGift; x: number; y: number; moved: boolean } | null>(null);
+  const [touchDrag, setTouchDrag] = useState<{ x: number; y: number; target?: ListItemStatus }>();
 
   // Update local state when items prop changes (from server)
   useEffect(() => {
@@ -90,18 +90,11 @@ export function KanbanView({ items, listId, onAddItem, onItemClick }: KanbanView
   /**
    * Handle drop - update item status with optimistic update
    */
-  const handleDrop = useCallback(
-    (targetStatus: ListItemStatus) => {
-      if (!draggedItem) return;
-
-      // Don't do anything if dropped in the same column
-      if (draggedItem.status === targetStatus) {
-        setDraggedItem(null);
-        return;
-      }
-
-      const previousStatus = draggedItem.status;
-      const itemId = draggedItem.id;
+  const move = useCallback(
+    (item: ListItemWithGift, targetStatus: ListItemStatus) => {
+      if (item.status === targetStatus) return;
+      const previousStatus = item.status;
+      const itemId = item.id;
 
       // Optimistic update: Update UI immediately
       setOptimisticItems((prevItems) =>
@@ -112,7 +105,7 @@ export function KanbanView({ items, listId, onAddItem, onItemClick }: KanbanView
 
       // API call to persist the change
       updateStatusMutation.mutate(
-        { itemId, status: mapToApiStatus(targetStatus) },
+        { itemId, status: targetStatus },
         {
           onError: (error) => {
             // Rollback on error: revert to previous status
@@ -123,20 +116,55 @@ export function KanbanView({ items, listId, onAddItem, onItemClick }: KanbanView
               )
             );
           },
-          onSuccess: () => {
-            // Success: the optimistic update is already applied
-            console.log('Item status updated successfully');
-          },
         }
       );
 
-      setDraggedItem(null);
     },
-    [draggedItem, updateStatusMutation]
+    [updateStatusMutation]
   );
 
+  function handleDrop(status: ListItemStatus) {
+    if (draggedItem) move(draggedItem, status);
+    setDraggedItem(null);
+  }
+
+  function startTouch(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== 'touch' || !event.isPrimary) return;
+    const handle = (event.target as Element).closest<HTMLElement>('[data-kanban-handle]');
+    const item = optimisticItems.find(({ id }) => String(id) === handle?.dataset.kanbanHandle);
+    if (!handle || !item || updateStatusMutation.isPending) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    touchSource.current = { pointer: event.pointerId, item, x: event.clientX, y: event.clientY, moved: false };
+  }
+
+  function updateTouch(event: PointerEvent<HTMLDivElement>) {
+    const source = touchSource.current;
+    if (!source || source.pointer !== event.pointerId) return;
+    const { clientX: x, clientY: y } = event;
+    if (!source.moved && Math.hypot(x - source.x, y - source.y) < 8) return;
+    source.moved = true;
+    setTouchDrag({ x, y, target: touchDestination(x, y) });
+  }
+
+  function endTouch(event: PointerEvent<HTMLDivElement>) {
+    const source = touchSource.current;
+    if (!source || source.pointer !== event.pointerId) return;
+    touchSource.current = null;
+    const destination = event.type === 'pointerup' && source.moved && touchDestination(event.clientX, event.clientY);
+    if (destination) move(source.item, destination);
+    setTouchDrag(undefined);
+  }
+
   return (
-    <div className="flex h-full gap-6 overflow-x-auto pb-4 snap-x md:grid md:grid-cols-4 md:overflow-visible">
+    <div
+      className="flex h-full gap-6 overflow-x-auto pb-4 snap-x md:grid md:grid-cols-4 md:overflow-visible"
+      onPointerDown={startTouch}
+      onPointerMove={updateTouch}
+      onPointerUp={endTouch}
+      onPointerCancel={endTouch}
+      onLostPointerCapture={endTouch}
+    >
       {kanbanColumns.map((status) => (
         <KanbanColumn
           key={status}
@@ -146,10 +174,43 @@ export function KanbanView({ items, listId, onAddItem, onItemClick }: KanbanView
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
           onDrop={handleDrop}
+          onMove={move}
+          moving={updateStatusMutation.isPending}
           isDragOver={draggedItem !== null && draggedItem.status !== status}
           onItemClick={onItemClick}
         />
       ))}
+      {touchDrag && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-[60] max-w-48 rounded-lg bg-slate-900 px-3 py-2 text-sm text-white shadow-lg"
+            style={{
+              left: `clamp(6.5rem, ${touchDrag.x}px, calc(100vw - 6.5rem))`,
+              top: touchDrag.y,
+              transform: `translate(-50%, calc(-100% - ${touchDrag.target ? 72 : 16}px))`,
+            }}
+          >
+            {touchSource.current?.item.gift?.name}
+          </div>
+          <div
+            aria-hidden="true"
+            className="fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-[60] grid grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+          >
+            {kanbanColumns.map((status) => (
+              <div
+                key={status}
+                data-kanban-destination={status}
+                className={`grid min-h-12 place-items-center rounded-lg px-1 text-center text-xs ${touchDrag.target === status
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'}`}
+              >
+                {kanbanStatusLabels[status]}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
