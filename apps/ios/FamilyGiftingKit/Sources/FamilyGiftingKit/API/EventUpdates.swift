@@ -57,6 +57,13 @@ public struct EventPlan: Decodable, Identifiable, Sendable {
     public let envelopes: [EventEnvelope]
 
     public var giftCount: Int { phases.values.reduce(0, +) }
+
+    public func peopleToPlanFor(_ candidates: [GroupCandidate], rollCall: GiftRollCall) -> [GroupCandidate] {
+        guard !closed else { return [] }
+        let planned = Set(rollCall.people.map(\.id))
+        let own = Set(envelopes.filter { $0.isOwn == true }.map(\.personId))
+        return candidates.filter { !planned.contains($0.id) && !own.contains($0.id) }
+    }
 }
 
 public struct EventEnvelope: Decodable, Identifiable, Sendable {
@@ -205,6 +212,13 @@ extension APIClient {
         try await request("/api/v1/gifting/occurrences/\(id)")
     }
 
+    public func startPlanning(eventID: Int, personID: Int) async throws -> EventPlan {
+        try await request(
+            "/api/v1/gifting/occurrences/\(eventID)/people/\(personID)", method: "PUT",
+            body: WireFormat.encoder().encode(RecipientPlanStart())
+        )
+    }
+
     public func createEventPlan(occasionId: Int, date: CalendarDate, budgetTotal: Decimal?) async throws -> EventPlan {
         let input = EventPlanCreate(occasionId: occasionId, date: date, budgetTotal: budgetTotal)
         return try await request("/api/v1/gifting/occurrences", method: "POST", body: WireFormat.encoder().encode(input))
@@ -227,6 +241,12 @@ private struct EventPlanCreate: Encodable {
     let occasionId: Int
     let date: CalendarDate
     let budgetTotal: Decimal?
+}
+
+private struct RecipientPlanStart: Encodable {
+    let startPlanning = true
+    // Older servers read the default target through the ordinary allowance field.
+    let countAllowance = 1
 }
 
 private struct EventGiftPhase: Codable {

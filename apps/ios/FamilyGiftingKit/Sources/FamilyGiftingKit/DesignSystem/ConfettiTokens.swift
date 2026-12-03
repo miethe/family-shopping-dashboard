@@ -1,40 +1,58 @@
 // Generated from Tokens/confetti.tokens.json by Scripts/generate-tokens.py.
 #if canImport(SwiftUI)
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum ConfettiColor {
     private static func color(_ red: Double, _ green: Double, _ blue: Double, _ alpha: Double) -> Color {
         Color(.sRGB, red: red / 255, green: green / 255, blue: blue / 255, opacity: alpha / 255)
     }
 
-    public static var paper: Color { color(250, 247, 240, 255) }
-    public static var ink: Color { color(35, 36, 66, 255) }
-    public static var muted: Color { color(104, 103, 120, 255) }
+    private static func adaptive(
+        light: (Double, Double, Double, Double), dark: (Double, Double, Double, Double)
+    ) -> Color {
+        #if canImport(UIKit)
+        Color(uiColor: UIColor { traits in
+            let (r, g, b, a) = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: a / 255)
+        })
+        #else
+        color(light.0, light.1, light.2, light.3)
+        #endif
+    }
+
+    public static var paper: Color { adaptive(light: (250, 247, 240, 255), dark: (32, 30, 37, 255)) }
+    public static var ink: Color { adaptive(light: (35, 36, 66, 255), dark: (246, 237, 242, 255)) }
+    public static var muted: Color { adaptive(light: (104, 103, 120, 255), dark: (199, 188, 201, 255)) }
     public static var white: Color { color(255, 255, 255, 255) }
     public static var whiteHalf: Color { color(255, 255, 255, 128) }
     public static var clear: Color { color(0, 0, 0, 0) }
-    public static var line: Color { color(230, 227, 219, 255) }
-    public static var subtle: Color { color(236, 233, 223, 255) }
-    public static var cobalt: Color { color(53, 77, 232, 255) }
-    public static var blue: Color { color(226, 231, 255, 255) }
-    public static var pink: Color { color(255, 209, 223, 255) }
-    public static var butter: Color { color(255, 223, 112, 255) }
-    public static var mint: Color { color(199, 233, 217, 255) }
-    public static var green: Color { color(35, 100, 72, 255) }
-    public static var lavender: Color { color(233, 231, 252, 255) }
-    public static var purple: Color { color(77, 67, 139, 255) }
-    public static var selected: Color { color(255, 240, 180, 255) }
-    public static var ochre: Color { color(112, 80, 0, 255) }
-    public static var purchased: Color { color(220, 228, 255, 255) }
-    public static var purchasedInk: Color { color(41, 67, 167, 255) }
-    public static var received: Color { color(206, 238, 221, 255) }
-    public static var cranberry: Color { color(190, 36, 73, 255) }
-    public static var christmasPaper: Color { color(255, 246, 237, 255) }
-    public static var christmasAccentSoft: Color { color(255, 224, 230, 255) }
-    public static var christmasDoor: Color { color(255, 245, 223, 255) }
-    public static var christmasDoorInk: Color { color(174, 36, 68, 255) }
-    public static var christmasDoorStroke: Color { color(220, 128, 146, 255) }
-    public static var christmasDoorShadow: Color { color(133, 23, 53, 255) }
+    public static var line: Color { adaptive(light: (230, 227, 219, 255), dark: (76, 65, 79, 255)) }
+    public static var subtle: Color { adaptive(light: (236, 233, 223, 255), dark: (57, 50, 61, 255)) }
+    public static var cobalt: Color { adaptive(light: (53, 77, 232, 255), dark: (167, 173, 255, 255)) }
+    public static var blue: Color { adaptive(light: (226, 231, 255, 255), dark: (48, 54, 93, 255)) }
+    public static var pink: Color { adaptive(light: (255, 209, 223, 255), dark: (93, 48, 66, 255)) }
+    public static var butter: Color { adaptive(light: (255, 223, 112, 255), dark: (79, 62, 33, 255)) }
+    public static var mint: Color { adaptive(light: (199, 233, 217, 255), dark: (35, 72, 60, 255)) }
+    public static var green: Color { adaptive(light: (35, 100, 72, 255), dark: (135, 213, 173, 255)) }
+    public static var lavender: Color { adaptive(light: (233, 231, 252, 255), dark: (58, 50, 85, 255)) }
+    public static var purple: Color { adaptive(light: (77, 67, 139, 255), dark: (204, 191, 255, 255)) }
+    public static var selected: Color { adaptive(light: (255, 240, 180, 255), dark: (80, 61, 37, 255)) }
+    public static var ochre: Color { adaptive(light: (112, 80, 0, 255), dark: (242, 204, 122, 255)) }
+    public static var purchased: Color { adaptive(light: (220, 228, 255, 255), dark: (50, 63, 100, 255)) }
+    public static var purchasedInk: Color { adaptive(light: (41, 67, 167, 255), dark: (191, 203, 255, 255)) }
+    public static var received: Color { adaptive(light: (206, 238, 221, 255), dark: (37, 72, 63, 255)) }
+    public static var cranberry: Color { adaptive(light: (190, 36, 73, 255), dark: (255, 160, 182, 255)) }
+    public static var christmasPaper: Color { adaptive(light: (255, 246, 237, 255), dark: (37, 29, 35, 255)) }
+    public static var christmasAccentSoft: Color { adaptive(light: (255, 224, 230, 255), dark: (84, 45, 64, 255)) }
+    public static var christmasDoor: Color { adaptive(light: (255, 245, 223, 255), dark: (60, 47, 36, 255)) }
+    public static var christmasDoorInk: Color { adaptive(light: (174, 36, 68, 255), dark: (255, 167, 187, 255)) }
+    public static var christmasDoorStroke: Color { adaptive(light: (220, 128, 146, 255), dark: (143, 87, 112, 255)) }
+    public static var christmasDoorShadow: Color { adaptive(light: (133, 23, 53, 255), dark: (42, 29, 36, 255)) }
+    public static var surface: Color { adaptive(light: (255, 255, 255, 255), dark: (45, 40, 50, 255)) }
+    public static var onAccent: Color { adaptive(light: (255, 255, 255, 255), dark: (37, 24, 38, 255)) }
 }
 
 public enum ConfettiTheme: String, Sendable {

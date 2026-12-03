@@ -55,7 +55,10 @@ targets:
         ConfettiServerURL: $(CONFETTI_SERVER_URL)
         UILaunchStoryboardName: LaunchScreen
         UIAppFonts: [Montserrat-Bold.otf, OpenSans-Regular.ttf]
-        UIUserInterfaceStyle: Light
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: dev.familygifting.app.planning-item
+            UTTypeDescription: Confetti planning item
+            UTTypeConformsTo: [public.data]
         CFBundleURLTypes:
           - CFBundleURLName: dev.familygifting.app.countdown
             CFBundleURLSchemes: [familygifting]
@@ -141,12 +144,21 @@ targets:
       - target: FamilyGifting
       - package: FamilyGiftingKit
         product: GiftingExtensions
+  FamilyGiftingUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [FamilyGiftingUITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: FamilyGifting
 schemes:
   FamilyGifting:
     build:
       targets:
         FamilyGifting: all
     test:
-      targets: [FamilyGiftingTests]
+      targets: [FamilyGiftingTests, FamilyGiftingUITests]
     run:
       config: Debug

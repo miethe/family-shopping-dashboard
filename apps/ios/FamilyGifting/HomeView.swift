@@ -45,7 +45,7 @@ struct HomeView: View {
                                 planButton(occasion.id)
                             }
                         }
-                    }.padding(16).foregroundStyle(.white)
+                    }.padding(16).foregroundStyle(ConfettiColor.onAccent)
                         .background(theme.accent, in: RoundedRectangle(cornerRadius: 26))
                 } else if !model.busy {
                     ConfettiCard(fill: ConfettiColor.blue) {

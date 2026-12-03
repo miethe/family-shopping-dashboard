@@ -129,7 +129,7 @@ struct NativePeopleView: View {
                 .font(ConfettiFont.caption)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
-                .foregroundStyle(selected ? ConfettiColor.white : ConfettiColor.ink)
+                .foregroundStyle(selected ? ConfettiColor.onAccent : ConfettiColor.ink)
                 .background(selected ? ConfettiColor.ink : ConfettiColor.subtle, in: RoundedRectangle(cornerRadius: 13))
         }
         .buttonStyle(.plain)
@@ -517,7 +517,7 @@ struct PersonCreatorView: View {
                 .shadow(color: ConfettiColor.pink, radius: 0, x: 8, y: 8)
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 40))
-                    .foregroundStyle(.white, theme.accent)
+                    .foregroundStyle(ConfettiColor.onAccent, theme.accent)
                     .offset(x: 12, y: 6)
                     .accessibilityHidden(true)
             }

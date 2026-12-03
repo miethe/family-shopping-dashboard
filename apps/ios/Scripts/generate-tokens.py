@@ -12,13 +12,13 @@ SOURCE = IOS / "Tokens/confetti.tokens.json"
 OUTPUT = IOS / "FamilyGiftingKit/Sources/FamilyGiftingKit/DesignSystem/ConfettiTokens.swift"
 
 
-def render_color(value):
+def components_for_color(value):
     if not re.fullmatch(r"#[\da-fA-F]{6}([\da-fA-F]{2})?", value, flags=re.ASCII):
         raise ValueError(f"Expected an RGB or RGBA hex color, got {value!r}")
     components = [int(value[index:index + 2], 16) for index in range(1, len(value), 2)]
     if len(components) == 3:
         components.append(255)
-    return f"color({', '.join(map(str, components))})"
+    return ", ".join(map(str, components))
 
 
 def render(tokens):
@@ -26,15 +26,40 @@ def render(tokens):
         "// Generated from Tokens/confetti.tokens.json by Scripts/generate-tokens.py.",
         "#if canImport(SwiftUI)",
         "import SwiftUI",
+        "#if canImport(UIKit)",
+        "import UIKit",
+        "#endif",
         "",
         "public enum ConfettiColor {",
         "    private static func color(_ red: Double, _ green: Double, _ blue: Double, _ alpha: Double) -> Color {",
         "        Color(.sRGB, red: red / 255, green: green / 255, blue: blue / 255, opacity: alpha / 255)",
         "    }",
         "",
+        "    private static func adaptive(",
+        "        light: (Double, Double, Double, Double), dark: (Double, Double, Double, Double)",
+        "    ) -> Color {",
+        "        #if canImport(UIKit)",
+        "        Color(uiColor: UIColor { traits in",
+        "            let (r, g, b, a) = traits.userInterfaceStyle == .dark ? dark : light",
+        "            return UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: a / 255)",
+        "        })",
+        "        #else",
+        "        color(light.0, light.1, light.2, light.3)",
+        "        #endif",
+        "    }",
+        "",
     ]
+    dark_colors = tokens["darkColors"]
+    if dark_colors.keys() - tokens["colors"].keys():
+        raise ValueError("Every dark color must have a matching light color")
     for name, value in tokens["colors"].items():
-        lines.append(f"    public static var {name}: Color {{ {render_color(value)} }}")
+        light = components_for_color(value)
+        if name in dark_colors:
+            dark = components_for_color(dark_colors[name])
+            expression = f"adaptive(light: ({light}), dark: ({dark}))"
+        else:
+            expression = f"color({light})"
+        lines.append(f"    public static var {name}: Color {{ {expression} }}")
     lines.extend(["}", "", "public enum ConfettiTheme: String, Sendable {"])
 
     themes = tokens["themes"]

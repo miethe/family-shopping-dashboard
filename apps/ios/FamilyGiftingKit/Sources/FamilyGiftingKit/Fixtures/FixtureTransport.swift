@@ -17,6 +17,7 @@ public actor FixtureTransport: HTTPTransport {
     private var occurrenceRecords: [Object] = []
     private var createdChristmas = false
     private var groupRecords: [Int: [Object]] = [:]
+    private var matchedFixturePerson: Int?
     private let offlineWrites: Bool
 
     public init(scenario: FixtureScenario, offlineWrites: Bool = false) {
@@ -258,6 +259,22 @@ public actor FixtureTransport: HTTPTransport {
         let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? Object) ?? [:]
         let parts = path.split(separator: "/").map(String.init)
         let now = ISO8601DateFormatter().string(from: .now)
+        let sampleMatches = "/api/v1/gifting/occurrences/\(Self.recipientEventID)/roll-call/matches"
+        if method == "POST", path == sampleMatches {
+            guard matchedFixturePerson == nil, body["gift_id"] as? Int == 991,
+                  let personID = body["person_id"] as? Int, [901, 902].contains(personID) else {
+                return try notFound()
+            }
+            matchedFixturePerson = personID
+            return try json(["placement_id": 992, "undo_token": "fixture-match"], status: 201)
+        }
+        if method == "POST", path == "\(sampleMatches)/992/undo" {
+            guard matchedFixturePerson != nil, body["undo_token"] as? String == "fixture-match" else {
+                return try notFound()
+            }
+            matchedFixturePerson = nil
+            return try json(["placement_id": 992])
+        }
         if parts.count == 6, parts.prefix(4) == ["api", "v1", "gifting", "occurrences"][...],
            parts[5] == "groups", method == "POST", let eventID = Int(parts[4]),
            let row = occurrenceRecords.first(where: { $0["id"] as? Int == eventID }) {
@@ -367,12 +384,15 @@ extension FixtureTransport {
                 guard let progress = person["progress"] as? Object,
                       let bought = progress["bought"] as? Int,
                       let target = person["count_target"] as? Int else { return nil }
+                let ideaCount = (progress["planned_count"] as? Int ?? 0) + (person["person_id"] as? Int == matchedFixturePerson ? 1 : 0)
                 return ["person_id": person["person_id"]!, "person_name": person["person_name"]!,
                         "photo_url": person["photo_url"]!, "is_child": target > 1,
-                        "bought": bought, "ideas": progress["planned_count"] ?? 0,
+                        "bought": bought, "ideas": ideaCount,
                         "remaining": max(0, target - bought), "target": target]
             }
-            result["ideas"] = seeded ? [["id": 991, "name": "Paper lantern kit", "price": "14", "image_url": NSNull()]] : []
+            result["ideas"] = seeded && matchedFixturePerson == nil
+                ? [["id": 991, "name": "Paper lantern kit", "price": "14", "image_url": NSNull()]]
+                : []
         case "groups", "budgets":
             let candidates = people.map { ["id": $0["person_id"]!, "name": $0["person_name"]!, "photo_url": $0["photo_url"]!] }
             let seededGroups = seeded ? sampleGroupCards(people) : []

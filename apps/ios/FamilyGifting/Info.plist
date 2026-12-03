@@ -67,7 +67,18 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>UIUserInterfaceStyle</key>
-	<string>Light</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Confetti planning item</string>
+			<key>UTTypeIdentifier</key>
+			<string>dev.familygifting.app.planning-item</string>
+		</dict>
+	</array>
 </dict>
 </plist>

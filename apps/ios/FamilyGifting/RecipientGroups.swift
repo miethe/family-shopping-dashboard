@@ -90,10 +90,12 @@ struct NativeRecipientGroups: View {
     let model: AppModel
     let eventID: Int
     var budgets = false
+    let switchBudgetView: () -> Void
     @Environment(\.confettiTheme) private var theme
     @State private var plan: RecipientGroupsPlan?
     @State private var error: String?
     @State private var creating = false
+    @State private var selectedGroupID: String?
 
     var body: some View {
         ScrollView {
@@ -115,8 +117,6 @@ struct NativeRecipientGroups: View {
         }
         .foregroundStyle(ConfettiColor.ink)
         .background(theme.paper)
-        .navigationTitle(budgets ? "Budgets" : "Recipient groups")
-        .navigationBarTitleDisplayMode(.inline)
         .task(id: eventID) { await load() }
         .refreshable { await load() }
         .sheet(isPresented: $creating) {
@@ -133,8 +133,10 @@ struct NativeRecipientGroups: View {
             Text(plan.date.date.formatted(.dateTime.month(.abbreviated).day().year()))
                 .font(ConfettiFont.detail)
         }
-        holiday(plan)
+        Text(budgets ? "Budgets" : "Recipient groups")
+            .font(ConfettiFont.display).accessibilityAddTraits(.isHeader)
         if budgets {
+            holiday(plan)
             ForEach(plan.groups) { group in
                 envelope(group, tone: tone(group.id, in: plan))
             }
@@ -147,10 +149,23 @@ struct NativeRecipientGroups: View {
                 }
             }
         } else {
-            if let kids = plan.groups.first(where: \.isKids) { kidsCard(kids) }
-            ForEach(plan.groups.filter { !$0.isKids }) { group in
+            if !plan.groups.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        groupFilter("All groups", id: nil)
+                        ForEach(plan.groups) { group in groupFilter(group.name, id: group.id) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .accessibilityLabel("Filter recipient groups")
+            }
+            if let kids = plan.groups.first(where: \.isKids), selectedGroupID == nil || selectedGroupID == kids.id {
+                kidsCard(kids)
+            }
+            ForEach(plan.groups.filter { !$0.isKids && (selectedGroupID == nil || selectedGroupID == $0.id) }) { group in
                 shortCard(group, tone: tone(group.id, in: plan))
             }
+            holiday(plan)
         }
         if plan.groups.isEmpty && (!budgets || plan.ungrouped.isEmpty) {
             Text(budgets ? "No event recipients yet." : "Add a group to organize event recipients.")
@@ -160,6 +175,13 @@ struct NativeRecipientGroups: View {
             Button("+ New group") { creating = true }
                 .buttonStyle(ConfettiButtonStyle(.secondary))
         }
+    }
+
+    private func groupFilter(_ name: String, id: String?) -> some View {
+        let selected = selectedGroupID == id
+        return Button(name) { selectedGroupID = id }
+            .buttonStyle(ConfettiButtonStyle(selected ? .primary : .secondary))
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func tone(_ id: String, in plan: RecipientGroupsPlan) -> GroupTone {
@@ -181,24 +203,10 @@ struct NativeRecipientGroups: View {
                 GroupMeter(fills: fills, target: plan.budgetTotal)
                 Text(plan.total.plannedCount > 0 ? "+ \(money(plan.total.planned)) planned" : "No plans")
                     .font(ConfettiFont.detail)
-                ForEach(plan.segments) { segment in
-                    HStack(spacing: 5) {
-                        Circle().fill(tone(segment.id, in: plan).ink).frame(width: 7, height: 7).accessibilityHidden(true)
-                        Text(segment.name)
-                        Spacer()
-                        Text(money(segment.spent))
-                        if segment.planned > 0 { Text("+ \(money(segment.planned))") }
-                    }
-                    .font(ConfettiFont.caption)
-                }
                 Text("Surprises for you stay hidden.").font(ConfettiFont.caption).foregroundStyle(ConfettiColor.muted)
-                if !budgets {
-                    NavigationLink {
-                        NativeRecipientGroups(model: model, eventID: eventID, budgets: true)
-                    } label: {
-                        Label("View budgets", systemImage: "arrow.right")
-                            .font(ConfettiFont.label).frame(minHeight: 44)
-                    }
+                Button(action: switchBudgetView) {
+                    Label(budgets ? "View groups" : "View budgets", systemImage: "arrow.right")
+                        .font(ConfettiFont.label).frame(minHeight: 44)
                 }
             }
         }
@@ -352,7 +360,7 @@ struct NativeRecipientGroups: View {
                             Text(progress.plannedCount > 0 ? "+ \(money(progress.planned)) planned" : "No plans")
                         }
                         .font(ConfettiFont.detail)
-                        GroupMeter(progress, target: group.moneyTarget, tone: tone, track: ConfettiColor.white)
+                        GroupMeter(progress, target: group.moneyTarget, tone: tone, track: ConfettiColor.surface)
                     }
                 }
                 .frame(minHeight: 44)

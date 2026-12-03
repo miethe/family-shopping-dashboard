@@ -1,5 +1,55 @@
 import SwiftUI
 import FamilyGiftingKit
+import UniformTypeIdentifiers
+
+struct EventDragItem: Codable, Transferable {
+    enum Kind: String, Codable { case idea, placement }
+
+    let kind: Kind
+    let eventID: Int
+    let itemID: Int
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "dev.familygifting.app.planning-item"))
+            .visibility(.ownProcess)
+    }
+}
+
+struct NativeEventWorkspace: View {
+    enum Section: String, CaseIterable {
+        case who = "Who", closet = "Closet", groups = "Groups"
+    }
+
+    let model: AppModel
+    let eventID: Int
+    var onPlanUpdate: (EventPlan) -> Void = { _ in }
+    @Environment(\.confettiTheme) private var theme
+    @State var section: Section
+    @State var budgets = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Holiday planning view", selection: $section) {
+                ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .frame(minHeight: ConfettiSpacing.touchTarget)
+            .padding(.horizontal, 16)
+            switch section {
+            case .who:
+                NativeWhoNeedsGifts(model: model, eventID: eventID, onPlanUpdate: onPlanUpdate)
+            case .closet:
+                NativePresentCloset(model: model, eventID: eventID)
+            case .groups:
+                NativeRecipientGroups(model: model, eventID: eventID, budgets: budgets) { budgets.toggle() }
+                    .id(budgets)
+            }
+        }
+        .background(theme.paper)
+        .navigationTitle("Holiday planning")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
 
 struct NativeEventsView: View {
     let model: AppModel
@@ -572,8 +622,14 @@ private struct EventDraftFields: View {
             }
             if let error { ErrorNotice(message: error) }
             if saving { ProgressView("Saving your event…") }
+            let canPlanForEveryone = kind == .holiday && !model.people.isEmpty
+            if canPlanForEveryone {
+                Button("Plan for everyone", systemImage: "person.3") { Task { await save(forEveryone: true) } }
+                    .buttonStyle(ConfettiButtonStyle(.primary, expands: true))
+                    .disabled(saving || cleanName.isEmpty || cleanName.count > 255)
+            }
             Button("Create event") { Task { await save() } }
-                .buttonStyle(ConfettiButtonStyle(.primary, expands: true))
+                .buttonStyle(ConfettiButtonStyle(canPlanForEveryone ? .secondary : .primary, expands: true))
                 .disabled(saving || cleanName.isEmpty || cleanName.count > 255)
         }
         .disabled(saving)
@@ -582,7 +638,7 @@ private struct EventDraftFields: View {
 
     private var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private func save() async {
+    private func save(forEveryone: Bool = false) async {
         guard !saving, let calendarDate = CalendarDate(localDate: date) else { return }
         saving = true
         error = nil
@@ -598,8 +654,13 @@ private struct EventDraftFields: View {
                                             holidayId: holiday?.id, birthday: kind == .birthday)
             let occasion = try await resolveOccasion(for: input)
             partialOccasion = occasion
-            let event = try await resolvePlan(client: model.client, occasionId: occasion.id,
+            var event = try await resolvePlan(client: model.client, occasionId: occasion.id,
                                               date: calendarDate, budget: budgetTotal)
+            if forEveryone {
+                for person in try await eventPlanningCandidates(model.client, event: event) {
+                    event = try await model.client.startPlanning(eventID: event.id, personID: person.id)
+                }
+            }
             await model.reload()
             if holiday?.themeKey != nil {
                 do { model.christmas = try await model.client.activeTheme().themeKey == "christmas" }
@@ -729,6 +790,8 @@ struct NativeEventPlanView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var showCloseConfirmation = false
+    @State private var showingRecipients = false
+    @State private var hoveredPhase: EventPlanPhase?
 
     var body: some View {
         ScrollView {
@@ -752,34 +815,45 @@ struct NativeEventPlanView: View {
         }
         .foregroundStyle(ConfettiColor.ink)
         .background(theme.paper)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let plan, !plan.closed, !model.fixture,
+               plan.envelopes.contains(where: { $0.gifts.contains { $0.placementId != nil } }) {
+                phaseDropTargets(plan)
+            }
+        }
         .navigationTitle("Event plan")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: route) { await load() }
         .refreshable { await load() }
+        .sheet(isPresented: $showingRecipients) {
+            if let plan {
+                NativeEventRecipients(model: model, eventID: plan.id, onUpdate: store)
+            }
+        }
     }
 
     @ViewBuilder private func planContent(_ event: EventPlan) -> some View {
         heading(event.name, date: event.date, closed: event.closed)
         NavigationLink {
-            NativeWhoNeedsGifts(model: model, eventID: event.id)
+            NativeEventWorkspace(model: model, eventID: event.id, onPlanUpdate: store, section: .who)
         } label: {
             Label("Who needs gifts?", systemImage: "checklist")
         }
         .buttonStyle(ConfettiButtonStyle(.primary))
         NavigationLink {
-            NativePresentCloset(model: model, eventID: event.id)
+            NativeEventWorkspace(model: model, eventID: event.id, onPlanUpdate: store, section: .closet)
         } label: {
             Label("Present Closet", systemImage: "gift")
         }
         .buttonStyle(ConfettiButtonStyle(.primary))
         NavigationLink {
-            NativeRecipientGroups(model: model, eventID: event.id)
+            NativeEventWorkspace(model: model, eventID: event.id, onPlanUpdate: store, section: .groups)
         } label: {
             Label("Recipient groups", systemImage: "person.3")
         }
         .buttonStyle(ConfettiButtonStyle(.secondary))
         NavigationLink {
-            NativeRecipientGroups(model: model, eventID: event.id, budgets: true)
+            NativeEventWorkspace(model: model, eventID: event.id, onPlanUpdate: store, section: .groups, budgets: true)
         } label: {
             Label("Budgets", systemImage: "envelope")
         }
@@ -804,6 +878,11 @@ struct NativeEventPlanView: View {
             }
         }
         Text("Recipients & gifts").font(ConfettiFont.heading).accessibilityAddTraits(.isHeader)
+        if !event.closed {
+            Button("Add recipients", systemImage: "person.badge.plus") { showingRecipients = true }
+                .buttonStyle(ConfettiButtonStyle(.secondary))
+                .disabled(busy)
+        }
         if event.envelopes.isEmpty {
             ConfettiCard {
                 ConfettiEmptyState(title: "No recipients yet", message: "Recipients and their gifts will appear here.", systemImage: "gift")
@@ -850,8 +929,17 @@ struct NativeEventPlanView: View {
             }
         }
         if event.isActive {
+            if event.type == .holiday && !model.people.isEmpty {
+                Button("Plan for everyone", systemImage: "person.3") {
+                    Task { await createPlan(for: event.id, date: date, forEveryone: true) }
+                }
+                .buttonStyle(ConfettiButtonStyle(.primary, expands: true))
+                .disabled(busy)
+                Text("Starts this holiday’s Event plan with a one-gift target for each recipient.")
+                    .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
+            }
             Button("Start a plan") { Task { await createPlan(for: event.id, date: date) } }
-                .buttonStyle(ConfettiButtonStyle(.primary))
+                .buttonStyle(ConfettiButtonStyle(model.people.isEmpty ? .primary : .secondary))
                 .disabled(busy)
         }
     }
@@ -883,8 +971,12 @@ struct NativeEventPlanView: View {
                     }
                     ForEach(Array(envelope.gifts.enumerated()), id: \.offset) { _, gift in
                         Divider()
-                        Text(gift.quantity > 1 ? "\(gift.name) × \(gift.quantity)" : gift.name).font(ConfettiFont.body)
                         if let placement = gift.placementId, !event.closed, !model.fixture {
+                            Label(gift.quantity > 1 ? "\(gift.name) × \(gift.quantity)" : gift.name,
+                                  systemImage: "line.3.horizontal")
+                                .font(ConfettiFont.body)
+                                .frame(minHeight: ConfettiSpacing.touchTarget)
+                                .draggable(EventDragItem(kind: .placement, eventID: event.id, itemID: placement))
                             Menu {
                                 ForEach(EventPlanPhase.allCases, id: \.self) { phase in
                                     Button {
@@ -902,6 +994,7 @@ struct NativeEventPlanView: View {
                             .accessibilityValue(gift.phase.title)
                             .disabled(busy)
                         } else {
+                            Text(gift.quantity > 1 ? "\(gift.name) × \(gift.quantity)" : gift.name).font(ConfettiFont.body)
                             ConfettiStatusPill(title: gift.phase.title, tone: phaseTone(gift.phase))
                         }
                         if let price = gift.price { Text(money(price)).font(ConfettiFont.detail) }
@@ -909,6 +1002,43 @@ struct NativeEventPlanView: View {
                 }
             }
         }
+    }
+
+    private func phaseDropTargets(_ event: EventPlan) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Drop a gift to move it").font(ConfettiFont.caption)
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(EventPlanPhase.allCases, id: \.self) { phase in
+                        Text(phase.title)
+                            .font(ConfettiFont.caption)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: ConfettiSpacing.touchTarget)
+                            .background(hoveredPhase == phase ? theme.accentSoft : ConfettiColor.subtle,
+                                        in: RoundedRectangle(cornerRadius: 10))
+                            .dropDestination(for: EventDragItem.self) { items, _ in
+                                guard !busy, items.count == 1, let item = items.first,
+                                      item.kind == .placement, item.eventID == event.id,
+                                      event.envelopes.contains(where: { envelope in
+                                          envelope.isOwn != true && envelope.gifts.contains {
+                                              $0.placementId == item.itemID && $0.phase != phase
+                                          }
+                                      }) else { return false }
+                                Task { await changePhase(item.itemID, to: phase, eventID: event.id) }
+                                return true
+                            } isTargeted: { targeted in
+                                if targeted { hoveredPhase = phase }
+                                else if hoveredPhase == phase { hoveredPhase = nil }
+                            }
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.paper)
     }
 
     private func phaseTone(_ phase: EventPlanPhase) -> ConfettiStatusTone {
@@ -943,7 +1073,12 @@ struct NativeEventPlanView: View {
         } catch { self.error = eventError(error, model: model) }
     }
 
-    private func createPlan(for id: Int, date: CalendarDate) async {
+    private func store(_ event: EventPlan) {
+        plan = event
+        onUpdate(event)
+    }
+
+    private func createPlan(for id: Int, date: CalendarDate, forEveryone: Bool = false) async {
         guard !busy else { return }
         busy = true
         error = nil
@@ -951,8 +1086,14 @@ struct NativeEventPlanView: View {
         do {
             let event = try await resolvePlan(client: model.client, occasionId: id, date: date,
                                               budget: legacyBudget?.budgetTotal)
-            plan = event
-            onUpdate(event)
+            store(event)
+            if forEveryone {
+                let people = try await eventPlanningCandidates(model.client, event: event)
+                for person in people {
+                    let updated = try await model.client.startPlanning(eventID: event.id, personID: person.id)
+                    store(updated)
+                }
+            }
         } catch { self.error = eventError(error, model: model) }
     }
 
@@ -979,6 +1120,110 @@ struct NativeEventPlanView: View {
             let updated = try await model.client.setEventPlanClosed(id: event.id, closed: !event.closed)
             plan = updated
             onUpdate(updated)
+        } catch { self.error = eventError(error, model: model) }
+    }
+}
+
+@MainActor private func eventPlanningCandidates(_ client: APIClient, event: EventPlan) async throws -> [GroupCandidate] {
+    async let groups = client.recipientGroups(eventID: event.id)
+    async let roll = client.giftRollCall(eventID: event.id)
+    return try await event.peopleToPlanFor(groups.candidates, rollCall: roll)
+}
+
+struct NativeEventRecipients: View {
+    let model: AppModel
+    let eventID: Int
+    var onUpdate: (EventPlan) -> Void = { _ in }
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.confettiTheme) private var theme
+    @State private var people: [GroupCandidate]?
+    @State private var busy = false
+    @State private var error: String?
+    @State private var creatingPerson = false
+    @State private var closed = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Choose who to include. Each new recipient starts with a one-gift target.")
+                        .font(ConfettiFont.detail)
+                    if let error {
+                        ErrorNotice(message: error)
+                        if people == nil {
+                            Button("Try again") { Task { await load() } }
+                                .buttonStyle(ConfettiButtonStyle(.secondary))
+                        }
+                    }
+                    if let people {
+                        if people.isEmpty {
+                            Text(closed ? "Reopen the Event plan to add recipients." : "No more people to add.")
+                                .font(ConfettiFont.body)
+                        } else {
+                            Button("Add everyone") { Task { await add(people) } }
+                                .buttonStyle(ConfettiButtonStyle(.primary, expands: true))
+                            ForEach(people) { person in
+                                Button { Task { await add([person]) } } label: {
+                                    HStack {
+                                        Text(person.name)
+                                        Spacer()
+                                        Image(systemName: "plus.circle")
+                                    }
+                                    .frame(minHeight: ConfettiSpacing.touchTarget)
+                                    .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("Add \(person.name)")
+                            }
+                        }
+                        if !closed {
+                            Button("Create a person", systemImage: "person.crop.circle.badge.plus") { creatingPerson = true }
+                                .buttonStyle(ConfettiButtonStyle(.secondary))
+                        }
+                    } else if error == nil {
+                        ProgressView("Loading people…")
+                    }
+                }
+                .disabled(busy)
+                .padding(20)
+                .frame(maxWidth: 700)
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
+            .foregroundStyle(ConfettiColor.ink)
+            .background(theme.paper)
+            .navigationTitle("Event plan recipients")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy) }
+            }
+        }
+        .interactiveDismissDisabled(busy)
+        .task { await load() }
+        .sheet(isPresented: $creatingPerson, onDismiss: { Task { await load() } }) {
+            PersonCreatorView(model: model) { _ in }
+        }
+    }
+
+    private func load() async {
+        error = nil
+        do {
+            let event = try await model.client.eventPlan(id: eventID)
+            closed = event.closed
+            people = try await eventPlanningCandidates(model.client, event: event)
+        } catch { self.error = eventError(error, model: model) }
+    }
+
+    private func add(_ selection: [GroupCandidate]) async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            for person in selection {
+                let plan = try await model.client.startPlanning(eventID: eventID, personID: person.id)
+                people?.removeAll { $0.id == person.id }
+                onUpdate(plan)
+            }
+            dismiss()
         } catch { self.error = eventError(error, model: model) }
     }
 }
