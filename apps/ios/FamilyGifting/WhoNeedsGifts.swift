@@ -59,9 +59,6 @@ struct NativeWhoNeedsGifts: View {
         let idea = selected(in: roll)
         let matching = idea != nil && !roll.closed
         let needing = roll.people.filter { $0.remaining > 0 }.count
-        Text(roll.name).font(ConfettiFont.subheading)
-        Text(roll.date.date.formatted(.dateTime.month(.abbreviated).day().year()))
-            .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
         Text("Who needs gifts?").font(ConfettiFont.display).accessibilityAddTraits(.isHeader)
         if !roll.people.isEmpty {
             Text(needing == 1
@@ -226,6 +223,11 @@ struct NativeWhoNeedsGifts: View {
                     .accessibilityLabel("Cancel matching")
                 }
             } else if !roll.ideas.isEmpty {
+                if expanded && canMatch(in: roll) {
+                    Text("Drag an idea to a person, or tap to match.")
+                        .font(ConfettiFont.caption)
+                        .foregroundStyle(ConfettiColor.muted)
+                }
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 8) {
                         ForEach(roll.ideas) { idea in
@@ -305,6 +307,7 @@ struct NativeWhoNeedsGifts: View {
     private func assign(_ idea: UnmatchedIdea, to person: RollCallPerson) async {
         guard !busy else { return }
         busy = true
+        dropTarget = nil
         defer { busy = false }
         error = nil
         do {

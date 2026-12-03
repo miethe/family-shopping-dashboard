@@ -80,9 +80,6 @@ struct NativePresentCloset: View {
         let otherShelves = shelves.filter { !$0.isOwn }
         let onlyOwn = mode == .grid && personID != nil && shelves.contains(where: \.isOwn)
 
-        Text(closet.name).font(ConfettiFont.subheading)
-        Text(closet.date.date.formatted(.dateTime.month(.abbreviated).day().year()))
-            .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
         Text("Present Closet").font(ConfettiFont.display).accessibilityAddTraits(.isHeader)
         if !otherShelves.isEmpty {
             Text(totals(presents.filter { !$0.shelf.isOwn }.map(\.gift))).font(ConfettiFont.label)

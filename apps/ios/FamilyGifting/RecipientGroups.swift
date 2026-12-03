@@ -10,7 +10,7 @@ private struct GroupTone {
         Self(ink: ConfettiColor.ochre, paper: ConfettiColor.selected),
         Self(ink: ConfettiColor.green, paper: ConfettiColor.mint),
         Self(ink: ConfettiColor.purple, paper: ConfettiColor.lavender),
-        Self(ink: ConfettiColor.christmasDoorShadow, paper: ConfettiColor.christmasDoor),
+        Self(ink: ConfettiColor.christmasDoorInk, paper: ConfettiColor.christmasDoor),
         Self(ink: ConfettiColor.purchasedInk, paper: ConfettiColor.blue),
     ]
 
@@ -127,12 +127,6 @@ struct NativeRecipientGroups: View {
     }
 
     @ViewBuilder private func content(_ plan: RecipientGroupsPlan) -> some View {
-        HStack {
-            Text(plan.name).font(ConfettiFont.subheading)
-            Spacer()
-            Text(plan.date.date.formatted(.dateTime.month(.abbreviated).day().year()))
-                .font(ConfettiFont.detail)
-        }
         Text(budgets ? "Budgets" : "Recipient groups")
             .font(ConfettiFont.display).accessibilityAddTraits(.isHeader)
         if budgets {

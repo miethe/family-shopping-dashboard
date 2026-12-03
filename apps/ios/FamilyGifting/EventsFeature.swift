@@ -22,19 +22,39 @@ struct NativeEventWorkspace: View {
 
     let model: AppModel
     let eventID: Int
+    var event: EventPlan?
     var onPlanUpdate: (EventPlan) -> Void = { _ in }
     @Environment(\.confettiTheme) private var theme
     @State var section: Section
     @State var budgets = false
+    @State private var loadedEvent: EventPlan?
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Holiday planning view", selection: $section) {
-                ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            VStack(spacing: 8) {
+                if let event = event ?? loadedEvent { eventBanner(event) }
+                HStack(spacing: 4) {
+                    ForEach(Section.allCases, id: \.self) { option in
+                        Button { section = option } label: {
+                            Text(option.rawValue)
+                                .font(ConfettiFont.label)
+                                .frame(maxWidth: .infinity, minHeight: ConfettiSpacing.touchTarget)
+                                .foregroundStyle(section == option ? theme.accent : ConfettiColor.ink)
+                                .background(section == option ? theme.accentSoft : .clear,
+                                            in: RoundedRectangle(cornerRadius: 11))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(section == option ? .isSelected : [])
+                    }
+                }
+                .padding(4)
+                .background(ConfettiColor.surface, in: RoundedRectangle(cornerRadius: 15))
+                .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(ConfettiColor.line).allowsHitTesting(false))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Holiday planning views")
             }
-            .pickerStyle(.segmented)
-            .frame(minHeight: ConfettiSpacing.touchTarget)
             .padding(.horizontal, 16)
+            .frame(maxWidth: 740)
             switch section {
             case .who:
                 NativeWhoNeedsGifts(model: model, eventID: eventID, onPlanUpdate: onPlanUpdate)
@@ -48,6 +68,41 @@ struct NativeEventWorkspace: View {
         .background(theme.paper)
         .navigationTitle("Holiday planning")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: eventID) {
+            if event == nil { loadedEvent = try? await model.client.eventPlan(id: eventID) }
+        }
+    }
+
+    private func eventBanner(_ event: EventPlan) -> some View {
+        VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(event.name).font(ConfettiFont.subheading)
+                Spacer(minLength: 8)
+                Text(event.date.date.formatted(.dateTime.month(.abbreviated).day().year()))
+                    .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
+            }
+            .foregroundStyle(ConfettiColor.ink)
+            if model.christmas {
+                Canvas { context, size in
+                    let stripeWidth: CGFloat = 12
+                    let colors = [theme.accent, ConfettiColor.christmasDoor, ConfettiColor.green]
+                    for index in 0...Int(size.width / stripeWidth) + 1 {
+                        let start = CGFloat(index) * stripeWidth
+                        var stripe = Path()
+                        stripe.move(to: CGPoint(x: start, y: 0))
+                        stripe.addLine(to: CGPoint(x: start + stripeWidth, y: 0))
+                        stripe.addLine(to: CGPoint(x: start + stripeWidth - 4, y: size.height))
+                        stripe.addLine(to: CGPoint(x: start - 4, y: size.height))
+                        stripe.closeSubpath()
+                        context.fill(stripe, with: .color(colors[index % colors.count]))
+                    }
+                }
+                .background(theme.accent)
+                .frame(height: 5)
+                .clipShape(Capsule())
+                .accessibilityHidden(true)
+            }
+        }
     }
 }
 
@@ -835,25 +890,25 @@ struct NativeEventPlanView: View {
     @ViewBuilder private func planContent(_ event: EventPlan) -> some View {
         heading(event.name, date: event.date, closed: event.closed)
         NavigationLink {
-            NativeEventWorkspace(model: model, eventID: event.id, onPlanUpdate: store, section: .who)
+            NativeEventWorkspace(model: model, eventID: event.id, event: event, onPlanUpdate: store, section: .who)
         } label: {
             Label("Who needs gifts?", systemImage: "checklist")
         }
         .buttonStyle(ConfettiButtonStyle(.primary))
         NavigationLink {
-            NativeEventWorkspace(model: model, eventID: event.id, onPlanUpdate: store, section: .closet)
+            NativeEventWorkspace(model: model, eventID: event.id, event: event, onPlanUpdate: store, section: .closet)
         } label: {
             Label("Present Closet", systemImage: "gift")
         }
         .buttonStyle(ConfettiButtonStyle(.primary))
         NavigationLink {
-            NativeEventWorkspace(model: model, eventID: event.id, onPlanUpdate: store, section: .groups)
+            NativeEventWorkspace(model: model, eventID: event.id, event: event, onPlanUpdate: store, section: .groups)
         } label: {
             Label("Recipient groups", systemImage: "person.3")
         }
         .buttonStyle(ConfettiButtonStyle(.secondary))
         NavigationLink {
-            NativeEventWorkspace(model: model, eventID: event.id, onPlanUpdate: store, section: .groups, budgets: true)
+            NativeEventWorkspace(model: model, eventID: event.id, event: event, onPlanUpdate: store, section: .groups, budgets: true)
         } label: {
             Label("Budgets", systemImage: "envelope")
         }
@@ -1100,6 +1155,7 @@ struct NativeEventPlanView: View {
     private func changePhase(_ placement: Int, to phase: EventPlanPhase, eventID: Int) async {
         guard !busy else { return }
         busy = true
+        hoveredPhase = nil
         error = nil
         defer { busy = false }
         do {
