@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from secrets import token_urlsafe
+from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
@@ -19,19 +20,22 @@ from app.repositories.pending_apple_link import PendingAppleLinkRepository
 
 
 @pytest.mark.asyncio
-async def test_expiry_cancel_and_ambiguity(
-    async_session: AsyncSession, test_user: User, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_expiry_cancel_and_ambiguity(async_session: AsyncSession, test_user: User) -> None:
     repo = PendingAppleLinkRepository(async_session)
     with pytest.raises(ValueError, match="1 to 15"):
         await repo.create(test_user.id, 16, token_urlsafe(32))
     code = token_urlsafe(32)
     first = await repo.create(test_user.id, 15, code)
     second = await repo.create(test_user.id, 1, token_urlsafe(32))
-    assert await repo.consume("private-subject", code) is None
+    with patch("app.repositories.pending_apple_link.logger.warning") as warning:
+        assert await repo.consume("private-subject", code) is None
+    warning.assert_called_once()
+    message, user_ids, timestamp = warning.call_args.args
+    audit = message % (user_ids, timestamp)
+    assert "outcome=ambiguous" in audit
+    assert "private-subject" not in audit
+    assert user_ids == [test_user.id, test_user.id]
     assert [row.id for row in await repo.list_active()] == [first.id, second.id]
-    assert "outcome=ambiguous" in caplog.text
-    assert "private-subject" not in caplog.text
 
     assert await repo.cancel(second.id)
     assert not await repo.cancel(second.id)

@@ -273,7 +273,6 @@ async def test_apple_rejects_ambiguous_case_variant_emails(
         ({"email_verified": False}, None),
         ({"email_verified": "false"}, None),
         ({"email_verified": None}, None),
-        ({"email": None}, None),
         ({"nonce": "different"}, "expected"),
         ({}, "expected"),
     ],
@@ -292,6 +291,16 @@ async def test_apple_rejects_invalid_claims_without_creating_a_user(
     response = await apple.post(client, APPLE_PATH, json={"identity_token": token, "nonce": nonce})
     assert response.status_code == 401, response.text
     assert response.json()["error"]["code"] == "INVALID_APPLE_CREDENTIALS"
+    assert not (await async_session.scalars(select(User.id))).all()
+
+
+@pytest.mark.asyncio
+async def test_unlinked_apple_sign_in_without_email_offers_account_link(
+    client: AsyncClient, async_session: AsyncSession, apple: AppleProvider
+) -> None:
+    response = await apple.post(client, APPLE_PATH, json={"identity_token": apple.token(email=None)})
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "APPLE_NOT_LINKED"
     assert not (await async_session.scalars(select(User.id))).all()
 
 
