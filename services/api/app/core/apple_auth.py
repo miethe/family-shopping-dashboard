@@ -32,7 +32,9 @@ class AppleNotLinkedError(AppException):
         super().__init__(
             "APPLE_NOT_LINKED",
             "This Apple ID isn't linked to a Confetti account yet. "
-            "Sign in with your email and password to link it.",
+            "Sign in with your email and password to link it. "
+            "A hidden (relay) email can't be matched yet. "
+            "Choose Share My Email at the Apple prompt or link from Settings after signing in.",
             403,
         )
 

@@ -526,6 +526,12 @@ async def test_non_household_email_never_creates_or_links(
     )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "APPLE_NOT_LINKED"
+    assert response.json()["error"]["message"] == (
+        "This Apple ID isn't linked to a Confetti account yet. "
+        "Sign in with your email and password to link it. "
+        "A hidden (relay) email can't be matched yet. "
+        "Choose Share My Email at the Apple prompt or link from Settings after signing in."
+    )
     assert not (await async_session.scalars(select(User.id))).all()
 
     with monkeypatch.context() as registration_settings:
