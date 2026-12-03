@@ -3,10 +3,9 @@ set -euo pipefail
 kit="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# Load the actual functions without invoking the command dispatcher.
-sed '/^case "${1:-}" in/,$d' "$kit/deploy.sh" > "$tmp/functions.sh"
-# shellcheck source=/dev/null
-source "$tmp/functions.sh"
+# Load functions without executing the dispatcher.
+FG_KIT_LIBRARY=1 source "$kit/deploy.sh"
+kit_init
 POSTGRES_PASSWORD="test"
 JWT_SECRET_KEY="test"
 LAN_BIND_IP="127.0.0.1"

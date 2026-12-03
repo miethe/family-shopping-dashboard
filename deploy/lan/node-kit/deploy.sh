@@ -15,25 +15,71 @@
 # Everything is addressed BY NAME (pod "family-gifting", containers "family-gifting-*",
 # volumes "family-gifting-pgdata"/"family-gifting-uploads"). No wildcard or unfiltered podman verb.
 # Data is household data: `redeploy` always takes a labelled backup first.
-set -euo pipefail
+if [ "${BASH_SOURCE[0]}" != "$0" ] && [ "${FG_KIT_LIBRARY:-0}" != 1 ]; then
+  echo "deploy.sh cannot be sourced without FG_KIT_LIBRARY=1" >&2
+  return 2
+fi
 
-POD=family-gifting
-ROOT="${FG_ROOT:-$HOME/family-gifting}"
-SRC="$ROOT/src"
-BACKUPS="$ROOT/backups"
-CONF_DIR="$HOME/.config/family-gifting"
-ENV_FILE="$CONF_DIR/env"
-REPO_URL="https://github.com/miethe/family-shopping-dashboard.git"
-PGVOL="${POD}-pgdata"
-UPVOL="${POD}-uploads"
-PG_IMAGE=docker.io/library/postgres:16-alpine
-NGINX_IMAGE=docker.io/library/nginx:stable-alpine
-KEEP_NIGHTLY="${FG_KEEP_NIGHTLY:-14}"
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# Call explicitly after loading as a library; sourcing defines functions only.
+kit_init() {
+  POD="${FG_POD:-family-gifting}"
+  [[ "$POD" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || { echo "invalid FG_POD" >&2; return 2; }
+  ROOT="${FG_ROOT:-$HOME/family-gifting}"
+  SRC="$ROOT/src"
+  BACKUPS="$ROOT/backups"
+  CONF_DIR="$HOME/.config/family-gifting"
+  ENV_FILE="$CONF_DIR/env"
+  FLAGS_FILE="$CONF_DIR/flags.env"
+  REPO_URL="https://github.com/miethe/family-shopping-dashboard.git"
+  PGVOL="${POD}-pgdata"
+  UPVOL="${POD}-uploads"
+  PG_IMAGE=docker.io/library/postgres:16-alpine
+  NGINX_IMAGE=docker.io/library/nginx:stable-alpine
+  KEEP_NIGHTLY="${FG_KEEP_NIGHTLY:-14}"
+  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+}
+
+load_flags() {
+  local line key value
+  FAMILY_RECORD_INTERESTS_ENABLED="${FAMILY_RECORD_INTERESTS_ENABLED:-false}"
+  if [ -f "$FLAGS_FILE" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      if [[ "$line" != *=* ]]; then echo "invalid flags file line" >&2; return 2; fi
+      key="${line%%=*}"; value="${line#*=}"
+      if [ "$key" != FAMILY_RECORD_INTERESTS_ENABLED ] || { [ "$value" != true ] && [ "$value" != false ]; }; then
+        echo "invalid flags file line" >&2; return 2
+      fi
+      FAMILY_RECORD_INTERESTS_ENABLED="$value"
+    done < "$FLAGS_FILE"
+  fi
+  case "$FAMILY_RECORD_INTERESTS_ENABLED" in true|false) ;; *) echo "invalid flag value" >&2; return 2 ;; esac
+  export FAMILY_RECORD_INTERESTS_ENABLED
+}
+
+load_flag_config() {
+  # Secrets retain their existing shell-env format; the flags file is never sourced.
+  if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+  load_flags
+}
+
+do_flag_set() {
+  if [ "$#" -ne 2 ] || [ "$1" != FAMILY_RECORD_INTERESTS_ENABLED ] || { [ "$2" != true ] && [ "$2" != false ]; }; then
+    echo "usage: flag set FAMILY_RECORD_INTERESTS_ENABLED true|false" >&2; return 2
+  fi
+  # Refuse to overwrite an invalid file, preserving operator input for correction.
+  load_flags || return
+  mkdir -p "$CONF_DIR" || return
+  local tmp
+  tmp="$(mktemp "$CONF_DIR/.flags.env.XXXXXXXX")" || return
+  if ! printf '%s=%s\n' "$1" "$2" > "$tmp" || ! chmod 0644 "$tmp" || ! mv -f "$tmp" "$FLAGS_FILE"; then
+    rm -f "$tmp"; return 1
+  fi
+}
 
 load_env() {
   [ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE - run: $0 init-secrets" >&2; exit 2; }
   set -a; . "$ENV_FILE"; set +a
+  load_flags || return
   : "${LAN_BIND_IP:?}" "${LAN_PORT:?}" "${POSTGRES_PASSWORD:?}" "${JWT_SECRET_KEY:?}"
 }
 
@@ -372,7 +418,7 @@ do_restore_test() {
   [ -s "$dump" ] || { echo "no dump to test" >&2; exit 1; }
   local c="${POD}-restoretest"
   podman container exists "$c" && podman rm -f "$c" >/dev/null
-  trap 'podman rm -f family-gifting-restoretest >/dev/null 2>&1 || true' EXIT
+  trap 'podman rm -f "${POD}-restoretest" >/dev/null 2>&1 || true' EXIT
   spawn_podman run -d --name "$c" --memory 512m --cpus 1.0 -e POSTGRES_PASSWORD=restoretest \
     -e POSTGRES_USER=gifting -e POSTGRES_DB=family_gifting "$PG_IMAGE" >/dev/null
   for _ in $(seq 1 60); do podman exec "$c" pg_isready -U gifting -d family_gifting >/dev/null 2>&1 && break; sleep 2; done
@@ -514,7 +560,12 @@ do_install_units() {
   systemctl --user start family-gifting.service family-gifting-backup.timer family-gifting-watchdog.timer
 }
 
-case "${1:-}" in
+kit_main() {
+  set -euo pipefail
+  kit_init
+  case "${1:-}" in
+  flags) load_flag_config; printf 'FAMILY_RECORD_INTERESTS_ENABLED=%s\n' "$FAMILY_RECORD_INTERESTS_ENABLED" ;;
+  flag) shift; [ "${1:-}" = set ] || { echo "usage: flag set FAMILY_RECORD_INTERESTS_ENABLED true|false" >&2; return 2; }; shift; do_flag_set "$@" ;;
   _spawn-probe) shift; [ "$#" -eq 2 ] || exit 2; spawn_podman run -d --pull=never --name "$1" --memory 32m "$2" sleep 90 ;;
   init-secrets) do_init_secrets ;;
   build) shift; do_build "$@" ;;
@@ -531,3 +582,9 @@ case "${1:-}" in
     echo "deployed: $(cat "$ROOT/DEPLOYED_SHA" 2>/dev/null || echo unknown)" ;;
   *) sed -n '2,14p' "$0"; exit 2 ;;
 esac
+
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  kit_main "$@"
+fi
