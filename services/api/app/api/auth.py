@@ -6,6 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import apple_throttle
 from app.core.apple_auth import (
+    AppleIdentity,
+    AppleNotLinkedError,
     AppleTokenVerifier,
     InvalidAppleCredentialsError,
     get_apple_token_verifier,
@@ -16,7 +18,9 @@ from app.core.exceptions import UnauthorizedError, ValidationError
 from app.schemas.auth_session import SessionTokenRequest, SessionTokenResponse
 from app.schemas.user import (
     AppleChallengeResponse,
+    AppleLinkStatus,
     AppleLogin,
+    AppleSignIn,
     TokenResponse,
     UserCreate,
     UserLogin,
@@ -154,17 +158,12 @@ async def apple_challenge(session: AsyncSession = Depends(get_db)) -> AppleChall
     return await AppleChallengeService(session).issue()
 
 
-@router.post(
-    "/apple",
-    response_model=LoginResponse,
-    summary="Sign in with Apple",
-)
-async def login_with_apple(
+async def verify_apple_credential(
     credentials: AppleLogin,
     request: Request,
-    session: AsyncSession = Depends(get_db),
-    verifier: AppleTokenVerifier = Depends(get_apple_token_verifier),
-) -> LoginResponse:
+    session: AsyncSession,
+    verifier: AppleTokenVerifier,
+) -> AppleIdentity:
     verified_subject = False
     signed_in_subject = authenticated_subject(request)
 
@@ -185,12 +184,51 @@ async def login_with_apple(
         await AppleChallengeService(session).consume(credentials.nonce)
         raise
     await AppleChallengeService(session).consume(credentials.nonce)
-    result = await UserService(session).authenticate_apple(identity)
+    return identity
+
+
+@router.post("/apple", response_model=LoginResponse, summary="Sign in with Apple")
+async def login_with_apple(
+    credentials: AppleSignIn,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    verifier: AppleTokenVerifier = Depends(get_apple_token_verifier),
+) -> LoginResponse:
+    identity = await verify_apple_credential(credentials, request, session, verifier)
+    result = await UserService(session).authenticate_apple(identity, credentials.setup_code)
     if result is None:
-        raise InvalidAppleCredentialsError()
+        raise AppleNotLinkedError()
 
     user, token = result
     return LoginResponse(**user.model_dump(), token=token)
+
+
+@router.get("/apple/link", response_model=AppleLinkStatus, dependencies=[Depends(throttle_apple)])
+async def apple_link_status(
+    user_id: int = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> AppleLinkStatus:
+    return await UserService(session).apple_link_status(user_id)
+
+
+@router.post("/apple/link", response_model=AppleLinkStatus)
+async def link_apple(
+    credentials: AppleLogin,
+    request: Request,
+    user_id: int = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    verifier: AppleTokenVerifier = Depends(get_apple_token_verifier),
+) -> AppleLinkStatus:
+    identity = await verify_apple_credential(credentials, request, session, verifier)
+    return await UserService(session).link_apple(user_id, identity)
+
+
+@router.delete("/apple/link", response_model=AppleLinkStatus, dependencies=[Depends(throttle_apple)])
+async def unlink_apple(
+    user_id: int = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> AppleLinkStatus:
+    return await UserService(session).unlink_apple(user_id)
 
 
 @router.post(

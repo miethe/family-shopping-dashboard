@@ -296,6 +296,24 @@
         "title": "AppleChallengeResponse",
         "type": "object"
       },
+      "AppleLinkStatus": {
+        "properties": {
+          "can_unlink": {
+            "title": "Can Unlink",
+            "type": "boolean"
+          },
+          "linked": {
+            "title": "Linked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "linked",
+          "can_unlink"
+        ],
+        "title": "AppleLinkStatus",
+        "type": "object"
+      },
       "AppleLogin": {
         "properties": {
           "identity_token": {
@@ -322,6 +340,49 @@
           "identity_token"
         ],
         "title": "AppleLogin",
+        "type": "object"
+      },
+      "AppleSignIn": {
+        "properties": {
+          "identity_token": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Identity Token",
+            "type": "string"
+          },
+          "nonce": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nonce"
+          },
+          "setup_code": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 43,
+                "minLength": 43,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Code"
+          }
+        },
+        "required": [
+          "identity_token"
+        ],
+        "title": "AppleSignIn",
         "type": "object"
       },
       "AssignmentUpdate": {
@@ -2249,6 +2310,13 @@
             "$ref": "#/components/schemas/GiftStatus",
             "default": "idea"
           },
+          "status_holidays": {
+            "items": {
+              "$ref": "#/components/schemas/GiftStatusHoliday"
+            },
+            "title": "Status Holidays",
+            "type": "array"
+          },
           "stores": {
             "items": {
               "$ref": "#/components/schemas/StoreMinimal"
@@ -2295,6 +2363,35 @@
         ],
         "title": "GiftStatus",
         "type": "string"
+      },
+      "GiftStatusHoliday": {
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "date",
+          "closed"
+        ],
+        "title": "GiftStatusHoliday",
+        "type": "object"
       },
       "GiftSummary": {
         "properties": {
@@ -4588,6 +4685,18 @@
             "title": "Allocated",
             "type": "string"
           },
+          "allowance_over_budget": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowance Over Budget"
+          },
           "budget_total": {
             "anyOf": [
               {
@@ -4616,6 +4725,11 @@
             "title": "Envelopes",
             "type": "array"
           },
+          "gifts_not_given": {
+            "default": 0,
+            "title": "Gifts Not Given",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -4626,6 +4740,11 @@
           },
           "occasion_id": {
             "title": "Occasion Id",
+            "type": "integer"
+          },
+          "people_without_bought_gifts": {
+            "default": 0,
+            "title": "People Without Bought Gifts",
             "type": "integer"
           },
           "phases": {
@@ -7088,7 +7207,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AppleLogin"
+                "$ref": "#/components/schemas/AppleSignIn"
               }
             }
           },
@@ -7138,6 +7257,100 @@
           }
         },
         "summary": "Issue an Apple sign-in challenge",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/apple/link": {
+      "delete": {
+        "operationId": "unlink_apple_api_v1_auth_apple_link_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppleLinkStatus"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unlink Apple",
+        "tags": [
+          "authentication"
+        ]
+      },
+      "get": {
+        "operationId": "apple_link_status_api_v1_auth_apple_link_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppleLinkStatus"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Apple Link Status",
+        "tags": [
+          "authentication"
+        ]
+      },
+      "post": {
+        "operationId": "link_apple_api_v1_auth_apple_link_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppleLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppleLinkStatus"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Link Apple",
         "tags": [
           "authentication"
         ]

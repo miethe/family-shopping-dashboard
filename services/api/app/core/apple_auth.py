@@ -27,9 +27,14 @@ class InvalidAppleCredentialsError(UnauthorizedError):
         super().__init__("INVALID_APPLE_CREDENTIALS", "Apple sign-in could not be verified")
 
 
-class AppleNotHouseholdError(AppException):
+class AppleNotLinkedError(AppException):
     def __init__(self) -> None:
-        super().__init__("APPLE_NOT_HOUSEHOLD", "This Apple ID is not on the family list", 403)
+        super().__init__(
+            "APPLE_NOT_LINKED",
+            "This Apple ID isn't linked to a Confetti account yet. "
+            "Sign in with your email and password to link it.",
+            403,
+        )
 
 
 class AppleKeysUnavailableError(AppException):

@@ -5,7 +5,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
-from app.core.apple_auth import AppleNotHouseholdError
 from app.core.config import settings
 from app.models.user import UNUSABLE_PASSWORD_HASH, User
 from app.repositories.base import BaseRepository
@@ -85,10 +84,8 @@ class UserRepository(BaseRepository[User]):
         user = await self._get_by_apple_subject(subject)
         if user is not None:
             return user
-        if verified_email is None:
+        if verified_email is None or verified_email.lower() not in settings.apple_household_emails:
             return None
-        if verified_email.lower() not in settings.apple_household_emails:
-            raise AppleNotHouseholdError()
 
         email = verified_email.lower()
         email_matches = func.lower(User.email) == email
@@ -104,19 +101,46 @@ class UserRepository(BaseRepository[User]):
                 }
             )
 
-        link = (
-            update(User)
-            .where(User.id == matches[0], User.apple_subject.is_(None), email_matches)
-            .values(apple_subject=subject)
-            .returning(User)
-            .options(lazyload("*"))
+        user = await self._set_apple_subject(
+            matches[0], subject, email_matches, User.apple_email_link_disabled.is_(False)
         )
-        user = (await self.session.scalars(link)).one_or_none()
         if user is None:
             # A concurrent request may have linked this subject already. Never replace a binding.
             return await self._get_by_apple_subject(subject)
         await self.session.commit()
         return user
+
+    async def get_apple_account(self, user_id: int) -> User | None:
+        query = select(User).where(User.id == user_id).options(lazyload("*"))
+        return (await self.session.scalars(query)).one_or_none()
+
+    async def link_apple_subject(self, user_id: int, subject: str) -> User | None:
+        try:
+            async with self.session.begin_nested():
+                return await self._set_apple_subject(user_id, subject)
+        except IntegrityError:
+            if await self._get_by_apple_subject(subject) is None:
+                raise
+            return None
+
+    async def _set_apple_subject(self, user_id: int, subject: str, *conditions) -> User | None:
+        query = (
+            update(User)
+            .where(User.id == user_id, User.apple_subject.is_(None), *conditions)
+            .values(apple_subject=subject)
+            .returning(User)
+            .options(lazyload("*"))
+        )
+        return (await self.session.scalars(query)).one_or_none()
+
+    async def unlink_apple_subject(self, user_id: int, password_hash: str) -> bool:
+        query = (
+            update(User)
+            .where(User.id == user_id, User.password_hash == password_hash)
+            .values(apple_subject=None, apple_email_link_disabled=True)
+            .returning(User.id)
+        )
+        return (await self.session.scalars(query)).one_or_none() is not None
 
     async def _get_by_apple_subject(self, subject: str) -> User | None:
         query = select(User).where(User.apple_subject == subject).options(lazyload("*"))
