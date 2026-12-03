@@ -18,6 +18,11 @@ public struct User: Codable, Identifiable, Sendable {
     public let updatedAt: Date
 }
 
+public struct AppleLinkStatus: Decodable, Sendable {
+    public let linked: Bool
+    public let canUnlink: Bool
+}
+
 struct LoginResponse: Decodable, Sendable {
     let id: Int
     let email: String

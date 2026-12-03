@@ -104,19 +104,32 @@ public actor APIClient {
         try await authenticate(credentials(email: email, password: password), diagnostic: diagnostic)
     }
 
-    public func appleChallenge() async throws -> String {
+    public func appleChallenge(authenticated: Bool = false) async throws -> String {
         let revision = sessionRevision
         let response: AppleChallengeResponse = try await request(
-            "/api/v1/auth/apple/challenge", method: "POST", authenticated: false
+            "/api/v1/auth/apple/challenge", method: "POST", authenticated: authenticated
         )
         guard revision == sessionRevision else { throw APIError.sessionChanged }
         guard !response.nonce.isEmpty else { throw APIError.invalidPayload }
         return response.nonce
     }
 
-    public func loginWithApple(identityToken: String, nonce: String) async throws -> User {
-        let body = try WireFormat.encoder().encode(AppleSignInRequest(identityToken: identityToken, nonce: nonce))
-        return try await exchangeLogin(at: "/api/v1/auth/apple", body: body)
+    public func loginWithApple(identityToken: String, nonce: String, setupCode: String? = nil) async throws -> User {
+        let input = AppleSignInRequest(identityToken: identityToken, nonce: nonce, setupCode: setupCode)
+        return try await exchangeLogin(at: "/api/v1/auth/apple", body: WireFormat.encoder().encode(input))
+    }
+
+    public func appleLinkStatus() async throws -> AppleLinkStatus {
+        try await request("/api/v1/auth/apple/link")
+    }
+
+    public func linkApple(identityToken: String, nonce: String) async throws -> AppleLinkStatus {
+        let input = AppleSignInRequest(identityToken: identityToken, nonce: nonce, setupCode: nil)
+        return try await request("/api/v1/auth/apple/link", method: "POST", body: WireFormat.encoder().encode(input))
+    }
+
+    public func unlinkApple() async throws -> AppleLinkStatus {
+        try await request("/api/v1/auth/apple/link", method: "DELETE")
     }
 
     public func register(email: String, password: String) async throws -> User {
@@ -406,6 +419,7 @@ private struct AppleChallengeResponse: Decodable {
 private struct AppleSignInRequest: Encodable {
     let identityToken: String
     let nonce: String
+    let setupCode: String?
 }
 
 private struct RefreshRequest: Encodable {

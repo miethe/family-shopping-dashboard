@@ -96,9 +96,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.signedIn)
     }
 
-    func testAppleHouseholdRejectionLeavesWelcomeAndExistingAccountPathAvailable() async throws {
+    func testUnlinkedApplePromptsForPasswordAndLinksWithFreshCredential() async throws {
         // Relay and shared-email mismatches receive the same server code.
-        let transport = AppleTestTransport(notHousehold: true)
+        let transport = AppleTestTransport(notLinked: true)
         let store = MemoryTokenStore()
         let client = APIClient(address: .fixture, transport: transport, tokenStore: store)
         let model = AppModel(arguments: ["app", "--fixture", "signin"], fixtureClient: client)
@@ -112,7 +112,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.authorizingWithApple)
         XCTAssertNil(model.currentUser)
         XCTAssertNil(store.read())
-        XCTAssertEqual(model.error, "This Apple ID’s email is not on the family list. Use an Apple ID with an allowed email and choose Share My Email. If you chose Hide My Email, remove Confetti in Settings > Sign in with Apple > Stop using Apple Account to choose again. Or tap Already have an account? to sign in with email and password.")
+        XCTAssertEqual(AppModel.appleEmailSharingPrompt, "At the Apple prompt, choose Share My Email.")
+        XCTAssertEqual(
+            model.error,
+            "This Apple ID isn't linked to a Confetti account yet. Sign in with your email and password to link it. "
+                + "A hidden (relay) email can't be matched yet. Choose Share My Email at the Apple prompt or link from Settings after signing in."
+        )
+        XCTAssertTrue(model.appleNeedsPassword)
+
+        await model.authenticate(email: "member@example.invalid", password: "fixture-password", register: false)
+        XCTAssertTrue(model.signedIn)
+        XCTAssertTrue(model.settings)
+        XCTAssertTrue(model.offerAppleLinkAfterPassword)
+        await model.loadAppleLinkStatus()
+        XCTAssertEqual(model.appleLinkStatus?.linked, false)
+        let newChallenge = await model.beginAppleSignIn(linking: true)
+        let freshNonce = try XCTUnwrap(newChallenge)
+        XCTAssertNotEqual(nonce, freshNonce)
+        await model.completeAppleSignIn(nonce: freshNonce, result: .success("fresh-token"), linking: true)
+        XCTAssertEqual(model.appleLinkStatus?.linked, true)
+        XCTAssertEqual(model.appleLinkStatus?.canUnlink, true)
+        XCTAssertEqual(store.read()?.accessToken, FixtureTransport.token)
+
+        await model.unlinkApple()
+        XCTAssertEqual(model.appleLinkStatus?.linked, false)
     }
 
     func testAppleNetworkErrorLeavesSignInAvailableForRetry() async throws {
@@ -293,12 +316,12 @@ final class AppModelTests: XCTestCase {
 private actor AppleTestTransport: HTTPTransport {
     private let fixture = FixtureTransport(scenario: .sample)
     private let offline: Bool
-    private let notHousehold: Bool
+    private let notLinked: Bool
     private(set) var exchanges = 0
 
-    init(offline: Bool = false, notHousehold: Bool = false) {
+    init(offline: Bool = false, notLinked: Bool = false) {
         self.offline = offline
-        self.notHousehold = notHousehold
+        self.notLinked = notLinked
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
@@ -308,8 +331,8 @@ private actor AppleTestTransport: HTTPTransport {
         guard request.url?.path == "/api/v1/auth/apple" else { return try await fixture.send(request) }
         exchanges += 1
         if offline { throw URLError(.notConnectedToInternet) }
-        if notHousehold {
-            return HTTPResponse(statusCode: 403, body: Data(#"{"error":{"code":"APPLE_NOT_HOUSEHOLD","message":"Unavailable"}}"#.utf8))
+        if notLinked {
+            return HTTPResponse(statusCode: 403, body: Data(#"{"error":{"code":"APPLE_NOT_LINKED","message":"Unavailable"}}"#.utf8))
         }
 
         // Feed the existing fixture's login response through the Apple endpoint's identical response contract.

@@ -11,6 +11,7 @@ public actor FixtureTransport: HTTPTransport {
 
     public let scenario: FixtureScenario
     private var fixtures: Object?
+    private var appleLinked = false
     private var addedGifts: [Object] = []
     private var changed: [String: [Object]] = [:]
     private var occurrenceRecords: [Object] = []
@@ -64,6 +65,11 @@ public actor FixtureTransport: HTTPTransport {
         switch (method, path) {
         case ("GET", "/api/v1/auth/me"):
             return try json(user)
+        case ("GET", "/api/v1/auth/apple/link"),
+             ("POST", "/api/v1/auth/apple/link"),
+             ("DELETE", "/api/v1/auth/apple/link"):
+            if method != "GET" { appleLinked = method == "POST" }
+            return try json(["linked": appleLinked, "can_unlink": appleLinked])
         case ("POST", "/api/v1/auth/refresh"):
             return try json(token)
         case ("GET", "/api/v1/dashboard"):
