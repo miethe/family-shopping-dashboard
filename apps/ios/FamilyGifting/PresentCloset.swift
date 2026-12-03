@@ -88,14 +88,12 @@ struct NativePresentCloset: View {
             Text(ownNote).font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
         }
 
-        Picker("Closet view", selection: $mode) {
-            ForEach(ClosetMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .frame(minHeight: 44)
-        .onChange(of: mode) { _, next in
-            if next == .shelves, let state, !shelfFilters.contains(state) { self.state = nil }
-        }
+        EventSwitches(selection: $mode)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Closet view")
+            .onChange(of: mode) { _, next in
+                if next == .shelves, let state, !shelfFilters.contains(state) { self.state = nil }
+            }
 
         if mode == .shelves {
             ScrollView(.horizontal) {

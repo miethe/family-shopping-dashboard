@@ -371,7 +371,7 @@ private enum EventKind: String, CaseIterable, Hashable {
     case custom = "Custom"
 }
 
-private struct EventSwitches<Option: RawRepresentable & CaseIterable & Hashable>: View where Option.RawValue == String {
+struct EventSwitches<Option: RawRepresentable & CaseIterable & Hashable>: View where Option.RawValue == String {
     @Binding var selection: Option
     @Environment(\.dynamicTypeSize) private var textSize
 

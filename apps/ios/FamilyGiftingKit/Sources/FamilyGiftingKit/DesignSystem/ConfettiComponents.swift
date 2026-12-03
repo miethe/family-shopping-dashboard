@@ -8,11 +8,10 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Confetti uses light paper in both themes so content keeps its intended contrast.
+    /// Apply the seasonal palette and follow the system appearance.
     public func confettiTheme(_ theme: ConfettiTheme) -> some View {
         environment(\.confettiTheme, theme)
             .tint(theme.accent)
-            .preferredColorScheme(.light)
     }
 }
 
