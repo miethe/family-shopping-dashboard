@@ -185,16 +185,25 @@ export function KanbanView({ items, listId, onAddItem, onItemClick }: KanbanView
           <div
             aria-hidden="true"
             className="pointer-events-none fixed z-[60] max-w-48 rounded-lg bg-slate-900 px-3 py-2 text-sm text-white shadow-lg"
-            style={{ left: touchDrag.x, top: touchDrag.y, transform: 'translate(-50%, -135%)' }}
+            style={{
+              left: `clamp(6.5rem, ${touchDrag.x}px, calc(100vw - 6.5rem))`,
+              top: touchDrag.y,
+              transform: `translate(-50%, calc(-100% - ${touchDrag.target ? 72 : 16}px))`,
+            }}
           >
             {touchSource.current?.item.gift?.name}
           </div>
-          <div aria-hidden="true" className="fixed inset-x-2 bottom-3 z-[60] grid grid-cols-4 gap-1 rounded-xl border bg-background p-2 shadow-lg">
+          <div
+            aria-hidden="true"
+            className="fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-[60] grid grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+          >
             {kanbanColumns.map((status) => (
               <div
                 key={status}
                 data-kanban-destination={status}
-                className={`grid min-h-12 place-items-center rounded-lg px-1 text-center text-xs ${touchDrag.target === status ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}
+                className={`grid min-h-12 place-items-center rounded-lg px-1 text-center text-xs ${touchDrag.target === status
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'}`}
               >
                 {kanbanStatusLabels[status]}
               </div>
