@@ -13,7 +13,11 @@ struct OpenAPIContractTests {
         _ = try await client.health()
         _ = try await client.register(email: "sam@hartwell.example", password: "fixture-password")
         _ = try await client.appleChallenge()
-        _ = try await client.loginWithApple(identityToken: "fixture-apple-token", nonce: "fixture-nonce")
+        _ = try await client.loginWithApple(identityToken: "fixture-apple-token", nonce: "fixture-nonce",
+                                            setupCode: String(repeating: "a", count: 43))
+        #expect(try await client.appleLinkStatus().linked == false)
+        #expect(try await client.linkApple(identityToken: "fresh-token", nonce: "fixture-nonce").linked)
+        #expect(try await client.unlinkApple().linked == false)
         _ = try await client.refreshSession()
         _ = try await client.me()
         _ = try await client.dashboard()

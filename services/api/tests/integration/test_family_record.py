@@ -108,7 +108,7 @@ async def test_family_record_postgres(client, auth_service, monkeypatch):
         await cli("alembic", "downgrade", PREVIOUS)
         async with engine.connect() as connection:
             assert not await connection.run_sync(lambda c: inspect(c).has_schema("family"))
-        await cli("alembic", "upgrade", REVISION)
+        await cli("alembic", "upgrade", "head")
 
         async with sessions.begin() as session:
             nick = Person(

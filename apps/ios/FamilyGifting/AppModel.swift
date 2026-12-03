@@ -59,6 +59,15 @@ final class AppModel {
     var selection = 0
     private var reloading = false
     private var sessionChanging = false
+    static let appleEmailSharingPrompt = "At the Apple prompt, choose Share My Email."
+    static let appleNotLinkedMessage =
+        "This Apple ID isn't linked to a Confetti account yet. Sign in with your email and password to link it. "
+        + "A hidden (relay) email can't be matched yet. Choose Share My Email at the Apple prompt or link from Settings after signing in."
+    private(set) var appleNeedsPassword = false
+    private(set) var appleLinkStatus: AppleLinkStatus?
+    private(set) var appleLinkError: String?
+    private(set) var updatingAppleLink = false
+    private(set) var offerAppleLinkAfterPassword = false
     private var appleNonce: String?
     private var fetchingAppleChallenge = false
     var authorizingWithApple: Bool { appleNonce != nil || fetchingAppleChallenge }
@@ -174,14 +183,27 @@ final class AppModel {
     }
 
     func authenticate(email: String, password: String, register: Bool) async {
+        let shouldLinkApple = appleNeedsPassword && !register
         await authenticate {
             if register { return try await client.register(email: email, password: password) }
             return try await client.login(email: email, password: password)
         }
+        if signedIn && shouldLinkApple && appleNeedsPassword {
+            appleNeedsPassword = false
+            offerAppleLinkAfterPassword = true
+            settings = true
+        }
     }
 
-    func beginAppleSignIn() async -> String? {
-        guard !busy, !sessionChanging, !authorizingWithApple, !signedIn, !settings else { return nil }
+    func beginAppleSignIn(linking: Bool = false) async -> String? {
+        guard !busy, !sessionChanging, !authorizingWithApple, !updatingAppleLink,
+              signedIn == linking, settings == linking else { return nil }
+        if linking {
+            offerAppleLinkAfterPassword = false
+            appleLinkError = nil
+        } else {
+            appleNeedsPassword = false
+        }
         guard !address.isEmpty else {
             error = "A family server address is required. Open server settings to enter one."
             return nil
@@ -191,28 +213,38 @@ final class AppModel {
         defer { fetchingAppleChallenge = false }
         error = nil
         do {
-            let nonce = try await client.appleChallenge()
-            guard revision == presentationRevision else { return nil }
+            let nonce = try await client.appleChallenge(authenticated: linking)
+            guard revision == presentationRevision, settings == linking else { return nil }
             appleNonce = nonce
             return nonce
         } catch {
             if revision == presentationRevision {
-                self.error = "Couldn’t start Apple sign-in. Check your home network and try again."
+                let message = "Couldn’t start Apple sign-in. Check your home network and try again."
+                if linking { appleLinkError = message } else { self.error = message }
             }
             return nil
         }
     }
 
-    func completeAppleSignIn(nonce: String, result: Result<String, Error>) async {
+    func completeAppleSignIn(
+        nonce: String, result: Result<String, Error>, linking: Bool = false, setupCode: String? = nil
+    ) async {
         guard appleNonce == nonce else { return }
         appleNonce = nil
+        guard signedIn == linking, settings == linking else { return }
         switch result {
         case .success(let identityToken) where !identityToken.isEmpty:
+            if linking {
+                await updateAppleLink { try await client.linkApple(identityToken: identityToken, nonce: nonce) }
+                return
+            }
             await authenticate {
-                try await client.loginWithApple(identityToken: identityToken, nonce: nonce)
+                try await client.loginWithApple(identityToken: identityToken, nonce: nonce, setupCode: setupCode)
             } errorMessage: { error in
-                if case APIError.server(_, let detail) = error, detail?.code == "APPLE_NOT_HOUSEHOLD" {
-                    return "This Apple ID’s email is not on the family list. Use an Apple ID with an allowed email and choose Share My Email. If you chose Hide My Email, remove Confetti in Settings > Sign in with Apple > Stop using Apple Account to choose again. Or tap Already have an account? to sign in with email and password."
+                if case APIError.server(_, let detail) = error,
+                   detail?.code == "APPLE_NOT_LINKED" || detail?.code == "APPLE_NOT_HOUSEHOLD" {
+                    appleNeedsPassword = true
+                    return Self.appleNotLinkedMessage
                 }
                 if error is URLError {
                     return "Couldn’t reach your family server. Check your home network and Confetti’s Local Network access in Settings, then try again."
@@ -222,7 +254,38 @@ final class AppModel {
         case .failure(let problem) where (problem as? ASAuthorizationError)?.code == .canceled:
             break
         default:
-            error = "Apple sign-in couldn’t finish. Please try again."
+            let message = "Apple sign-in couldn’t finish. Please try again."
+            if linking { appleLinkError = message } else { self.error = message }
+        }
+    }
+
+    func loadAppleLinkStatus() async {
+        guard signedIn else { return }
+        await updateAppleLink { try await client.appleLinkStatus() }
+    }
+
+    func unlinkApple() async {
+        guard !authorizingWithApple, appleLinkStatus?.canUnlink == true else { return }
+        await updateAppleLink { try await client.unlinkApple() }
+    }
+
+    func closeAppleSettings() {
+        offerAppleLinkAfterPassword = false
+    }
+
+    private func updateAppleLink(_ operation: () async throws -> AppleLinkStatus) async {
+        guard signedIn, !sessionChanging, !updatingAppleLink else { return }
+        updatingAppleLink = true
+        appleLinkError = nil
+        let revision = presentationRevision
+        defer { updatingAppleLink = false }
+        do {
+            let status = try await operation()
+            guard revision == presentationRevision else { return }
+            appleLinkStatus = status
+        } catch {
+            guard revision == presentationRevision, (error as? APIError) != .sessionChanged else { return }
+            appleLinkError = error.localizedDescription
         }
     }
 
@@ -275,12 +338,14 @@ final class AppModel {
                 UserDefaults.standard.set(true, forKey: "serverValidated")
             }
             signedIn = false; credential = nil; settings = false
+            appleNeedsPassword = false
             clearData()
         } catch { handle(error) }
     }
 
     func signOut() async {
         appleNonce = nil
+        appleNeedsPassword = false
         presentationRevision += 1
         sessionChanging = true
         defer { sessionChanging = false }
@@ -292,6 +357,9 @@ final class AppModel {
 
     private func clearData() {
         presentationRevision += 1
+        appleLinkStatus = nil
+        appleLinkError = nil
+        offerAppleLinkAfterPassword = false
         offlineUserID = nil; currentUser = nil; pendingIdeas = []; dashboard = nil; people = []; gifts = []; occasions = []; holidays = []
         inbox = nil; budget = nil; activity = nil; christmas = false; loaded = false
         personCursor = nil; giftCursor = nil; occasionCursor = nil

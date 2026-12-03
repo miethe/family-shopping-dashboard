@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import String
+from sqlalchemy import String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 if TYPE_CHECKING:
@@ -46,6 +46,8 @@ class User(BaseModel):
     )
 
     apple_subject: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
+
+    apple_email_link_disabled: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     # Relationships
     comments: Mapped[list["Comment"]] = relationship(

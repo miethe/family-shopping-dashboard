@@ -1,5 +1,6 @@
 """Database models for the Family Gifting Dashboard API."""
 
+from app.models.activity import ActivityLog
 from app.models.apple_challenge import AppleChallenge
 from app.models.base import BaseModel, TimestampMixin
 from app.models.auth_session import AuthSession
@@ -13,6 +14,7 @@ from app.models.group import Group, PersonGroup
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
 from app.models.occasion import Occasion, OccasionType
+from app.models.pending_apple_link import PendingAppleLink
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
 from app.models.store import GiftStore, Store
@@ -22,7 +24,9 @@ from app.models.user import User
 __all__ = [
     # Base
     "BaseModel",
+    "ActivityLog",
     "AppleChallenge",
+    "PendingAppleLink",
     "TimestampMixin",
     # Core entities
     "User",

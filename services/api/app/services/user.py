@@ -1,13 +1,15 @@
 """User service for authentication and profile management."""
 
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.apple_auth import AppleIdentity
 from app.core.config import settings
-from app.core.exceptions import ForbiddenError
+from app.core.exceptions import AppException, ForbiddenError, UnauthorizedError
 from app.models.user import User
+from app.repositories.pending_apple_link import PendingAppleLinkRepository
 from app.repositories.user import UserRepository
-from app.schemas.user import TokenResponse, UserCreate, UserResponse, UserUpdate
+from app.schemas.user import AppleLinkStatus, TokenResponse, UserCreate, UserResponse, UserUpdate
 from app.services.auth import AuthService
 
 
@@ -155,12 +157,47 @@ class UserService:
         return self._authenticated_session(user)
 
     async def authenticate_apple(
-        self, identity: AppleIdentity
+        self, identity: AppleIdentity, setup_code: SecretStr | None = None
     ) -> tuple[UserResponse, TokenResponse] | None:
         user = await self.repo.resolve_apple_user(identity.subject, identity.verified_email)
         if user is None:
+            code = setup_code.get_secret_value() if setup_code else None
+            user = await PendingAppleLinkRepository(self.session).consume(identity.subject, code)
+            await self.session.commit()
+        if user is None:
             return None
         return self._authenticated_session(user)
+
+    async def _apple_account(self, user_id: int) -> User:
+        user = await self.repo.get_apple_account(user_id)
+        if user is None:
+            raise UnauthorizedError("USER_NOT_FOUND", "Authenticated user not found")
+        return user
+
+    async def apple_link_status(self, user_id: int) -> AppleLinkStatus:
+        user = await self._apple_account(user_id)
+        linked = user.apple_subject is not None
+        return AppleLinkStatus(
+            linked=linked,
+            can_unlink=linked and self.auth.has_usable_password(user.password_hash),
+        )
+
+    async def link_apple(self, user_id: int, identity: AppleIdentity) -> AppleLinkStatus:
+        await self._apple_account(user_id)
+        user = await self.repo.link_apple_subject(user_id, identity.subject)
+        if user is None:
+            raise AppException("APPLE_LINK_CONFLICT", "This account or Apple ID is already linked", 409)
+        await self.session.commit()
+        return AppleLinkStatus(linked=True, can_unlink=self.auth.has_usable_password(user.password_hash))
+
+    async def unlink_apple(self, user_id: int) -> AppleLinkStatus:
+        user = await self._apple_account(user_id)
+        if not self.auth.has_usable_password(user.password_hash) or not (
+            await self.repo.unlink_apple_subject(user_id, user.password_hash)
+        ):
+            raise AppException("APPLE_PASSWORD_REQUIRED", "Set a usable password before unlinking Apple", 409)
+        await self.session.commit()
+        return AppleLinkStatus(linked=False, can_unlink=False)
 
     def _authenticated_session(self, user: User) -> tuple[UserResponse, TokenResponse]:
         access_token = self.auth.create_access_token(user_id=user.id)

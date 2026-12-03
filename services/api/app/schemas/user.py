@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from app.schemas.base import TimestampSchema
 
@@ -66,6 +66,15 @@ class AppleLogin(BaseModel):
 
     identity_token: str = Field(min_length=1, max_length=8192)
     nonce: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class AppleSignIn(AppleLogin):
+    setup_code: SecretStr | None = Field(default=None, min_length=43, max_length=43)
+
+
+class AppleLinkStatus(BaseModel):
+    linked: bool
+    can_unlink: bool
 
 
 class AppleChallengeResponse(BaseModel):

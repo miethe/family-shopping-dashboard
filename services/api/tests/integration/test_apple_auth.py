@@ -98,8 +98,8 @@ class AppleProvider:
     async def post(
         self, client: AsyncClient, path: str, *, json: dict, headers: dict | None = None
     ) -> httpx.Response:
-        if path != APPLE_PATH:
-            return await client.post(path, json=json)
+        if path not in (APPLE_PATH, APPLE_PATH + "/link"):
+            return await client.post(path, json=json, headers=headers)
         body = dict(json)
         raw_nonce = body.get(
             "nonce", self.nonces.get(body.get("identity_token"), token_urlsafe(32))
@@ -239,7 +239,7 @@ async def test_apple_creates_an_account_with_a_disabled_password(
     conflict = await apple.post(
         client, APPLE_PATH, json={"identity_token": apple.token(sub="another-apple-subject")}
     )
-    assert conflict.status_code == 401
+    assert conflict.status_code == 403
     assert len((await async_session.scalars(select(User.id))).all()) == 1
 
 
@@ -253,7 +253,7 @@ async def test_apple_rejects_ambiguous_case_variant_emails(
     await async_session.commit()
 
     response = await apple.post(client, APPLE_PATH, json={"identity_token": apple.token()})
-    assert response.status_code == 401
+    assert response.status_code == 403
     assert (await async_session.scalars(select(User.apple_subject))).all() == [None, None]
 
 
@@ -273,7 +273,6 @@ async def test_apple_rejects_ambiguous_case_variant_emails(
         ({"email_verified": False}, None),
         ({"email_verified": "false"}, None),
         ({"email_verified": None}, None),
-        ({"email": None}, None),
         ({"nonce": "different"}, "expected"),
         ({}, "expected"),
     ],
@@ -292,6 +291,16 @@ async def test_apple_rejects_invalid_claims_without_creating_a_user(
     response = await apple.post(client, APPLE_PATH, json={"identity_token": token, "nonce": nonce})
     assert response.status_code == 401, response.text
     assert response.json()["error"]["code"] == "INVALID_APPLE_CREDENTIALS"
+    assert not (await async_session.scalars(select(User.id))).all()
+
+
+@pytest.mark.asyncio
+async def test_unlinked_apple_sign_in_without_email_offers_account_link(
+    client: AsyncClient, async_session: AsyncSession, apple: AppleProvider
+) -> None:
+    response = await apple.post(client, APPLE_PATH, json={"identity_token": apple.token(email=None)})
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "APPLE_NOT_LINKED"
     assert not (await async_session.scalars(select(User.id))).all()
 
 
@@ -512,7 +521,7 @@ async def test_nonce_claim_must_be_hash_and_failed_exchange_consumes_challenge(
     assert len(apple.requests) == 1
 
 
-@pytest.mark.parametrize("email", ["outsider@example.com", "relay@privaterelay.appleid.com"])
+@pytest.mark.parametrize("email", ["outsider@example.invalid", "relay@private.example.invalid"])
 @pytest.mark.asyncio
 async def test_non_household_email_never_creates_or_links(
     client: AsyncClient,
@@ -525,7 +534,13 @@ async def test_non_household_email_never_creates_or_links(
         client, APPLE_PATH, json={"identity_token": apple.token(email=email)}
     )
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "APPLE_NOT_HOUSEHOLD"
+    assert response.json()["error"]["code"] == "APPLE_NOT_LINKED"
+    assert response.json()["error"]["message"] == (
+        "This Apple ID isn't linked to a Confetti account yet. "
+        "Sign in with your email and password to link it. "
+        "A hidden (relay) email can't be matched yet. "
+        "Choose Share My Email at the Apple prompt or link from Settings after signing in."
+    )
     assert not (await async_session.scalars(select(User.id))).all()
 
     with monkeypatch.context() as registration_settings:
@@ -540,7 +555,7 @@ async def test_non_household_email_never_creates_or_links(
         client, APPLE_PATH, json={"identity_token": apple.token(email=email)}
     )
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "APPLE_NOT_HOUSEHOLD"
+    assert response.json()["error"]["code"] == "APPLE_NOT_LINKED"
     existing = await async_session.get(User, registered.json()["id"])
     assert existing is not None
     assert existing.apple_subject is None
@@ -657,7 +672,7 @@ async def test_verified_subjects_and_anonymous_buckets_are_isolated(
     ).status_code == 429
     assert (await client.post(APPLE_PATH + "/challenge")).status_code == 200
     second = await apple.post(client, APPLE_PATH, json={"identity_token": token_b})
-    assert second.status_code == 401
+    assert second.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -733,3 +748,114 @@ async def test_token_requires_hashed_nonce_claim(
     assert (
         await client.post(APPLE_PATH, json={"identity_token": token, "nonce": nonce})
     ).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_link_from_settings_and_unlink(
+    client: AsyncClient, auth_headers: dict, test_user: User, apple: AppleProvider
+) -> None:
+    path = APPLE_PATH + "/link"
+    initial = await client.get(path, headers=auth_headers)
+    assert initial.json() == {"linked": False, "can_unlink": False}
+
+    body = {"identity_token": apple.token(email="other@example.invalid")}
+    assert (await client.post(path, json=body)).status_code in (401, 403)
+
+    invalid = await apple.post(
+        client, path, json={**body, "nonce": "different-challenge"}, headers=auth_headers
+    )
+    assert invalid.status_code == 400
+    assert invalid.json()["error"]["code"] == "INVALID_APPLE_CREDENTIALS"
+
+    linked = await apple.post(client, path, json=body, headers=auth_headers)
+    assert linked.json() == {"linked": True, "can_unlink": True}
+
+    conflict = await apple.post(
+        client, path, headers=auth_headers, json={"identity_token": apple.token(sub="other-subject")}
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "APPLE_LINK_CONFLICT"
+    returning = await apple.post(
+        client, APPLE_PATH, json={"identity_token": apple.token(email=None)}
+    )
+    assert returning.json()["id"] == test_user.id
+
+    removed = await client.delete(path, headers=auth_headers)
+    assert removed.json() == {"linked": False, "can_unlink": False}
+    # An allowlisted matching email must not silently restore an explicitly removed link.
+    unmatched = await apple.post(
+        client, APPLE_PATH, json={"identity_token": apple.token(email=test_user.email)}
+    )
+    assert unmatched.json()["error"]["code"] == "APPLE_NOT_LINKED"
+
+
+@pytest.mark.asyncio
+async def test_link_rejects_subject_linked_elsewhere(
+    client: AsyncClient, auth_headers: dict, async_session: AsyncSession, apple: AppleProvider
+) -> None:
+    async_session.add(
+        User(email="linked@example.invalid", password_hash="!", apple_subject="taken")
+    )
+    await async_session.commit()
+
+    response = await apple.post(
+        client, APPLE_PATH + "/link", headers=auth_headers,
+        json={"identity_token": apple.token(sub="taken", email=None)},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "APPLE_LINK_CONFLICT"
+    assert (await client.get(APPLE_PATH + "/link", headers=auth_headers)).json()["linked"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("password_hash", ["!", "invalid-bcrypt"])
+async def test_unlink_requires_usable_password(
+    client: AsyncClient, auth_headers: dict, async_session: AsyncSession,
+    test_user: User, password_hash: str
+) -> None:
+    test_user.password_hash = password_hash
+    test_user.apple_subject = "linked-subject"
+    await async_session.commit()
+
+    path = APPLE_PATH + "/link"
+    assert (await client.get(path, headers=auth_headers)).json() == {"linked": True, "can_unlink": False}
+    response = await client.delete(path, headers=auth_headers)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "APPLE_PASSWORD_REQUIRED"
+    assert test_user.apple_subject == "linked-subject"
+
+
+@pytest.mark.asyncio
+async def test_operator_setup_code_claims_only_the_intended_account(
+    client: AsyncClient, async_session: AsyncSession, test_user: User, apple: AppleProvider
+) -> None:
+    from app.repositories.pending_apple_link import PendingAppleLinkRepository
+
+    code = token_urlsafe(32)
+    test_user.password_hash = "!"
+    grant = await PendingAppleLinkRepository(async_session).create(test_user.id, 15, code)
+    await async_session.commit()
+    assert grant.code_hash != code
+    assert grant.created_at < grant.expires_at
+
+    for wrong_code in (None, token_urlsafe(32)):
+        response = await apple.post(
+            client, APPLE_PATH, json={"identity_token": apple.token(email=None), "setup_code": wrong_code}
+        )
+        assert response.json()["error"]["code"] == "APPLE_NOT_LINKED"
+        assert grant.outcome is None
+
+    linked = await apple.post(
+        client, APPLE_PATH, json={"identity_token": apple.token(email=None), "setup_code": code}
+    )
+    assert linked.json()["id"] == test_user.id
+    await async_session.refresh(grant)
+    assert grant.outcome == "consumed"
+    assert grant.resolved_at is not None
+    assert grant.code_hash is None
+
+    second = await apple.post(
+        client, APPLE_PATH,
+        json={"identity_token": apple.token(sub="another-subject", email=None), "setup_code": code},
+    )
+    assert second.json()["error"]["code"] == "APPLE_NOT_LINKED"

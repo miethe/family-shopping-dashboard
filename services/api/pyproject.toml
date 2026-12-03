@@ -21,6 +21,10 @@ dependencies = [
     "python-multipart>=0.0.9",
 ]
 
+[project.scripts]
+pending-apple-link = "app.pending_apple_link:main"
+
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0.0",

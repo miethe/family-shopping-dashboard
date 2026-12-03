@@ -82,6 +82,14 @@ class AuthService:
         except (ValueError, TypeError):
             return False
 
+    @staticmethod
+    def has_usable_password(password_hash: str) -> bool:
+        try:
+            bcrypt.checkpw(b"password format check", password_hash.encode())
+        except ValueError:
+            return False
+        return True
+
     def create_access_token(
         self,
         user_id: int,

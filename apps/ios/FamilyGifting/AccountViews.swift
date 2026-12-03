@@ -6,6 +6,8 @@ import FamilyGiftingKit
 struct WelcomeView: View {
     @Bindable var model: AppModel
     @State private var showEmail = false
+    @State private var showSetupCode = false
+    @State private var setupCode = ""
 
     private var isSigningIn: Bool { model.busy || model.authorizingWithApple }
 
@@ -33,10 +35,23 @@ struct WelcomeView: View {
 
                         VStack(spacing: 6) {
                             if let error = model.error { ErrorNotice(message: error) }
+                            if showSetupCode {
+                                SecureField("Apple setup code", text: $setupCode)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .frame(minHeight: 44)
+                            }
                             appleButton
+                            Text(AppModel.appleEmailSharingPrompt)
+                                .font(ConfettiFont.caption)
+                                .foregroundStyle(ConfettiColor.muted)
+                            Button(showSetupCode ? "Cancel setup code" : "I have an Apple setup code") {
+                                showSetupCode.toggle()
+                                setupCode = ""
+                            }.buttonStyle(ConfettiButtonStyle(.tertiary))
                             if model.busy { ProgressView("Signing in…").font(ConfettiFont.caption) }
-                            Button("Already have an account?") {
-                                model.error = nil
+                            Button(model.appleNeedsPassword ? "Sign in to link Apple" : "Already have an account?") {
+                                if !model.appleNeedsPassword { model.error = nil }
                                 showEmail = true
                             }.buttonStyle(ConfettiButtonStyle(.tertiary))
                             if model.canCaptureOffline {
@@ -89,7 +104,8 @@ struct WelcomeView: View {
     }
 
     private var appleButton: some View {
-        AppleAuthorizationButton(model: model)
+        let code = setupCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AppleAuthorizationButton(model: model, setupCode: showSetupCode ? code : nil)
         .frame(height: 52)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .disabled(model.address.isEmpty)
@@ -147,9 +163,11 @@ struct SignInView: View {
                         }.buttonStyle(ConfettiButtonStyle(.primary, expands: true)).disabled(!valid || model.busy)
                     }
                 }
-                Button(register ? "Already part of the family? Sign in" : "New here? Create an account") {
-                    register.toggle(); model.error = nil
-                }.buttonStyle(ConfettiButtonStyle(.tertiary, expands: true))
+                if !model.appleNeedsPassword {
+                    Button(register ? "Already part of the family? Sign in" : "New here? Create an account") {
+                        register.toggle(); model.error = nil
+                    }.buttonStyle(ConfettiButtonStyle(.tertiary, expands: true))
+                }
                 if model.canCaptureOffline {
                     Button("Save an idea offline") { model.addIdea = true }
                         .buttonStyle(ConfettiButtonStyle(.secondary, expands: true))
@@ -183,6 +201,7 @@ struct ServerSettings: View {
                 } footer: {
                     Text("Changing the server signs you out. Your gifts stay on the server.")
                 }
+                if model.signedIn { appleSettings }
                 if let error = model.error { Section { ErrorNotice(message: error) } }
                 if model.canEditServerAddress { Section {
                     Button(model.busy ? "Checking connection…" : "Check connection & continue") {
@@ -193,7 +212,38 @@ struct ServerSettings: View {
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onAppear { address = model.address }
-            .onDisappear { model.serverOverrideUnlocked = false }
+            .task { await model.loadAppleLinkStatus() }
+            .onDisappear {
+                model.serverOverrideUnlocked = false
+                model.closeAppleSettings()
+            }
+        }
+    }
+
+    private var appleSettings: some View {
+        Section("Sign in with Apple") {
+            if let status = model.appleLinkStatus {
+                if status.linked {
+                    Text("Linked")
+                    if status.canUnlink {
+                        Button("Unlink Apple", role: .destructive) {
+                            Task { await model.unlinkApple() }
+                        }.disabled(model.updatingAppleLink)
+                            .frame(minHeight: 44)
+                    }
+                } else {
+                    Text("Link your Apple ID")
+                    AppleAuthorizationButton(model: model, linking: true)
+                        .frame(height: 48)
+                        .accessibilityLabel("Link Apple")
+                }
+            } else if model.appleLinkError == nil {
+                ProgressView("Checking Apple link…")
+            } else {
+                Button("Retry") { Task { await model.loadAppleLinkStatus() } }
+                    .frame(minHeight: 44)
+            }
+            if let error = model.appleLinkError { ErrorNotice(message: error) }
         }
     }
 }
@@ -251,31 +301,46 @@ struct AddIdeaView: View {
 // Fetch a fresh server challenge before presenting Apple's authorization sheet.
 private struct AppleAuthorizationButton: UIViewRepresentable {
     let model: AppModel
+    var linking = false
+    var setupCode: String? = nil
 
-    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+    func makeCoordinator() -> Coordinator { Coordinator(model: model, linking: linking) }
 
     func makeUIView(context: Context) -> ASAuthorizationAppleIDButton {
-        let button = ASAuthorizationAppleIDButton(type: .signIn, style: .black)
+        let button = ASAuthorizationAppleIDButton(type: linking ? .continue : .signIn, style: .black)
         button.addTarget(context.coordinator, action: #selector(Coordinator.signIn), for: .touchUpInside)
         return button
     }
 
     func updateUIView(_ button: ASAuthorizationAppleIDButton, context: Context) {
-        button.isEnabled = !model.busy && !model.authorizingWithApple && !model.address.isEmpty
+        context.coordinator.setupCode = setupCode
+        button.isEnabled = !model.busy && !model.authorizingWithApple && !model.updatingAppleLink
+            && !model.address.isEmpty && (setupCode == nil || setupCode?.count == 43)
+        if linking && button.isEnabled && model.offerAppleLinkAfterPassword {
+            context.coordinator.signIn()
+        }
     }
 
     @MainActor final class Coordinator: NSObject, ASAuthorizationControllerDelegate,
                                            ASAuthorizationControllerPresentationContextProviding {
         let model: AppModel
+        let linking: Bool
+        var setupCode: String?
+        private var submittedSetupCode: String?
         private var nonce: String?
         private var controller: ASAuthorizationController?
 
-        init(model: AppModel) { self.model = model }
+        init(model: AppModel, linking: Bool) {
+            self.model = model
+            self.linking = linking
+        }
 
         @objc func signIn() {
+            let code = setupCode
             Task {
-                guard let nonce = await model.beginAppleSignIn() else { return }
+                guard let nonce = await model.beginAppleSignIn(linking: linking) else { return }
                 self.nonce = nonce
+                self.submittedSetupCode = code
                 let request = ASAuthorizationAppleIDProvider().createRequest()
                 request.nonce = SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
                 request.state = nonce
@@ -311,7 +376,9 @@ private struct AppleAuthorizationButton: UIViewRepresentable {
             guard let nonce else { return }
             self.nonce = nil
             self.controller = nil
-            Task { await model.completeAppleSignIn(nonce: nonce, result: result) }
+            let code = submittedSetupCode
+            submittedSetupCode = nil
+            Task { await model.completeAppleSignIn(nonce: nonce, result: result, linking: linking, setupCode: code) }
         }
     }
 }
