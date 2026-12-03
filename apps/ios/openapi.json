@@ -244,40 +244,6 @@
         "title": "AdvancedInterests",
         "type": "object"
       },
-      "Allowance": {
-        "properties": {
-          "count_allowance": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Count Allowance"
-          },
-          "money_allowance": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,11}0*$)\\d{0,8}\\.\\d{0,2}0*$)",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Money Allowance"
-          }
-        },
-        "title": "Allowance",
-        "type": "object"
-      },
       "AppleChallengeResponse": {
         "properties": {
           "expires_in": {
@@ -6043,6 +6009,45 @@
         "title": "RecipientGroupsView",
         "type": "object"
       },
+      "RecipientPlanUpdate": {
+        "properties": {
+          "count_allowance": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count Allowance"
+          },
+          "money_allowance": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,11}0*$)\\d{0,8}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Money Allowance"
+          },
+          "start_planning": {
+            "default": false,
+            "title": "Start Planning",
+            "type": "boolean"
+          }
+        },
+        "title": "RecipientPlanUpdate",
+        "type": "object"
+      },
       "RegistrationResponse": {
         "properties": {
           "created_at": {
@@ -9110,7 +9115,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Allowance"
+                "$ref": "#/components/schemas/RecipientPlanUpdate"
               }
             }
           },

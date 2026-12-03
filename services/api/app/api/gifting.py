@@ -5,7 +5,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, get_gift_db
 from app.schemas.gifting import (
-    Allowance,
     CaptureCreate,
     ClosetView,
     GiftCard,
@@ -18,6 +17,7 @@ from app.schemas.gifting import (
     PlacementReceipt,
     PlacementUpdate,
     QuickMatch,
+    RecipientPlanUpdate,
     RollCallView,
     UndoMatch,
     YearRollup,
@@ -110,7 +110,7 @@ async def close(
 async def allowance(
     identifier: int,
     person_id: int,
-    data: Allowance,
+    data: RecipientPlanUpdate,
     svc=Depends(service),
     user=Depends(get_current_user),
 ):

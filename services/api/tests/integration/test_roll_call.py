@@ -59,6 +59,44 @@ async def read(client, path, headers):
 
 
 @pytest.mark.asyncio
+async def test_start_planning_populates_empty_roll_call_without_replacing_allowances(
+    client, buyer_headers, async_session, test_occasion, target_date
+):
+    child = Person(display_name="Cedar Hartwell")
+    adult = Person(display_name="Avery Hartwell")
+    event, envelopes = await event_with_people(
+        async_session, test_occasion.id, target_date, [(child, None), (adult, None)]
+    )
+    envelopes[1].money_allowance = Decimal("35")
+    await async_session.commit()
+    path = f"{BASE}/occurrences/{event.id}"
+
+    before = await read(client, f"{path}/roll-call", buyer_headers)
+    assert [person["person_id"] for person in before["people"]] == [adult.id]
+
+    for person in (child, adult, child):
+        response = await client.put(
+            f"{path}/people/{person.id}",
+            headers=buyer_headers,
+            json={"start_planning": True, "count_allowance": 1},
+        )
+        assert response.status_code == 200, response.text
+
+    after = await read(client, f"{path}/roll-call", buyer_headers)
+    assert {p["person_id"]: p["remaining"] for p in after["people"]} == {child.id: 1, adult.id: 1}
+    targets = {e["person_id"]: e for e in response.json()["envelopes"]}
+    assert targets[child.id]["count_allowance"] == 1
+    assert targets[adult.id]["count_allowance"] is None
+    assert Decimal(targets[adult.id]["money_allowance"]) == Decimal("35")
+
+    await client.patch(path, headers=buyer_headers, json={"closed": True})
+    response = await client.put(
+        f"{path}/people/{child.id}", headers=buyer_headers, json={"start_planning": True}
+    )
+    assert response.status_code == 409
+
+
+@pytest.mark.asyncio
 async def test_coverage_uses_count_target_or_one_bought(
     client, buyer_headers, async_session, test_occasion, target_date
 ):

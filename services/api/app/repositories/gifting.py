@@ -211,7 +211,13 @@ class GiftingRepository:
             ) from None
 
     async def allowance(self, occurrence_id, person_id, data):
-        await self.require(Occurrence, occurrence_id)
+        occurrence = await self.session.scalar(
+            select(Occurrence).where(Occurrence.id == occurrence_id).with_for_update()
+        )
+        if occurrence is None:
+            raise NotFoundError(message="Occurrence not found")
+        if data.start_planning and occurrence.closed:
+            raise AppException("CONFLICT", "Reopen the event to add recipients", 409)
         await self.require(Person, person_id)
         row = await self.session.scalar(
             select(RecipientEnvelope).where(
@@ -221,8 +227,12 @@ class GiftingRepository:
         )
         if row is None:
             row = RecipientEnvelope(occurrence_id=occurrence_id, person_id=person_id)
-        for key, value in data.model_dump().items():
-            setattr(row, key, value)
+        if data.start_planning:
+            if row.count_allowance is None and row.money_allowance is None:
+                row.count_allowance = 1
+        else:
+            row.money_allowance = data.money_allowance
+            row.count_allowance = data.count_allowance
         return await self.save(row)
 
     async def place(self, envelope_id, data):
