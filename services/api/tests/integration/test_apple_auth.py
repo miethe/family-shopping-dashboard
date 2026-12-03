@@ -751,6 +751,13 @@ async def test_link_from_settings_and_unlink(
 
     body = {"identity_token": apple.token(email="other@example.invalid")}
     assert (await apple.post(client, path, json=body)).status_code in (401, 403)
+
+    invalid = await apple.post(
+        client, path, json={**body, "nonce": "different-challenge"}, headers=auth_headers
+    )
+    assert invalid.status_code == 400
+    assert invalid.json()["error"]["code"] == "INVALID_APPLE_CREDENTIALS"
+
     linked = await apple.post(client, path, json=body, headers=auth_headers)
     assert linked.json() == {"linked": True, "can_unlink": True}
 

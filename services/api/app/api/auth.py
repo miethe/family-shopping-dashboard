@@ -219,7 +219,11 @@ async def link_apple(
     session: AsyncSession = Depends(get_db),
     verifier: AppleTokenVerifier = Depends(get_apple_token_verifier),
 ) -> AppleLinkStatus:
-    identity = await verify_apple_credential(credentials, request, session, verifier)
+    try:
+        identity = await verify_apple_credential(credentials, request, session, verifier)
+    except InvalidAppleCredentialsError as error:
+        # A failed Apple credential must not invalidate the authenticated session.
+        raise ValidationError(code=error.code, message=error.message) from None
     return await UserService(session).link_apple(user_id, identity)
 
 

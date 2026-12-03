@@ -232,6 +232,7 @@ struct ServerSettings: View {
                             .frame(minHeight: 44)
                     }
                 } else {
+                    Text("Link your Apple ID")
                     AppleAuthorizationButton(model: model, linking: true)
                         .frame(height: 48)
                         .accessibilityLabel("Link Apple")
