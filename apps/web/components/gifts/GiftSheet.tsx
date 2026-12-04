@@ -169,7 +169,7 @@ export function GiftLook({ name, imageUrl, brand, status }: {
 }
 
 export function GiftStep({
-  step, draft, onChange, brand, guessed, gift, onBusyChange, nameRef, onLinkPaste, linkFeedback,
+  step, draft, onChange, brand, guessed, gift, onBusyChange, nameRef, onLinkPaste, linkFeedback, lookupAction,
 }: {
   step: number;
   draft: GiftDraft;
@@ -181,6 +181,7 @@ export function GiftStep({
   nameRef?: Ref<HTMLInputElement>;
   onLinkPaste?: ClipboardEventHandler<HTMLInputElement>;
   linkFeedback?: ReactNode;
+  lookupAction?: ReactNode;
 }) {
   const { recipients, unavailable } = useGiftRecipients();
   const { data: holidays } = useOccurrences();
@@ -275,7 +276,7 @@ export function GiftStep({
           <GiftLook name={draft.name} imageUrl={draft.imageUrl} brand={brand} status={draft.status} />
           <figcaption>This is how it looks for now</figcaption>
         </figure>
-        <ImagePicker compact value={draft.imageUrl} onChange={(imageUrl) => onChange({ imageUrl })}
+        <ImagePicker compact compactAction={lookupAction} value={draft.imageUrl} onChange={(imageUrl) => onChange({ imageUrl })}
           onUploadingChange={onBusyChange} className={styles.pictureActions} />
       </>;
     default:

@@ -1,8 +1,9 @@
 """Gift API routes for CRUD operations and search."""
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError
 from app.schemas.base import PaginatedResponse
@@ -15,8 +16,21 @@ from app.schemas.gift import (
     GiftUpdate,
     MarkPurchasedRequest,
 )
+from app.schemas.gift_lookup import (
+    GiftLookupAvailability,
+    GiftLookupDraft,
+    GiftLookupPremium,
+    GiftLookupResults,
+)
 from app.schemas.gift_preview import GiftLinkPreview, GiftLinkRequest, ShopRefusal
 from app.services.gift import GiftService
+from app.services.gift_lookup import (
+    availability,
+    draft_query,
+    gift_query,
+    lookup_gift,
+    search_provider,
+)
 from app.services.shop_preview import preview_gift_link
 
 router = APIRouter(prefix="/gifts", tags=["gifts"])
@@ -29,6 +43,51 @@ async def preview_link(
     db: AsyncSession = Depends(get_gift_db),
 ) -> GiftLinkPreview | ShopRefusal:
     return await preview_gift_link(data.url, db)
+
+
+@router.get("/lookup", response_model=GiftLookupAvailability)
+async def lookup_availability(
+    response: Response,
+    current_user_id: int = Depends(get_current_user),
+    db: AsyncSession = Depends(get_gift_db),
+) -> GiftLookupAvailability:
+    response.headers["Cache-Control"] = "no-store"
+    return await availability(settings, db, current_user_id)
+
+
+@router.post("/lookup", response_model=GiftLookupResults | GiftLookupPremium)
+async def lookup_draft(
+    draft: GiftLookupDraft,
+    current_user_id: int = Depends(get_current_user),
+    db: AsyncSession = Depends(get_gift_db),
+) -> GiftLookupResults | GiftLookupPremium:
+    gate = await availability(settings, db, current_user_id)
+    if gate.status == "off":
+        raise NotFoundError(code="FEATURE_OFF", message="Gift lookup is off")
+    if gate.status == "premium_required":
+        return GiftLookupPremium()
+    return await lookup_gift(db, search_provider(settings), await draft_query(db, draft))
+
+
+@router.post("/{gift_id}/lookup", response_model=GiftLookupResults | GiftLookupPremium)
+async def lookup_saved_gift(
+    gift_id: int,
+    current_user_id: int = Depends(get_current_user),
+    db: AsyncSession = Depends(get_gift_db),
+) -> GiftLookupResults | GiftLookupPremium:
+    if settings.LOOKUP_PROVIDER == "off":
+        raise NotFoundError(code="FEATURE_OFF", message="Gift lookup is off")
+    gift = await GiftService(db).get(gift_id)
+    if gift is None:
+        raise NotFoundError(code="GIFT_NOT_FOUND", message="Gift not found")
+    if (await availability(settings, db, current_user_id)).status == "premium_required":
+        return GiftLookupPremium()
+    query = gift_query(
+        gift.name,
+        gift.brand.name if gift.brand else None,
+        gift.stores[0].name if gift.stores else None,
+    )
+    return await lookup_gift(db, search_provider(settings), query)
 
 
 @router.get(

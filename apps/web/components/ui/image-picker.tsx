@@ -38,6 +38,7 @@ export interface ImagePickerProps {
   className?: string;
   disabled?: boolean;
   compact?: boolean;
+  compactAction?: React.ReactNode;
   onUploadingChange?: (busy: boolean) => void;
   cropShape?: 'circle' | 'square' | 'none';
 }
@@ -51,6 +52,7 @@ export function ImagePicker({
   className,
   disabled = false,
   compact = false,
+  compactAction,
   onUploadingChange,
   cropShape = 'none'
 }: ImagePickerProps) {
@@ -320,6 +322,7 @@ export function ImagePicker({
         <button type="button" disabled={unavailable} onClick={() => fileInputRef.current?.click()}>
           Choose a photo <span aria-hidden="true">›</span>
         </button>
+        {compactAction}
         <details>
           <summary>Use an image link</summary>
           <Input label="Image URL" type="url" value={urlInput}

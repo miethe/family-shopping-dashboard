@@ -49,6 +49,8 @@ class User(BaseModel):
 
     apple_email_link_disabled: Mapped[bool] = mapped_column(default=False, server_default=false())
 
+    lookup_premium: Mapped[bool] = mapped_column(default=False, server_default=false())
+
     # Relationships
     comments: Mapped[list["Comment"]] = relationship(
         "Comment",

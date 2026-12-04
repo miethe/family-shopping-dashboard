@@ -34,6 +34,7 @@ class ProductDetails:
     price_unsure: bool
     currency: str | None
     brand: str | None
+    page_url: str | None = None
 
 
 def _text(value: object) -> str | None:
@@ -147,7 +148,9 @@ async def read_product(url: str) -> ProductDetails:
     try:
         async with asyncio.timeout(TIMEOUT):
             html, page = await fetch_shop_page(url)
-            return await asyncio.to_thread(parse_product, html, page)
+            product = await asyncio.to_thread(parse_product, html, page)
+            product.page_url = str(page)
+            return product
     except TimeoutError as exc:
         raise ShopRefusedError("timeout") from exc
 

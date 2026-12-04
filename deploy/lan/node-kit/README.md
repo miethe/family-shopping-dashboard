@@ -11,8 +11,8 @@ should also guard against live objects in its Podman wrapper.
 
 `deploy.sh flags` displays the effective non-secret flags. Values come from
 `~/.config/family-gifting/flags.env` first, then the existing secrets env, then
-`false`. The flags file accepts `FAMILY_RECORD_INTERESTS_ENABLED` and
-`CATALOG_MARKS_ENABLED`, each with a value of `true` or `false`.
+the built-in defaults. The flags file accepts `FAMILY_RECORD_INTERESTS_ENABLED`,
+`CATALOG_MARKS_ENABLED`, and `LOOKUP_PREMIUM_REQUIRED` with `true` or `false`.
 Put one assignment per line. The parser rejects invalid lines. To change the interests flag:
 
 ```bash
@@ -26,6 +26,20 @@ old API container, or `up` when the API container
 is absent). To revert, set the flag to `false` and restart the API the same way;
 perform the existing `migrate --revert` procedure as well when reverting the
 associated data migration. Setting the flag alone does not revert that migration.
+
+## Gift lookup
+
+`LOOKUP_PROVIDER` defaults to `off`. Select the installation's search service
+with `deploy.sh flag set LOOKUP_PROVIDER estate` after setting
+`LOOKUP_ESTATE_SEARCH_URL` to an HTTP(S) URL with an explicit port and optional
+`/search` path. The API supplies the query parameters. Recreate the API using the
+normal deployment procedure above to apply the settings.
+
+Select `brave` to use an installation's existing `BRAVE_SEARCH_API_KEY` from
+the secrets env file. Lookup sends searches only to the selected provider.
+`LOOKUP_PREMIUM_REQUIRED` defaults to `false`. If enabled, the
+`users.lookup_premium` database flag grants access per account after migration
+`cf07_lookup_premium`.
 
 ## Store and brand marks
 
