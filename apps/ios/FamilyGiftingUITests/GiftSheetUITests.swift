@@ -179,6 +179,9 @@ final class GiftSheetUITests: XCTestCase {
         let allow = app.alerts.buttons["Allow Paste"]
         if allow.exists { allow.tap() }
         XCTAssertEqual(field.value as? String, url)
+        let done = app.keyboards.buttons["Done"]
+        if done.exists { done.tap() }
+        else if app.keyboards.firstMatch.exists { field.typeText("\n") }
     }
 
     @MainActor

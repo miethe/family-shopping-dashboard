@@ -273,6 +273,8 @@ struct GiftSheet: View {
                     .accessibilityLabel("or paste a link")
                     .accessibilityIdentifier("gift-link")
                     .focused($linkFocus, equals: .url)
+                    .submitLabel(.done)
+                    .onSubmit { linkFocus = nil }
             }
             linkReviewCard.task(id: linkToPreview) { await loadLinkPreview() }
             if !draft.validLink && draft.url != (gift?.url ?? "") {
@@ -598,14 +600,10 @@ struct GiftSheet: View {
             guard !Task.isCancelled, linkToPreview == url else { return }
             preview = result
             linkReview = GiftLinkReview(result)
-            if linkFocus == .url { linkFocus = nil }
         } catch {
             guard !Task.isCancelled, linkToPreview == url else { return }
             if (error as? APIError)?.isUnauthorized == true { model.handle(error) }
-            else {
-                linkReview = .refused
-                if linkFocus == .url { linkFocus = nil }
-            }
+            else { linkReview = .refused }
         }
     }
 
