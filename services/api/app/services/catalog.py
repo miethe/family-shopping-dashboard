@@ -1,5 +1,7 @@
 """Catalog DTO conversion and deterministic brand guesses."""
 
+from __future__ import annotations
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
