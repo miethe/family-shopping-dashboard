@@ -21,6 +21,8 @@ final class AppModel {
     var currentUser: User?
     var pendingIdeas: [PendingIdea] = []
     var showIdeas = false
+    var sharedGiftLink: SharedGiftLink?
+    private var reviewingGiftLink: UUID?
     private var monitor: NWPathMonitor?
     private var queue: IdeaQueue?
     private let extensions: ExtensionStore?
@@ -105,7 +107,15 @@ final class AppModel {
         extensions = extensionStore ?? (useSharedStore ? ExtensionStore.shared() : nil)
         address = server?.url.absoluteString ?? ""
         if isFixture {
-            client = fixtureClient ?? APIClient(address: .fixture, transport: FixtureTransport(scenario: FixtureScenario(rawValue: scenario ?? "sample") ?? .sample, offlineWrites: args.contains("--offline")), tokenStore: MemoryTokenStore(token: scenario == "signin" ? nil : "fixture-token"))
+            let lookup = args.firstIndex(of: "--fixture-lookup").flatMap { index in
+                args.indices.contains(index + 1) ? GiftLookupAvailability(rawValue: args[index + 1]) : nil
+            } ?? .off
+            client = fixtureClient ?? APIClient(
+                address: .fixture,
+                transport: FixtureTransport(scenario: FixtureScenario(rawValue: scenario ?? "sample") ?? .sample,
+                                            offlineWrites: args.contains("--offline"), lookupAvailability: lookup),
+                tokenStore: MemoryTokenStore(token: scenario == "signin" ? nil : "fixture-token")
+            )
         } else {
             client = APIClient(address: server)
         }
@@ -360,6 +370,7 @@ final class AppModel {
         appleLinkStatus = nil
         appleLinkError = nil
         offerAppleLinkAfterPassword = false
+        sharedGiftLink = nil; reviewingGiftLink = nil
         offlineUserID = nil; currentUser = nil; pendingIdeas = []; dashboard = nil; people = []; gifts = []; occasions = []; holidays = []
         inbox = nil; budget = nil; activity = nil; christmas = false; loaded = false
         personCursor = nil; giftCursor = nil; occasionCursor = nil
@@ -408,6 +419,7 @@ final class AppModel {
             }
             else { budget = nil }
             loaded = true
+            loadSharedGiftLink()
         } catch { handle(error) }
     }
 
@@ -488,6 +500,29 @@ final class AppModel {
             let items = try await journal.items(account: account)
             if self.account == account, signedIn, !sessionChanging { pendingIdeas = items }
         } catch { Self.logger.error("Shared idea import failed.") }
+    }
+
+    private func loadSharedGiftLink() {
+        guard signedIn, !sessionChanging, reviewingGiftLink == nil, let account else { return }
+        do {
+            sharedGiftLink = try extensions?.pendingGiftLink(for: account)
+            reviewingGiftLink = sharedGiftLink?.id
+        } catch {
+            Self.logger.error("Couldn’t read a shared gift link.")
+        }
+    }
+
+    func acknowledgeSharedGiftLink(_ id: UUID) {
+        guard reviewingGiftLink == id, let account, !sessionChanging else { return }
+        do { try extensions?.removeGiftLink(id: id, for: account) }
+        catch { Self.logger.error("Couldn’t remove a reviewed gift link.") }
+    }
+
+    func closeSharedGiftLink() {
+        guard let id = reviewingGiftLink else { return }
+        acknowledgeSharedGiftLink(id)
+        reviewingGiftLink = nil
+        loadSharedGiftLink()
     }
 
     private func bindExtensions(to account: String?) {

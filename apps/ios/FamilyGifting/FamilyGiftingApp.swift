@@ -51,6 +51,9 @@ struct RootView: View {
                 #endif
             }
         }
+        .fullScreenCover(item: $model.sharedGiftLink, onDismiss: model.closeSharedGiftLink) { link in
+            GiftSheet(model: model, sharedLink: link)
+        }
         .sheet(item: $model.native) { NativeDestinationView(model: model, destination: $0) }
         .sheet(isPresented: $model.settings) { ServerSettings(model: model) }
         .sheet(isPresented: $model.showIdeas) { NavigationStack { NativeIdeasView(model: model) } }

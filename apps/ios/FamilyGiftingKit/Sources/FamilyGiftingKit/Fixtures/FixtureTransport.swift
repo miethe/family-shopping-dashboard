@@ -21,9 +21,12 @@ public actor FixtureTransport: HTTPTransport {
     private var addedCatalog: [CatalogKind: [Object]] = [:]
     private var matchedFixturePerson: Int?
     private let offlineWrites: Bool
+    private let lookupAvailability: GiftLookupAvailability
 
-    public init(scenario: FixtureScenario, offlineWrites: Bool = false) {
+    public init(scenario: FixtureScenario, offlineWrites: Bool = false,
+                lookupAvailability: GiftLookupAvailability = .off) {
         self.offlineWrites = offlineWrites
+        self.lookupAvailability = lookupAvailability
         self.scenario = scenario
     }
 
@@ -54,6 +57,7 @@ public actor FixtureTransport: HTTPTransport {
             return try error(401, code: "UNAUTHORIZED", message: "Sign in to continue.")
         }
 
+        if let response = try giftDiscovery(request, fixtures: fixtures) { return response }
         let query = FixtureQuery(url)
         if let response = try catalogResponse(request, query: query, fixtures: fixtures) { return response }
         if let response = try mutation(request, fixtures: fixtures) { return response }
@@ -155,6 +159,48 @@ public actor FixtureTransport: HTTPTransport {
     private func records(_ key: String, in fixtures: Object) -> [Object] {
         let rows = allRecords(key, in: fixtures)
         return key == "gifts" ? visibleGifts(rows) : rows
+    }
+
+    private func giftDiscovery(_ request: URLRequest, fixtures: Object) throws -> HTTPResponse? {
+        guard let path = request.url?.path, let method = request.httpMethod else { return nil }
+        if path == "/api/v1/gifts/preview", method == "POST" {
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? Object
+            guard let url = body?["url"] as? String else { throw APIError.invalidPayload }
+            if url != "https://cloud-cart.example/blocks" {
+                return try json(["status": "shop_refused", "url": url, "reason": "shop_refused"])
+            }
+            return try json([
+                "status": "preview", "url": url, "title": "Rainbow building blocks",
+                "image_url": "https://cloud-cart.example/blocks-front", "price": "24.99",
+                "price_unsure": false, "currency": "USD",
+                "store": ["id": 12, "name": "Cloud Cart"]
+            ])
+        }
+        let base = "/api/v1/gifts/lookup"
+        if path == base, method == "GET" { return try json(["status": lookupAvailability.rawValue]) }
+        guard method == "POST", path.hasPrefix("/api/v1/gifts/"), path.hasSuffix("/lookup") else { return nil }
+        if lookupAvailability == .off { return try error(404, code: "FEATURE_OFF", message: "Gift lookup is off") }
+        let name: String?
+        if path == base {
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? Object
+            name = body?["name"] as? String
+        } else {
+            let id = path.split(separator: "/").dropLast().last.flatMap { Int($0) }
+            guard let id, let gift = records("gifts", in: fixtures).first(where: { $0["id"] as? Int == id })
+            else { return try notFound() }
+            name = gift["name"] as? String
+        }
+        if lookupAvailability == .premiumRequired { return try json(["status": lookupAvailability.rawValue]) }
+        let pictures = ["front", "side", "top"].map { "https://cloud-cart.example/blocks-" + $0 }
+        let offers: [Object] = [
+            ["store": ["id": 12, "name": "Cloud Cart"], "price": "24.99", "price_unsure": false,
+             "currency": "USD", "url": "https://cloud-cart.example/blocks"],
+            ["store": "Paper Moon", "price": "26.50", "price_unsure": false,
+             "currency": "USD", "url": "https://paper-moon.example/blocks"]
+        ]
+        let found = name == "Rainbow building blocks"
+        return try json(["status": "results", "looked_up_at": ISO8601DateFormatter().string(from: .now),
+                         "pictures": found ? pictures : [], "seen_at": found ? offers : []])
     }
 
     private func visibleGifts(_ gifts: [Object]) -> [Object] {
@@ -272,7 +318,7 @@ public actor FixtureTransport: HTTPTransport {
     }
 
     private func catalogRecords(_ kind: CatalogKind) -> [Object] {
-        let extra = kind == .store ? ["Apple", "Michaels", "REI"] : ["Playmobil", "Ravensburger"]
+        let extra = kind == .store ? ["Apple", "Michaels", "REI", "Cloud Cart"] : ["Playmobil", "Ravensburger"]
         let starters: [Object] = (kind.starterNames + extra).enumerated().map { index, name in
             ["id": index + 1, "name": name]
         }

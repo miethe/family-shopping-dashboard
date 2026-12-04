@@ -56,6 +56,10 @@ struct OpenAPIContractTests {
         let store = try await client.createCatalogEntry(.store, name: "Maple Street Toys")
         let gift = try await client.createGift(GiftCreate(name: "Paper kite", price: 12.50, personIds: [3],
                                                          status: .purchased, storeIds: [store.id], brandId: brand.id))
+        _ = try await client.previewGiftLink("https://cloud-cart.example/blocks")
+        #expect(try await client.giftLookupAvailability() == .available)
+        _ = try await client.lookupGift(id: gift.id)
+        _ = try await client.lookupGift(GiftLookupDraft(name: gift.name, brandId: brand.id, storeId: store.id))
         #expect(gift.brand == brand)
         #expect(gift.stores.first?.id == store.id)
         #expect(try await client.catalogRecents(.brand).contains(brand))
@@ -164,7 +168,7 @@ private typealias JSON = [String: Any]
 
 private actor ContractTransport: HTTPTransport {
     private let contract: OpenAPI
-    private let fixture = FixtureTransport(scenario: .sample)
+    private let fixture = FixtureTransport(scenario: .sample, lookupAvailability: .available)
 
     init() throws { contract = try OpenAPI() }
 

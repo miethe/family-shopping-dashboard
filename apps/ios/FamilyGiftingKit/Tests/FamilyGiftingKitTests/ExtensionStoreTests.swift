@@ -83,6 +83,39 @@ struct ExtensionStoreTests {
         try store.importIdeas(for: owner) { _ in Issue.record("Outbox still contained the imported item") }
     }
 
+    @Test func sharedGiftLinkRemainsUnconfirmedAndAccountScoped() throws {
+        let root = location()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ExtensionStore(directory: root)
+        let owner = "https://first.example.invalid#1"
+        let other = "https://first.example.invalid#2"
+        let url = "https://cloud-cart.example/blocks"
+        let product = try #require(SharedProduct(safariFields: [
+            "title": "Rainbow building blocks", "image": "https://cloud-cart.example/blocks.png",
+            "price": "24.99", "currency": "USD"
+        ]))
+        #expect(product.price == Decimal(string: "24.99"))
+        #expect(SharedProduct(safariFields: ["image": "file:///tmp/blocks.png"]) == nil)
+        try store.bind(account: owner)
+        let binding = try #require(try store.binding())
+        try store.saveGiftLink(url: url, notes: "", product: product, using: binding)
+        let link = try #require(try store.pendingGiftLink(for: owner))
+        #expect(link.url == url)
+        #expect(link.product == product)
+        try store.importIdeas(for: owner) { _ in Issue.record("Unconfirmed link was queued as a gift") }
+
+        try store.bind(account: other)
+        #expect(try store.pendingGiftLink(for: other) == nil)
+        try store.removeGiftLink(id: link.id, for: other)
+        #expect(throws: ExtensionStoreError.accountChanged) {
+            try store.saveGiftLink(url: url, notes: "", product: nil, using: binding)
+        }
+        try store.bind(account: owner)
+        #expect(try store.pendingGiftLink(for: owner) == link)
+        try store.removeGiftLink(id: link.id, for: owner)
+        #expect(try store.pendingGiftLink(for: owner) == nil)
+    }
+
     @Test func shareRejectsInvalidInputWithoutFetchingAnything() throws {
         #expect(throws: ExtensionStoreError.invalidName) { try SharedIdeaDraft(name: " ", url: nil, notes: nil) }
         #expect(throws: ExtensionStoreError.invalidURL) { try SharedIdeaDraft(name: "Kite", url: "file:///tmp/item", notes: nil) }

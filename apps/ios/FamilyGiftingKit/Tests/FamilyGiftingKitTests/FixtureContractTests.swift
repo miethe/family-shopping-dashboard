@@ -56,6 +56,52 @@ struct FixtureContractTests {
         #expect(inbox.ideas.first?.addedBy.email == "sam@hartwell.example")
     }
 
+    @Test func giftDiscoveryDecodesResultsAndLeavesGiftUnchanged() async throws {
+        let client = APIClient(address: .fixture,
+                               transport: FixtureTransport(scenario: .sample, lookupAvailability: .available),
+                               tokenStore: MemoryTokenStore(token: FixtureTransport.token))
+        let link = "https://cloud-cart.example/blocks"
+        let preview = try await client.previewGiftLink(link)
+        #expect(preview.status == .preview)
+        #expect(preview.price == Decimal(string: "24.99"))
+        #expect(preview.store?.name == "Cloud Cart")
+        #expect(try await client.previewGiftLink(link + "-refused").status == .shopRefused)
+        #expect(try await client.giftLookupAvailability() == .available)
+
+        let gift = try await client.createGift(GiftCreate(name: "Rainbow building blocks"))
+        guard case let .results(results) = try await client.lookupGift(id: gift.id) else {
+            Issue.record("Expected lookup results")
+            return
+        }
+        #expect(results.pictures.count == 3)
+        #expect(results.seenAt.map(\.store.name) == ["Cloud Cart", "Paper Moon"])
+        #expect(results.seenAt.first?.price == Decimal(string: "24.99"))
+        let unchanged = try await client.gift(id: gift.id)
+        #expect(unchanged.price == gift.price)
+        #expect(unchanged.imageUrl == gift.imageUrl)
+        #expect(unchanged.stores.isEmpty)
+        guard case let .results(empty) = try await client.lookupGift(GiftLookupDraft(name: "Something", brandId: nil, storeId: nil))
+        else { Issue.record("Expected empty results"); return }
+        #expect(empty.pictures.isEmpty && empty.seenAt.isEmpty)
+    }
+
+    @Test func giftDiscoveryEnforcesPremiumAndHiddenGiftResponses() async throws {
+        let transport = FixtureTransport(scenario: .sample, lookupAvailability: .premiumRequired)
+        let client = APIClient(address: .fixture, transport: transport, tokenStore: MemoryTokenStore(token: FixtureTransport.token))
+        #expect(try await client.giftLookupAvailability() == .premiumRequired)
+        guard case .premiumRequired = try await client.lookupGift(id: 7) else {
+            Issue.record("Expected Premium gate")
+            return
+        }
+        let hidden = try await client.createGift(GiftCreate(name: "Rainbow building blocks", personIds: [1], status: .idea))
+        do {
+            _ = try await client.lookupGift(id: hidden.id)
+            Issue.record("Hidden gift could be looked up")
+        } catch APIError.server(let status, _) {
+            #expect(status == 404)
+        }
+    }
+
     @Test func sampleDecodesOccasionsHolidaysBudgetsAndActivity() async throws {
         let client = fixture()
         let occasions = try await client.occasions()

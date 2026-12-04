@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class GiftSheetUITests: XCTestCase {
     @MainActor
@@ -98,9 +99,92 @@ final class GiftSheetUITests: XCTestCase {
     }
 
     @MainActor
-    private func launchGifts() -> XCUIApplication {
+    func testPasteLinkReviewThenPickLookupResults() {
+        let app = launchGifts(lookup: "available")
+        app.buttons["Add gift"].tap()
+        pasteLink("https://cloud-cart.example/blocks", into: app)
+        let confirm = app.buttons["Looks right"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Save idea"].isEnabled)
+        capture("U1-link-pulled")
+        confirm.tap()
+        XCTAssertEqual(app.textFields["gift-name"].value as? String, "Rainbow building blocks")
+        app.buttons["Next"].tap()
+        app.buttons["Skip"].tap()
+        app.buttons["Skip"].tap()
+        app.buttons["Next"].tap()
+        let lookup = app.buttons["gift-lookup"]
+        if !lookup.isHittable { app.swipeUp() }
+        XCTAssertTrue(lookup.waitForExistence(timeout: 5))
+        lookup.tap()
+        let picture = app.buttons["Use picture 2"]
+        XCTAssertTrue(picture.waitForExistence(timeout: 10))
+        let offer = app.buttons.matching(identifier: "lookup-use-offer").firstMatch
+        XCTAssertTrue(offer.exists)
+        XCTAssertFalse(app.buttons["Price and store applied"].exists)
+        picture.tap()
+        capture("K1-lookup-results")
+        offer.tap()
+        XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Price and store applied")).firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Close lookup"].tap()
+        XCTAssertTrue(app.staticTexts["Picture"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testRefusalKeepsLinkAndAllowsManualEntry() {
+        let app = launchGifts()
+        app.buttons["Add gift"].tap()
+        let link = "https://cloud-cart.example/refused"
+        pasteLink(link, into: app)
+        let refusal = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "That shop would not share details. We kept the link.")).firstMatch
+        XCTAssertTrue(refusal.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.textFields["gift-link"].value as? String, link)
+        capture("U2-link-refused")
+        let name = app.textFields["gift-name"]
+        name.tap()
+        name.typeText("Paper kite")
+        XCTAssertTrue(app.buttons["Save idea"].isEnabled)
+        app.buttons["Save idea"].tap()
+        XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["gift-lookup"].exists)
+    }
+
+    @MainActor
+    func testPremiumLookupShowsExplainerWithoutResults() {
+        let app = launchGifts(lookup: "premium_required")
+        app.buttons["Add gift"].tap()
+        let name = app.textFields["gift-name"]
+        name.tap()
+        name.typeText("Rainbow building blocks")
+        app.buttons["Save idea"].tap()
+        let lookup = app.buttons["gift-lookup"]
+        XCTAssertTrue(lookup.waitForExistence(timeout: 8))
+        XCTAssertTrue(lookup.label.contains("Premium"))
+        lookup.tap()
+        XCTAssertTrue(app.buttons["Not now"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Seen at"].exists)
+        XCTAssertFalse(app.buttons["Use picture 1"].exists)
+        capture("K-premium")
+    }
+
+    @MainActor
+    private func pasteLink(_ url: String, into app: XCUIApplication) {
+        UIPasteboard.general.string = url
+        let field = app.textFields["gift-link"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.press(forDuration: 1.2)
+        let paste = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Paste")).firstMatch
+        if paste.waitForExistence(timeout: 4) { paste.tap() }
+        else { field.typeKey("v", modifierFlags: .command) }
+        let allow = app.alerts.buttons["Allow Paste"]
+        if allow.exists { allow.tap() }
+        XCTAssertEqual(field.value as? String, url)
+    }
+
+    @MainActor
+    private func launchGifts(lookup: String = "off") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--fixture", "sample", "--screen", "gifts"]
+        app.launchArguments = ["--fixture", "sample", "--screen", "gifts", "--fixture-lookup", lookup]
         app.launch()
         XCTAssertTrue(app.buttons["Add gift"].waitForExistence(timeout: 8))
         return app

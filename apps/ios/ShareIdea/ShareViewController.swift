@@ -38,6 +38,11 @@ final class ShareViewController: UIViewController {
         for item in items {
             content.name = item.attributedTitle?.string ?? content.name
             for provider in item.attachments ?? [] {
+                if content.safariURL == nil, let fields = await provider.safariFields(),
+                   let url = fields["url"].flatMap(SharedIdeaDraft.webURL) {
+                    content.safariURL = url.absoluteString
+                    content.product = SharedProduct(safariFields: fields)
+                }
                 if content.url.isEmpty, let value = await provider.sharedURL(),
                    let url = SharedIdeaDraft.webURL(value) {
                     content.url = url.absoluteString
@@ -46,10 +51,21 @@ final class ShareViewController: UIViewController {
                     content.text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(4_096)))
                 }
             }
-            if content.text.isEmpty { content.text = item.attributedContentText?.string ?? "" }
+            if content.text.isEmpty, let text = item.attributedContentText?.string {
+                content.text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(4_096)))
+            }
+        }
+        if let safariURL = content.safariURL {
+            content.url = safariURL
+            content.text = ""
         }
         let text = content.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if content.url.isEmpty, let url = SharedIdeaDraft.webURL(text) { content.url = url.absoluteString }
+        if content.url.isEmpty {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            let link = SharedIdeaDraft.webURL(text) ?? (try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue))?
+                .firstMatch(in: text, range: range)?.url.flatMap { SharedIdeaDraft.webURL($0.absoluteString) }
+            if let link { content.url = link.absoluteString }
+        }
         if content.name.isEmpty {
             if text.isEmpty || text == content.url {
                 if let url = URL(string: content.url) {
@@ -68,6 +84,23 @@ final class ShareViewController: UIViewController {
 }
 
 private extension NSItemProvider {
+    @MainActor
+    func safariFields() async -> [String: String]? {
+        let identifier = UTType.propertyList.identifier
+        guard hasItemConformingToTypeIdentifier(identifier) else { return nil }
+        return await withCheckedContinuation { continuation in
+            loadItem(forTypeIdentifier: identifier, options: nil) { item, _ in
+                let payload: [String: Any]?
+                if let data = item as? Data {
+                    payload = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+                } else {
+                    payload = item as? [String: Any]
+                }
+                continuation.resume(returning: payload?[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: String])
+            }
+        }
+    }
+
     @MainActor
     func sharedURL() async -> String? {
         if canLoadObject(ofClass: NSURL.self) {
@@ -115,6 +148,8 @@ private struct ShareContent {
     var name = ""
     var url = ""
     var text = ""
+    var safariURL: String?
+    var product: SharedProduct?
 }
 
 private struct ShareIdeaForm: View {
@@ -133,26 +168,31 @@ private struct ShareIdeaForm: View {
         NavigationStack {
             Form {
                 if saved {
-                    Label("Saved on this device", systemImage: "checkmark.circle.fill")
-                        .font(.headline)
-                    Text("Family Gifting will sync this idea when you open the app and connect to your server.")
+                    if content.url.isEmpty {
+                        Label("Saved on this device", systemImage: "checkmark.circle.fill").font(.headline)
+                        Text("Family Gifting will sync this idea when you open the app and connect to your server.")
+                    } else {
+                        Label("Ready to review", systemImage: "checkmark.circle.fill").font(.headline)
+                        Text("Open Confetti to review this link in step 1.")
+                    }
                 } else if !ready {
                     ProgressView("Preparing idea…")
                 } else if binding == nil {
                     Text(error ?? "Sign in to Family Gifting once, then share this idea again.")
                 } else {
                     Section {
-                        TextField("Idea name", text: $content.name)
+                        if content.url.isEmpty { TextField("Idea name", text: $content.name) }
                         TextField("Link (optional)", text: $content.url)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         TextField("Notes (optional)", text: $content.text, axis: .vertical).lineLimit(2...4)
                     } footer: {
-                        Text("The idea will be saved on this device first.")
+                        Text(content.url.isEmpty ? "The idea will be saved on this device first."
+                             : "Review the link in Confetti before saving it as a gift.")
                     }
                     if let error { Text(error).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("Save a gift idea")
+            .navigationTitle(content.url.isEmpty ? "Save a gift idea" : "Share to Confetti")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if saved {
@@ -160,8 +200,9 @@ private struct ShareIdeaForm: View {
                 } else {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Save", action: save)
-                            .disabled(binding == nil || !ready || content.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button(content.url.isEmpty ? "Save" : "Send to Confetti", action: save)
+                            .disabled(binding == nil || !ready || (content.url.isEmpty &&
+                                content.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                     }
                 }
             }
@@ -180,8 +221,13 @@ private struct ShareIdeaForm: View {
     private func save() {
         guard let store, let binding else { return }
         do {
-            let draft = try SharedIdeaDraft(name: content.name, url: content.url, notes: content.text)
-            try store.save(draft, using: binding)
+            if content.url.isEmpty {
+                let draft = try SharedIdeaDraft(name: content.name, url: nil, notes: content.text)
+                try store.save(draft, using: binding)
+            } else {
+                let product = content.url == content.safariURL ? content.product : nil
+                try store.saveGiftLink(url: content.url, notes: content.text, product: product, using: binding)
+            }
             saved = true
         } catch { self.error = error.localizedDescription }
     }

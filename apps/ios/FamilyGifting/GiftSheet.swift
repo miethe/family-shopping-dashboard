@@ -1,4 +1,5 @@
 import FamilyGiftingKit
+import GiftingExtensions
 import SwiftUI
 
 struct GiftSheet: View {
@@ -6,6 +7,7 @@ struct GiftSheet: View {
     let onSaved: (Gift) -> Void
     let onHidden: () -> Void
     let notesOnly: Bool
+    @State private var sharedLink: SharedGiftLink?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.confettiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -22,6 +24,15 @@ struct GiftSheet: View {
     @State private var busy = false
     @State private var childBusy = false
     @State private var error: String?
+    @State private var reviewedURL: String?
+    @State private var preview: GiftLinkPreview?
+    @State private var linkReview: GiftLinkReview?
+    @State private var suggestedPrice: String?
+    @State private var lookupAvailability: GiftLookupAvailability?
+    @State private var lookupOpen = false
+    @FocusState private var linkFocus: LinkField?
+
+    private enum LinkField: Hashable { case name, url }
 
     private enum EditPage: Equatable { case step(GiftStep), details }
     private var step: GiftStep? {
@@ -30,14 +41,17 @@ struct GiftSheet: View {
         return nil
     }
 
-    init(model: AppModel, gift: Gift? = nil, notesOnly: Bool = false,
+    init(model: AppModel, gift: Gift? = nil, notesOnly: Bool = false, sharedLink: SharedGiftLink? = nil,
          onSaved: @escaping (Gift) -> Void = { _ in }, onHidden: @escaping () -> Void = {}) {
         self.model = model
         self.onSaved = onSaved
         self.onHidden = onHidden
         self.notesOnly = notesOnly
+        _sharedLink = State(initialValue: sharedLink)
         _gift = State(initialValue: gift)
-        _draft = State(initialValue: GiftSheetDraft(gift: gift))
+        var draft = GiftSheetDraft(gift: gift)
+        if let sharedLink { draft.url = sharedLink.url }
+        _draft = State(initialValue: draft)
         _details = State(initialValue: GiftMoreDetailsDraft(gift: gift))
         _page = State(initialValue: notesOnly ? .details : nil)
     }
@@ -58,12 +72,14 @@ struct GiftSheet: View {
                     if let saved {
                         savedCard(saved)
                             .task(id: saved.id) { await loadSavedShelf(for: saved) }
+                        lookupButton("Find pictures and prices for this")
                     } else if let step {
                         fields(step)
                     } else if page == .details {
                         GiftMoreDetails(model: model, draft: $details, busy: $childBusy, notesOnly: notesOnly)
                     } else {
                         editRows
+                        lookupButton("Find pictures and prices")
                     }
                     if let error { ErrorNotice(message: error) }
                 }
@@ -85,6 +101,15 @@ struct GiftSheet: View {
         .background(theme.paper.ignoresSafeArea())
         .interactiveDismissDisabled(busy || childBusy)
         .task { await loadOptions() }
+        .task {
+            guard !notesOnly else { return }
+            lookupAvailability = try? await model.client.giftLookupAvailability()
+        }
+        .fullScreenCover(isPresented: $lookupOpen) {
+            GiftLookupView(model: model, entry: lookupEntry, search: search,
+                           onAvailabilityChange: { lookupAvailability = $0 },
+                           onPicture: applyPicture, onOffer: applyOffer)
+        }
     }
 
     private var header: some View {
@@ -134,6 +159,8 @@ struct GiftSheet: View {
                     draft = GiftSheetDraft()
                     saved = nil
                     savedShelf = []
+                    sharedLink = nil
+                    clearLinkReview()
                 }.buttonStyle(ConfettiButtonStyle(.secondary))
                 Spacer(minLength: 0)
                 Button("Done") { dismiss() }.buttonStyle(ConfettiButtonStyle())
@@ -226,7 +253,9 @@ struct GiftSheet: View {
         switch step {
         case .recipient:
             GiftSheetField(title: "Name (required)") {
-                TextField("Gift name", text: $draft.name).accessibilityIdentifier("gift-name")
+                TextField("Gift name", text: $draft.name)
+                    .accessibilityIdentifier("gift-name")
+                    .focused($linkFocus, equals: .name)
             }
             Text("Who is it for?").font(ConfettiFont.label)
             if let eligiblePeople {
@@ -242,7 +271,10 @@ struct GiftSheet: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityLabel("or paste a link")
+                    .accessibilityIdentifier("gift-link")
+                    .focused($linkFocus, equals: .url)
             }
+            linkReviewCard.task(id: linkToPreview) { await loadLinkPreview() }
             if !draft.validLink && draft.url != (gift?.url ?? "") {
                 Text("Enter a valid shop link.").font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
             }
@@ -255,7 +287,9 @@ struct GiftSheet: View {
         case .price:
             priceFields
         case .picture:
-            GiftPhotoStep(model: model, draft: $draft, brand: resolvedBrand, busy: $childBusy)
+            GiftPhotoStep(model: model, draft: $draft, brand: resolvedBrand, busy: $childBusy,
+                          lookupEntry: gift == nil ? lookupEntry : .hidden,
+                          onLookup: { lookupOpen = true })
         }
     }
 
@@ -300,6 +334,9 @@ struct GiftSheet: View {
                         .accessibilityLabel("Price")
                 }
                 .font(ConfettiFont.heading)
+            }
+            if let suggestedPrice, draft.price.trimmed.isEmpty {
+                Text(suggestedPrice).font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
             }
             if !draft.validPrice {
                 Text("Enter a nonnegative amount with up to two decimal places.").font(ConfettiFont.detail)
@@ -408,6 +445,7 @@ struct GiftSheet: View {
         draft = GiftSheetDraft(gift: gift)
         details = GiftMoreDetailsDraft(gift: gift)
         error = nil
+        clearLinkReview()
         page = target
     }
 
@@ -422,11 +460,13 @@ struct GiftSheet: View {
             } else {
                 let imageURL = try await pendingImageURL()
                 let result = try await model.client.createGift(GiftCreate(
-                    name: draft.name.trimmed, url: draft.normalizedLink, price: GiftSheetDraft.amount(draft.price),
+                    name: draft.name.trimmed, url: draft.normalizedLink, notes: sharedLink?.notes,
+                    price: GiftSheetDraft.amount(draft.price),
                     personIds: draft.personIds, status: draft.status, storeIds: draft.stores.map(\.id),
                     brandId: resolvedBrand?.id, occurrenceId: draft.personIds.isEmpty ? nil : draft.occurrenceId,
                     imageUrl: imageURL
                 ))
+                if let sharedLink { model.acknowledgeSharedGiftLink(sharedLink.id) }
                 model.recordGift(result, created: true)
                 saved = result
                 Task { await model.reload() }
@@ -459,6 +499,10 @@ struct GiftSheet: View {
                 if update.url == nil { update.clearing.insert(.url) }
             }
             if draft.personIds != original.personIds { update.personIds = draft.personIds }
+            if draft.imageUrl != original.imageUrl { update.imageUrl = draft.imageUrl }
+            if draft.price != original.price { update.price = GiftSheetDraft.amount(draft.price) }
+            if draft.stores != original.stores { update.storeIds = draft.stores.map(\.id) }
+            if draft.brand != original.brand { update.brandId = draft.brand?.id }
         case .step(.store):
             if draft.stores.map(\.id) != original.stores.map(\.id) { update.storeIds = draft.stores.map(\.id) }
         case .step(.brand):
@@ -495,6 +539,150 @@ struct GiftSheet: View {
         model.recordGift(result)
         onSaved(result)
         if notesOnly { dismiss() } else { open(nil) }
+        await model.reload()
+    }
+
+    private var linkToPreview: String? {
+        let url = draft.normalizedLink
+        return url == GiftSheetDraft.normalizedLink(gift?.url ?? "") ? nil : url
+    }
+
+    @ViewBuilder private var linkReviewCard: some View {
+        if let url = linkToPreview {
+            if reviewedURL == url {
+                switch linkReview {
+                case .loading:
+                    ProgressView("Reading link…").font(ConfettiFont.detail)
+                case .offered:
+                    if let preview {
+                        GiftLinkCard(model: model, preview: preview, onConfirm: {
+                            draft.confirmLink(preview)
+                            if draft.price.trimmed.isEmpty, let amount = preview.price {
+                                suggestedPrice = pulledPrice(amount, currency: preview.currency, unsure: preview.priceUnsure != false)
+                            }
+                            linkReview = .dismissed
+                        }, onFix: {
+                            linkReview = .dismissed
+                            linkFocus = .name
+                        })
+                    }
+                case .refused:
+                    ErrorNotice(message: GiftLinkReview.refusalMessage)
+                case .dismissed, nil:
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    private func loadLinkPreview() async {
+        guard let url = linkToPreview else {
+            reviewedURL = nil
+            linkReview = nil
+            preview = nil
+            return
+        }
+        if reviewedURL == url, linkReview != .loading { return }
+        reviewedURL = url
+        linkReview = .loading
+        preview = nil
+        do {
+            let result: GiftLinkPreview
+            if let sharedLink, GiftSheetDraft.normalizedLink(sharedLink.url) == url, let product = sharedLink.product {
+                result = GiftLinkPreview(url: url, title: product.title, imageUrl: product.imageURL,
+                                         price: product.price, currency: product.currency)
+            } else {
+                try await Task.sleep(for: .milliseconds(450))
+                result = try await model.client.previewGiftLink(url)
+            }
+            guard !Task.isCancelled, linkToPreview == url else { return }
+            preview = result
+            linkReview = GiftLinkReview(result)
+            if linkFocus == .url { linkFocus = nil }
+        } catch {
+            guard !Task.isCancelled, linkToPreview == url else { return }
+            if (error as? APIError)?.isUnauthorized == true { model.handle(error) }
+            else {
+                linkReview = .refused
+                if linkFocus == .url { linkFocus = nil }
+            }
+        }
+    }
+
+    private func clearLinkReview() {
+        reviewedURL = nil
+        preview = nil
+        linkReview = nil
+        suggestedPrice = nil
+    }
+
+    private var lookupGift: Gift? { saved ?? gift }
+
+    private var lookupEntry: GiftLookupEntry {
+        let visible = model.signedIn && (lookupGift != nil || (eligiblePeople != nil && draft.validName))
+        return GiftLookupEntry(availability: lookupAvailability, visible: visible)
+    }
+
+    @ViewBuilder private func lookupButton(_ label: String) -> some View {
+        if lookupEntry != .hidden {
+            Button { lookupOpen = true } label: {
+                HStack {
+                    Label(label, systemImage: "sparkles")
+                    if lookupEntry == .premium { PremiumPill() }
+                }
+            }
+            .buttonStyle(ConfettiButtonStyle(.secondary, expands: true))
+            .accessibilityIdentifier("gift-lookup")
+        }
+    }
+
+    private func search() async throws -> GiftLookupResponse {
+        if let lookupGift { return try await model.client.lookupGift(id: lookupGift.id) }
+        return try await model.client.lookupGift(GiftLookupDraft(
+            name: draft.name.trimmed, brandId: resolvedBrand?.id, storeId: draft.stores.first?.id
+        ))
+    }
+
+    private func applyPicture(_ picture: String) async throws {
+        if let lookupGift {
+            var update = GiftUpdate()
+            update.imageUrl = picture
+            try await applyLookupUpdate(lookupGift, update)
+        } else {
+            draft.pickPicture(picture)
+        }
+    }
+
+    private func applyOffer(_ offer: GiftLookupOffer) async throws {
+        guard let price = usablePulledPrice(offer.price, currency: offer.currency, unsure: offer.priceUnsure) else { return }
+        let client = model.client
+        let current: Gift?
+        if let lookupGift { current = try await client.gift(id: lookupGift.id) }
+        else { current = nil }
+        let store = switch offer.store {
+        case .catalog(let entry): entry
+        case .name(let name): try await client.createCatalogEntry(.store, name: name)
+        }
+        if let current {
+            var update = GiftUpdate(price: price)
+            let ids = current.stores.map(\.id)
+            update.storeIds = ids.contains(store.id) ? ids : ids + [store.id]
+            try await applyLookupUpdate(current, update)
+        } else {
+            draft.pickOffer(price: price, store: store)
+            suggestedPrice = nil
+        }
+    }
+
+    private func applyLookupUpdate(_ previous: Gift, _ update: GiftUpdate) async throws {
+        let result = try await model.client.updateGift(id: previous.id, update)
+        if saved?.id == previous.id { saved = result }
+        else {
+            gift = result
+            draft = GiftSheetDraft(gift: result)
+        }
+        model.recordGift(result)
+        onSaved(result)
         await model.reload()
     }
 

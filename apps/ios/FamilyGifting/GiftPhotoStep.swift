@@ -7,6 +7,8 @@ struct GiftPhotoStep: View {
     @Binding var draft: GiftSheetDraft
     let brand: CatalogEntry?
     @Binding var busy: Bool
+    let lookupEntry: GiftLookupEntry
+    let onLookup: () -> Void
     @State private var item: PhotosPickerItem?
     @State private var camera = false
     @State private var error: String?
@@ -32,6 +34,21 @@ struct GiftPhotoStep: View {
                 Divider()
                 PhotosPicker(selection: $item, matching: .images) { action("Choose a photo") }
                     .buttonStyle(.plain)
+                if lookupEntry != .hidden {
+                    Divider()
+                    Button(action: onLookup) {
+                        HStack {
+                            Text("Find pictures").font(ConfettiFont.label)
+                            Spacer()
+                            if lookupEntry == .premium { PremiumPill() }
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(ConfettiColor.muted)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("gift-lookup")
+                }
                 if draft.photo != nil || draft.imageUrl != nil {
                     Divider()
                     Button("Remove picture") {
