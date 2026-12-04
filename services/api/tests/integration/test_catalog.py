@@ -1,12 +1,14 @@
 """Catalog migration, picker routes, and recipient-safe recents."""
 
-import struct
-import zlib
+import shutil
+import sys
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 from alembic.config import Config
+from PIL import Image
 
 from alembic import command
 from app import import_mark
@@ -151,7 +153,19 @@ async def test_capture_and_patch_gift_catalog_choices(client, auth_headers):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("suffix", ["svg", "png"])
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        pytest.param(
+            "svg",
+            marks=pytest.mark.skipif(
+                shutil.which("magick") is None and shutil.which("convert") is None,
+                reason="SVG import requires ImageMagick (magick or convert on PATH)",
+            ),
+        ),
+        "png",
+    ],
+)
 async def test_imported_mark_is_square_and_flag_gated(
     suffix, client, async_engine, auth_headers, tmp_path, monkeypatch
 ):
@@ -168,21 +182,7 @@ async def test_imported_mark_is_square_and_flag_gated(
             '<rect width="8" height="8" fill="#eab123"/></svg>'
         )
     else:
-
-        def chunk(kind, data):
-            return (
-                struct.pack(">I", len(data))
-                + kind
-                + data
-                + struct.pack(">I", zlib.crc32(kind + data))
-            )
-
-        source.write_bytes(
-            b"\x89PNG\r\n\x1a\n"
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress((b"\x00" + b"\xea\xb1\x23" * 2) * 2))
-            + chunk(b"IEND", b"")
-        )
+        Image.new("RGB", (8, 4), "#eab123").save(source)
     response = await client.post(
         f"{API}/stores", headers=auth_headers, json={"name": "Sample shop"}
     )
@@ -196,7 +196,13 @@ async def test_imported_mark_is_square_and_flag_gated(
     assert mark.status_code == 200, mark.text
     assert mark.headers["content-type"] == "image/png"
     assert mark.headers["cache-control"] == "public, no-cache"
-    assert struct.unpack(">II", mark.content[16:24]) == (256, 256)
+    with Image.open(BytesIO(mark.content)) as image:
+        assert image.size == (256, 256)
+        if suffix == "png":
+            assert image.getpixel((128, 63)) == (0, 0, 0, 0)
+            assert image.getpixel((128, 64)) == (234, 177, 35, 255)
+            assert image.getpixel((128, 191)) == (234, 177, 35, 255)
+            assert image.getpixel((128, 192)) == (0, 0, 0, 0)
     assert (
         await client.get(mark_path, headers={"If-None-Match": mark.headers["etag"]})
     ).status_code == 304
@@ -206,6 +212,24 @@ async def test_imported_mark_is_square_and_flag_gated(
     assert (
         await client.get(mark_path, headers={"If-None-Match": mark.headers["etag"]})
     ).status_code == 404
+
+
+def test_import_mark_cli_refuses_svg_without_imagemagick(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "mark.svg"
+    source.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>')
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    argv = ["import-mark", "--kind", "store", "--name", "Sample shop", "--file", str(source)]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    with pytest.raises(SystemExit) as exit_info:
+        import_mark.main()
+
+    assert exit_info.value.code == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == (
+        "import-mark: SVG import requires ImageMagick (magick or convert on PATH)\n"
+    )
 
 
 def test_migration_preserves_gifts_and_does_not_duplicate_starters(tmp_path, monkeypatch):

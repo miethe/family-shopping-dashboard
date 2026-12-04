@@ -5,11 +5,13 @@ import asyncio
 import hashlib
 import re
 import shutil
-import struct
 import subprocess
 import xml.etree.ElementTree as ET
+from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+
+from PIL import Image
 
 from app.core.database import async_session_maker
 from app.core.marks import marks_root
@@ -125,21 +127,41 @@ def normalize(path: Path) -> bytes:
 
     suffix = path.suffix.lower()
     if suffix == ".png":
-        if len(data) < 24 or data[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
-            raise ValueError("Expected a PNG image")
-        w, h = struct.unpack(">II", data[16:24])
-        if not (0 < w <= MAX_EDGE and 0 < h <= MAX_EDGE):
-            raise ValueError("PNG dimensions must be at most 2048 × 2048")
-        decoder = "PNG:-[0]"
-    elif suffix == ".svg":
-        data = validate_svg(data)
-        decoder = "MSVG:-"
-    else:
-        raise ValueError("Use a .png or .svg file")
+        return normalize_png(data)
+    if suffix == ".svg":
+        return normalize_svg(data)
+    raise ValueError("Use a .png or .svg file")
 
+
+def normalize_png(data: bytes) -> bytes:
+    try:
+        with Image.open(BytesIO(data), formats=["PNG"]) as image:
+            width, height = image.size
+            if not (0 < width <= MAX_EDGE and 0 < height <= MAX_EDGE):
+                raise ValueError(f"PNG dimensions must be at most {MAX_EDGE} × {MAX_EDGE}")
+            rgba = image.convert("RGBA")
+    except Image.DecompressionBombError as exc:
+        raise ValueError(f"PNG dimensions must be at most {MAX_EDGE} × {MAX_EDGE}") from exc
+    except (OSError, SyntaxError) as exc:
+        raise ValueError("Expected a valid PNG image") from exc
+
+    scale = MARK_EDGE / max(width, height)
+    size = (max(1, round(width * scale)), max(1, round(height * scale)))
+    mark = Image.new("RGBA", (MARK_EDGE, MARK_EDGE))
+    mark.paste(
+        rgba.resize(size, Image.Resampling.LANCZOS),
+        ((MARK_EDGE - size[0]) // 2, (MARK_EDGE - size[1]) // 2),
+    )
+    with BytesIO() as output:
+        mark.save(output, format="PNG")
+        return output.getvalue()
+
+
+def normalize_svg(data: bytes) -> bytes:
     converter = shutil.which("magick") or shutil.which("convert")
     if converter is None:
-        raise ValueError("ImageMagick is required to import marks")
+        raise ValueError("SVG import requires ImageMagick (magick or convert on PATH)")
+    data = validate_svg(data)
     try:
         result = subprocess.run(
             [
@@ -161,7 +183,7 @@ def normalize(path: Path) -> bytes:
                 str(MAX_EDGE),
                 "-background",
                 "none",
-                decoder,
+                "MSVG:-",
                 "-resize",
                 f"{MARK_EDGE}x{MARK_EDGE}",
                 "-gravity",
@@ -182,13 +204,13 @@ def normalize(path: Path) -> bytes:
 
 
 async def import_mark(kind: str, name: str, path: Path) -> str:
+    png = normalize(path)
     model = Store if kind == "store" else Brand
     async with async_session_maker() as session:
         repo = CatalogRepository(session, model)
         row = await repo.get_by_name(name)
         if row is None:
             raise ValueError(f"Unknown {kind}: {name}")
-        png = normalize(path)
         ref = f"{hashlib.sha256(png).hexdigest()}.png"
         root = marks_root()
         root.mkdir(parents=True, exist_ok=True)
