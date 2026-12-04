@@ -1,6 +1,9 @@
 """Application configuration using Pydantic Settings."""
 
-from pydantic import Field
+from typing import Literal
+from urllib.parse import urlsplit
+
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +18,31 @@ class Settings(BaseSettings):
     APPLE_HOUSEHOLD_EMAILS: str = ""
     HOUSEHOLD_EMAILS: str = ""
     FAMILY_RECORD_INTERESTS_ENABLED: bool = False
+    LOOKUP_PROVIDER: Literal["estate", "brave", "off"] = "off"
+    LOOKUP_ESTATE_SEARCH_URL: str = ""
+    LOOKUP_PREMIUM_REQUIRED: bool = False
+    BRAVE_SEARCH_API_KEY: SecretStr = SecretStr("")
+
+    @field_validator("LOOKUP_ESTATE_SEARCH_URL")
+    @classmethod
+    def validate_estate_url(cls, value: str) -> str:
+        if not value:
+            return ""
+        url = urlsplit(value)
+        if (
+            url.scheme not in {"http", "https"}
+            or not url.hostname
+            or not url.port
+            or url.path not in {"", "/search"}
+            or url.username is not None
+            or url.password is not None
+            or url.query
+            or url.fragment
+            or any(char.isspace() for char in value)
+        ):
+            raise ValueError("expected an HTTP(S) search URL with a host and port")
+        return f"{url.scheme}://{url.netloc}/search"
+
     CATALOG_MARKS_ENABLED: bool = False
     CATALOG_MARKS_DIR: str = "/var/lib/family-gifting/marks"
 

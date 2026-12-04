@@ -47,4 +47,13 @@ run_api
 grep -q 'FAMILY_RECORD_INTERESTS_ENABLED=false' "$log"
 FAMILY_RECORD_INTERESTS_ENABLED=true run_api
 grep -q 'FAMILY_RECORD_INTERESTS_ENABLED=true' "$log"
+grep -q 'LOOKUP_PROVIDER=off' "$log"
+grep -q 'LOOKUP_PREMIUM_REQUIRED=false' "$log"
+: > "$log"
+LOOKUP_PROVIDER=estate LOOKUP_ESTATE_SEARCH_URL=http://search.example:8888/search \
+  LOOKUP_PREMIUM_REQUIRED=true run_api
+grep -q 'LOOKUP_PROVIDER=estate' "$log"
+grep -q 'LOOKUP_ESTATE_SEARCH_URL=http://search.example:8888/search' "$log"
+grep -q 'LOOKUP_PREMIUM_REQUIRED=true' "$log"
+if grep -q 'BRAVE_SEARCH_API_KEY' "$log"; then exit 1; fi
 echo 'rollback and flag tests passed'

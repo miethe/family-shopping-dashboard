@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
+import type { LookupResults, LookupStatus } from '@/lib/api/gift-lookup';
 import type { GiftLinkPreview } from '@/lib/api/gift-preview';
 import { apiClient } from '@/lib/api/client';
 import { GiftPriority, type Gift } from '@/types';
@@ -19,9 +20,10 @@ const gift: Gift = {
   person_ids: [2], extra_data: null, from_santa: false, created_at: '', updated_at: '',
 };
 
-function mount(component: React.ReactNode, saved: Gift = gift) {
+function mount(component: React.ReactNode, saved: Gift = gift, status: LookupStatus = 'off') {
   const get = vi.spyOn(apiClient, 'get').mockImplementation(async (path: string) => {
     switch (path) {
+      case '/gifts/lookup': return { status };
       case '/person-bindings': return { viewer_person_id: 1, bindings: [] };
       case '/persons': return { items: [{ id: 1, display_name: 'Sam' }, { id: 2, display_name: 'Wren' }] };
       case '/gifting/occurrences': return [{ id: 4, name: 'Christmas', date: '2026-12-25' }];
@@ -255,4 +257,111 @@ test('does not offer the viewer as recipient or render their own shelf in Saved'
   expect(await within(shelf).findByText('Wooden tea set')).toBeVisible();
   expect(screen.queryByRole('region', { name: /Sam/ })).toBeNull();
   expect(get).toHaveBeenCalledWith('/gifting/occurrences/4/closet');
+});
+
+const lookupResults: LookupResults = {
+  status: 'results', pictures: ['https://photos.example.test/pad.png'],
+  seen_at: [
+    { store: { id: 4, name: 'Cloud Cart' }, price: '18.50', price_unsure: false,
+      currency: 'USD', url: 'https://cloudcart.example.test/pad' },
+  ],
+  looked_up_at: '2026-12-01T12:00:00Z',
+};
+
+async function goToPicture(user: ReturnType<typeof userEvent.setup>) {
+  for (let index = 0; index < 4; index += 1) await user.click(button('Next'));
+  expect(screen.getByRole('heading', { name: 'Picture', level: 2 })).toBeVisible();
+}
+
+test('offers lookup after saving and only patches picked results', async () => {
+  const { user, post, patch } = mount(add(), gift, 'available');
+  post.mockResolvedValueOnce(gift).mockResolvedValueOnce(lookupResults);
+  fillName();
+  await user.click(button('Save idea'));
+  expect(await screen.findByRole('button', { name: 'Find pictures and prices for this' })).toBeVisible();
+  expect(post).toHaveBeenCalledTimes(1);
+  await user.click(button('Find pictures and prices for this'));
+  expect(await screen.findByRole('region', { name: 'Pictures' })).toBeVisible();
+  expect(post).toHaveBeenLastCalledWith('/gifts/14/lookup');
+  expect(patch).not.toHaveBeenCalled();
+
+  await user.click(button('Use picture 1'));
+  expect(patch).toHaveBeenCalledExactlyOnceWith('/gifts/14', { image_url: lookupResults.pictures[0] });
+  await user.click(button('Use price and store'));
+  expect(patch).toHaveBeenLastCalledWith('/gifts/14', { price: 18.5, store_ids: [3, 4] });
+});
+
+test('picture lookup works on a draft and only saves the picked image with the gift', async () => {
+  const { user, post, patch } = mount(add(), gift, 'available');
+  post.mockResolvedValueOnce(lookupResults).mockResolvedValueOnce(lookupResults).mockResolvedValueOnce(gift);
+  fillName();
+  await goToPicture(user);
+  expect(post).not.toHaveBeenCalled();
+  await user.click(button('Find pictures'));
+  await user.click(await screen.findByRole('button', { name: 'None of these' }));
+  expect(screen.queryByRole('img', { name: gift.name })).toBeNull();
+  await user.click(button('Find pictures'));
+  await user.click(await screen.findByRole('button', { name: 'Use picture 1' }));
+  await user.click(button('None of these'));
+  expect(screen.getByRole('img', { name: gift.name })).toHaveAttribute('src', lookupResults.pictures[0]);
+  expect(patch).not.toHaveBeenCalled();
+  await user.click(button('Save'));
+  expect(post).toHaveBeenLastCalledWith('/gifts', expect.objectContaining({ image_url: lookupResults.pictures[0] }));
+});
+
+test('Edit opens the Premium explanation without a search or gift write', async () => {
+  const { user, post, patch } = mount(edit(), gift, 'premium_required');
+  await user.click(await screen.findByRole('button', { name: /Find pictures and prices.*Premium/ }));
+  expect(screen.getByText('Choose what to keep.')).toBeVisible();
+  expect(screen.queryByText(/\$24.99/)).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+  expect(patch).not.toHaveBeenCalled();
+  await user.click(button('Not now'));
+  expect(screen.getByRole('heading', { name: 'Edit', level: 2 })).toBeVisible();
+});
+
+test('Edit closes empty lookup without changing the gift', async () => {
+  const { user, post, patch } = mount(edit(), gift, 'available');
+  post.mockResolvedValueOnce({ ...lookupResults, pictures: [], seen_at: [] });
+  await user.click(await screen.findByRole('button', { name: 'Find pictures and prices' }));
+  expect(await screen.findByText('Nothing good found.')).toBeVisible();
+  expect(screen.getByText('Looked up', { exact: false })).toBeVisible();
+  await user.click(button('None of these'));
+  expect(patch).not.toHaveBeenCalled();
+  expect(screen.getByRole('heading', { name: 'Edit', level: 2 })).toBeVisible();
+});
+
+test('off hides offers in Add Picture and Saved', async () => {
+  const { get, user } = mount(add());
+  fillName();
+  await goToPicture(user);
+  expect(get).toHaveBeenCalledWith('/gifts/lookup');
+  expect(screen.queryByRole('button', { name: 'Find pictures' })).toBeNull();
+  await user.click(button('Save'));
+  await screen.findByRole('heading', { name: 'Saved', level: 2 });
+  expect(screen.queryByRole('button', { name: 'Find pictures and prices for this' })).toBeNull();
+});
+
+test('off hides the Edit offer and its Picture offer', async () => {
+  const { get, user } = mount(edit());
+  expect(get).toHaveBeenCalledWith('/gifts/lookup');
+  expect(screen.queryByRole('button', { name: 'Find pictures and prices' })).toBeNull();
+  await user.click(button(/^Picture/));
+  expect(screen.queryByRole('button', { name: 'Find pictures' })).toBeNull();
+});
+
+
+test('Edit only creates and applies a new store after Use price and store', async () => {
+  const { user, post, patch } = mount(edit(), gift, 'available');
+  const store = { id: 5, name: 'new-shop.example.test' };
+  post.mockResolvedValueOnce({
+    ...lookupResults, seen_at: [{ ...lookupResults.seen_at[0], store: store.name }],
+  }).mockResolvedValueOnce(store);
+  await user.click(await screen.findByRole('button', { name: 'Find pictures and prices' }));
+  const choose = await screen.findByRole('button', { name: 'Use price and store' });
+  expect(post).toHaveBeenCalledExactlyOnceWith('/gifts/14/lookup');
+  expect(patch).not.toHaveBeenCalled();
+  await user.click(choose);
+  expect(post).toHaveBeenLastCalledWith('/stores', { name: store.name });
+  expect(patch).toHaveBeenCalledExactlyOnceWith('/gifts/14', { price: 18.5, store_ids: [3, 5] });
 });

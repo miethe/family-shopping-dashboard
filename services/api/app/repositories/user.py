@@ -40,6 +40,9 @@ class UserRepository(BaseRepository[User]):
         """
         super().__init__(session, User)
 
+    async def has_premium(self, user_id: int) -> bool:
+        return bool(await self.session.scalar(select(User.lookup_premium).where(User.id == user_id)))
+
     async def get_by_email(self, email: str) -> User | None:
         """
         Get user by email address (for login).

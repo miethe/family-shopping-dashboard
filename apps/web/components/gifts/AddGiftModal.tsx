@@ -2,6 +2,7 @@
 
 import { useRef, useState, type ClipboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useUpdateGift } from '@/hooks/useGift';
 import { useCreateGift } from '@/hooks/useGifts';
 import { useOccurrences } from '@/hooks/useGifting';
 import { StickerAvatar } from '@/components/ui/sticker-avatar';
@@ -14,6 +15,8 @@ import {
   GiftLook, GiftSheet, GiftStep, giftDraft, giftPrice, normalizedGiftLink, steps, useGiftRecipients,
 } from './GiftSheet';
 import { GiftLinkCard } from './GiftLinkCard';
+import { GiftLookup, LookupButton, useGiftLookup } from './GiftLookup';
+import lookupStyles from './gift-lookup.module.css';
 import styles from './gift-sheet.module.css';
 
 export interface AddGiftModalProps {
@@ -87,6 +90,8 @@ function AddGiftSheet({ onClose, onSuccess }: Omit<AddGiftModalProps, 'isOpen'>)
   const nameInput = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
   const create = useCreateGift();
+  const update = useUpdateGift(saved?.id ?? 0);
+  const lookup = useGiftLookup();
   const guessed = useBrandGuess(draft.name);
   const { data: brands } = useCatalogDirectory('brand');
   const brand = draft.brandChoice === undefined ? guessed
@@ -169,6 +174,21 @@ function AddGiftSheet({ onClose, onSuccess }: Omit<AddGiftModalProps, 'isOpen'>)
     }
   }
 
+  if (lookup.view) return <GiftLookup view={lookup.view} onClose={lookup.close}
+    onPicture={async (imageUrl) => {
+      if (saved) setSaved(await update.mutateAsync({ image_url: imageUrl }));
+      else setDraft((current) => ({ ...current, imageUrl }));
+    }}
+    onOffer={async (offer, store) => {
+      const existingIds = saved ? saved.stores?.map(({ id }) => id) ?? [] : draft.storeIds;
+      const storeIds = [...new Set([...existingIds, store.id])];
+      if (saved) {
+        setSaved(await update.mutateAsync({ price: Number(offer.price), store_ids: storeIds }));
+      } else {
+        setDraft((current) => ({ ...current, price: offer.price, storeIds, pulledStore: store, pulledPrice: undefined }));
+      }
+    }} />;
+
   if (saved) return <GiftSheet title="Saved" onClose={onClose} footer={<>
     <button type="button" className={styles.soft} onClick={() => {
       setSaved(undefined);
@@ -179,6 +199,10 @@ function AddGiftSheet({ onClose, onSuccess }: Omit<AddGiftModalProps, 'isOpen'>)
     <button type="button" className={styles.primary} onClick={onClose}>Done</button>
   </>}>
     <SavedShelf gift={saved} occurrenceId={draft.occurrenceId} />
+    {lookup.enabled && <div className={lookupStyles.card}>
+      <LookupButton label="Find pictures and prices for this" premium={lookup.premium}
+        onClick={() => void lookup.open(saved.id)} />
+    </div>}
   </GiftSheet>;
 
   const last = step === steps.length - 1;
@@ -197,6 +221,10 @@ function AddGiftSheet({ onClose, onSuccess }: Omit<AddGiftModalProps, 'isOpen'>)
       </div>
     </>}>
     <GiftStep key={step} step={step} draft={draft} brand={brand} guessed={guessed}
+      lookupAction={lookup.enabled && <LookupButton pictureStep label="Find pictures"
+        premium={lookup.premium} disabled={!canSave} onClick={() => void lookup.open({
+          name: draft.name.trim(), brand_id: brand?.id, store_id: draft.storeIds[0],
+        })} />}
       nameRef={nameInput} onLinkPaste={pasteLink} linkFeedback={
         linkResult === 'loading' ? <p className={styles.linkNotice} role="status">Checking the shop…</p>
           : linkResult === 'shop_refused' ? <p className={styles.linkRefusal} role="status">

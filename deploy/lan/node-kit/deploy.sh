@@ -30,6 +30,10 @@ kit_init() {
   CONF_DIR="$HOME/.config/family-gifting"
   ENV_FILE="$CONF_DIR/env"
   FLAGS_FILE="$CONF_DIR/flags.env"
+  FLAG_NAMES=(
+    FAMILY_RECORD_INTERESTS_ENABLED CATALOG_MARKS_ENABLED
+    LOOKUP_PROVIDER LOOKUP_ESTATE_SEARCH_URL LOOKUP_PREMIUM_REQUIRED
+  )
   REPO_URL="https://github.com/miethe/family-shopping-dashboard.git"
   PGVOL="${POD}-pgdata"
   UPVOL="${POD}-uploads"
@@ -39,29 +43,47 @@ kit_init() {
   HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 }
 
-valid_flag() {
-  case "$1" in FAMILY_RECORD_INTERESTS_ENABLED|CATALOG_MARKS_ENABLED) return 0 ;; esac
-  return 1
+valid_flag_value() {
+  local endpoint='^https?://([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?|\[[0-9a-fA-F:.]+\]):([0-9]{1,5})(/search)?$'
+  case "$1" in
+    FAMILY_RECORD_INTERESTS_ENABLED|CATALOG_MARKS_ENABLED|LOOKUP_PREMIUM_REQUIRED)
+      [[ "$2" == true || "$2" == false ]] ;;
+    LOOKUP_PROVIDER) [[ "$2" == estate || "$2" == brave || "$2" == off ]] ;;
+    LOOKUP_ESTATE_SEARCH_URL)
+      [[ "$2" =~ $endpoint ]] && (( 10#${BASH_REMATCH[3]} >= 1 && 10#${BASH_REMATCH[3]} <= 65535 )) ;;
+    *) return 1 ;;
+  esac
 }
 
 load_flags() {
   local line key value
   FAMILY_RECORD_INTERESTS_ENABLED="${FAMILY_RECORD_INTERESTS_ENABLED:-false}"
   CATALOG_MARKS_ENABLED="${CATALOG_MARKS_ENABLED:-false}"
+  LOOKUP_PROVIDER="${LOOKUP_PROVIDER:-off}"
+  LOOKUP_ESTATE_SEARCH_URL="${LOOKUP_ESTATE_SEARCH_URL:-}"
+  LOOKUP_PREMIUM_REQUIRED="${LOOKUP_PREMIUM_REQUIRED:-false}"
   if [ -f "$FLAGS_FILE" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       if [[ "$line" != *=* ]]; then echo "invalid flags file line" >&2; return 2; fi
       key="${line%%=*}"; value="${line#*=}"
-      if ! valid_flag "$key" || { [ "$value" != true ] && [ "$value" != false ]; }; then
+      if ! valid_flag_value "$key" "$value"; then
         echo "invalid flags file line" >&2; return 2
       fi
       printf -v "$key" '%s' "$value"
     done < "$FLAGS_FILE"
   fi
-  for key in FAMILY_RECORD_INTERESTS_ENABLED CATALOG_MARKS_ENABLED; do
-    case "${!key}" in true|false) ;; *) echo "invalid flag value" >&2; return 2 ;; esac
+  for key in "${FLAG_NAMES[@]}"; do
+    if [ "$key" = LOOKUP_ESTATE_SEARCH_URL ] && [ -z "${!key}" ]; then
+      continue
+    fi
+    valid_flag_value "$key" "${!key}" || { echo "invalid flag value" >&2; return 2; }
     export "$key"
   done
+}
+
+flag_usage() {
+  echo "usage: flag set FLAG VALUE (see node-kit README)" >&2
+  return 2
 }
 
 load_flag_config() {
@@ -71,9 +93,7 @@ load_flag_config() {
 }
 
 do_flag_set() {
-  if [ "$#" -ne 2 ] || ! valid_flag "$1" || { [ "$2" != true ] && [ "$2" != false ]; }; then
-    echo "usage: flag set FAMILY_RECORD_INTERESTS_ENABLED|CATALOG_MARKS_ENABLED true|false" >&2; return 2
-  fi
+  if [ "$#" -ne 2 ] || ! valid_flag_value "$1" "$2"; then flag_usage; return 2; fi
   # Refuse to overwrite an invalid file, preserving operator input for correction.
   load_flags || return
   mkdir -p "$CONF_DIR" || return
@@ -93,6 +113,7 @@ do_flag_set() {
 
 load_env() {
   [ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE - run: $0 init-secrets" >&2; exit 2; }
+  unset BRAVE_SEARCH_API_KEY
   set -a; . "$ENV_FILE"; set +a
   load_flags || return
   : "${LAN_BIND_IP:?}" "${LAN_PORT:?}" "${POSTGRES_PASSWORD:?}" "${JWT_SECRET_KEY:?}"
@@ -176,11 +197,19 @@ health() {
 }
 
 run_api() {
+  local -a brave_env=()
+  if [[ "${LOOKUP_PROVIDER:-off}" == brave && -n "${BRAVE_SEARCH_API_KEY:-}" ]]; then
+    brave_env=(-e BRAVE_SEARCH_API_KEY)
+  fi
   spawn_podman run -d --pod "$POD" --name "${POD}-api" --restart unless-stopped \
     --memory 768m --cpus 1.5 --pids-limit 512 \
     -e "DATABASE_URL=postgresql+psycopg://gifting:${POSTGRES_PASSWORD}@postgres:5432/family_gifting" \
     -e "JWT_SECRET_KEY=${JWT_SECRET_KEY}" -e "CORS_ORIGINS=http://${LAN_BIND_IP}:${LAN_PORT}" \
     -e PUBLIC_API_URL= -e UPLOAD_DIR=/tmp/uploads \
+    -e "LOOKUP_PROVIDER=${LOOKUP_PROVIDER:-off}" \
+    -e "LOOKUP_ESTATE_SEARCH_URL=${LOOKUP_ESTATE_SEARCH_URL:-}" \
+    -e "LOOKUP_PREMIUM_REQUIRED=${LOOKUP_PREMIUM_REQUIRED:-false}" \
+    "${brave_env[@]}" \
     -e CATALOG_MARKS_DIR=/tmp/uploads/catalog-marks \
     -e "CATALOG_MARKS_ENABLED=${CATALOG_MARKS_ENABLED:-false}" \
     -e "FAMILY_RECORD_INTERESTS_ENABLED=${FAMILY_RECORD_INTERESTS_ENABLED:-false}" \
@@ -581,8 +610,12 @@ kit_main() {
   set -euo pipefail
   kit_init
   case "${1:-}" in
-  flags) load_flag_config; printf 'FAMILY_RECORD_INTERESTS_ENABLED=%s\nCATALOG_MARKS_ENABLED=%s\n' "$FAMILY_RECORD_INTERESTS_ENABLED" "$CATALOG_MARKS_ENABLED" ;;
-  flag) shift; [ "${1:-}" = set ] || { echo "usage: flag set FAMILY_RECORD_INTERESTS_ENABLED|CATALOG_MARKS_ENABLED true|false" >&2; return 2; }; shift; do_flag_set "$@" ;;
+  flags)
+    load_flag_config
+    local key
+    for key in "${FLAG_NAMES[@]}"; do printf '%s=%s\n' "$key" "${!key}"; done
+    ;;
+  flag) shift; [ "${1:-}" = set ] || { flag_usage; return 2; }; shift; do_flag_set "$@" ;;
   _spawn-probe) shift; [ "$#" -eq 2 ] || exit 2; spawn_podman run -d --pull=never --name "$1" --memory 32m "$2" sleep 90 ;;
   init-secrets) do_init_secrets ;;
   build) shift; do_build "$@" ;;

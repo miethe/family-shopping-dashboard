@@ -12,6 +12,8 @@ import { CatalogPicker } from './CatalogPicker';
 import {
   GiftSheet, GiftStep, giftDraft, giftPrice, normalizedGiftLink, priceStatus, steps, useGiftRecipients,
 } from './GiftSheet';
+import { GiftLookup, LookupButton, useGiftLookup } from './GiftLookup';
+import lookupStyles from './gift-lookup.module.css';
 import styles from './gift-sheet.module.css';
 
 export interface GiftEditModalProps {
@@ -93,7 +95,9 @@ function MoreDetails({ gift, save, busy, onBusyChange, onError }: {
   </form>;
 }
 
-function EditGiftSheet({ gift, onClose, onSuccess }: Omit<GiftEditModalProps, 'isOpen'>) {
+function EditGiftSheet({ gift: initialGift, onClose, onSuccess }: Omit<GiftEditModalProps, 'isOpen'>) {
+  const [lastUpdated, setLastUpdated] = useState<Gift>();
+  const gift = lastUpdated && lastUpdated.updated_at >= initialGift.updated_at ? lastUpdated : initialGift;
   const [page, setPage] = useState<number | 'details'>();
   const [draft, setDraft] = useState(() => giftDraft(gift));
   const [childBusy, setChildBusy] = useState(false);
@@ -102,6 +106,7 @@ function EditGiftSheet({ gift, onClose, onSuccess }: Omit<GiftEditModalProps, 'i
   const { recipients } = useGiftRecipients();
   const { data: brands } = useCatalogDirectory('brand');
   const update = useUpdateGift(gift.id);
+  const lookup = useGiftLookup();
   const brand = brands?.find((entry) => entry.id === draft.brandChoice)
     ?? (gift.brand?.id === draft.brandChoice ? gift.brand : undefined);
   const busy = childBusy || update.isPending;
@@ -129,7 +134,7 @@ function EditGiftSheet({ gift, onClose, onSuccess }: Omit<GiftEditModalProps, 'i
     saving.current = true;
     try {
       if (Object.keys(changes).length) {
-        await update.mutateAsync(changes);
+        setLastUpdated(await update.mutateAsync(changes));
         onSuccess?.();
       }
       open();
@@ -177,6 +182,26 @@ function EditGiftSheet({ gift, onClose, onSuccess }: Omit<GiftEditModalProps, 'i
     }
   }
 
+  async function applyLookup(changes: GiftUpdate) {
+    const updated = await update.mutateAsync(changes);
+    setLastUpdated(updated);
+    const applied = giftDraft(updated);
+    setDraft((current) => ({
+      ...current,
+      ...(changes.image_url !== undefined ? { imageUrl: applied.imageUrl } : {}),
+      ...(changes.price !== undefined ? { price: applied.price } : {}),
+      ...(changes.store_ids !== undefined ? { storeIds: applied.storeIds } : {}),
+    }));
+    onSuccess?.();
+  }
+
+  if (lookup.view) return <GiftLookup view={lookup.view} onClose={lookup.close}
+    onPicture={(image_url) => applyLookup({ image_url })}
+    onOffer={(offer, store) => applyLookup({
+      price: Number(offer.price),
+      store_ids: [...new Set([...(gift.stores?.map(({ id }) => id) ?? []), store.id])],
+    })} />;
+
   if (page === undefined) return <GiftSheet title="Edit" onClose={onClose}
     footer={<button type="button" className={styles.primary} onClick={onClose}>Done</button>}>
     <div className={styles.rows}>
@@ -187,6 +212,10 @@ function EditGiftSheet({ gift, onClose, onSuccess }: Omit<GiftEditModalProps, 'i
       ))}
     </div>
     <button type="button" className={`${styles.soft} ${styles.moreDetails}`} onClick={() => open('details')}>More details</button>
+    {lookup.enabled && <div className={lookupStyles.editOffer}>
+      <LookupButton label="Find pictures and prices" premium={lookup.premium}
+        onClick={() => void lookup.open(gift.id)} />
+    </div>}
   </GiftSheet>;
 
   const details = page === 'details';
@@ -200,6 +229,8 @@ function EditGiftSheet({ gift, onClose, onSuccess }: Omit<GiftEditModalProps, 'i
     </>}>
     {details ? <MoreDetails gift={gift} save={save} busy={busy} onBusyChange={setChildBusy} onError={setError} />
       : <GiftStep key={page} step={page} draft={draft} brand={brand} gift={gift}
+        lookupAction={lookup.enabled && <LookupButton pictureStep label="Find pictures"
+          premium={lookup.premium} disabled={busy} onClick={() => void lookup.open(gift.id)} />}
         onBusyChange={setChildBusy} onChange={(changes) => setDraft((current) => ({ ...current, ...changes }))} />}
   </GiftSheet>;
 }
