@@ -276,7 +276,8 @@ struct GiftSheet: View {
                     .submitLabel(.done)
                     .onSubmit { linkFocus = nil }
             }
-            linkReviewCard.task(id: linkToPreview) { await loadLinkPreview() }
+            .task(id: linkToPreview) { await loadLinkPreview() }
+            linkReviewCard
             if !draft.validLink && draft.url != (gift?.url ?? "") {
                 Text("Enter a valid shop link.").font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
             }
@@ -453,6 +454,7 @@ struct GiftSheet: View {
 
     private func save() async {
         guard !busy, !childBusy, gift == nil ? draft.canSave : validEdit else { return }
+        linkFocus = nil
         busy = true
         error = nil
         defer { busy = false }
