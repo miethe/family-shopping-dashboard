@@ -52,7 +52,7 @@ struct NativePresentCloset: View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        artwork(present.gift, shelf: present.shelf, aspect: 1.4)
+                        artwork(present.gift, shelf: present.shelf, aspect: 1.4, shoppingBadge: true)
                         Text(present.gift.closetTitle).font(ConfettiFont.heading)
                         cardMeta(present)
                         statusStrip(present.gift.state)
@@ -171,7 +171,7 @@ struct NativePresentCloset: View {
                 ForEach(gifts) { gift in
                     Button { selection = Present(gift: gift, shelf: shelf) } label: {
                         VStack(spacing: 3) {
-                            artwork(gift, shelf: shelf, aspect: 1)
+                            artwork(gift, shelf: shelf, aspect: 1, shoppingBadge: true)
                                 .padding(.horizontal, 6)
                             Rectangle().fill(color).frame(height: 6).accessibilityHidden(true)
                             Text(gift.closetTitle).font(ConfettiFont.label)
@@ -232,11 +232,20 @@ struct NativePresentCloset: View {
             .accessibilityHidden(true)
     }
 
-    private func artwork(_ gift: ClosetGift, shelf: ClosetShelf, aspect: CGFloat) -> some View {
+    private func artwork(_ gift: ClosetGift, shelf: ClosetShelf, aspect: CGFloat, shoppingBadge: Bool = false) -> some View {
         Color.clear.aspectRatio(aspect, contentMode: .fit)
             .overlay {
                 GiftPicture(model: model, imageURL: gift.imageUrl, state: gift.state,
                             brand: gift.brand, tint: shelfColor(shelf))
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if shoppingBadge && gift.state == .toBuy {
+                    Image(systemName: "cart")
+                        .font(.caption2)
+                        .padding(4)
+                        .background(ConfettiColor.selected, in: RoundedRectangle(cornerRadius: 4))
+                        .accessibilityHidden(true)
+                }
             }
     }
 
