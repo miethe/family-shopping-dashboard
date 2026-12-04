@@ -71,9 +71,9 @@ struct GiftSheet: View {
                 .padding(.vertical, 12)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
-                .id(title)
                 .disabled(busy)
             }
+            .id(title)
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.top)
             if saved != nil || gift == nil || page != nil {
