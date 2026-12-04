@@ -1,0 +1,112 @@
+import XCTest
+
+final class GiftSheetUITests: XCTestCase {
+    @MainActor
+    func testAddGiftThroughSavedThenEdit() {
+        let app = launchGifts()
+        app.buttons["Add gift"].tap()
+        XCTAssertTrue(app.staticTexts["1 of 5"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Wren Hartwell"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Sam Hartwell"].exists)
+        capture("build2-step1")
+
+        let name = app.textFields["gift-name"]
+        name.tap()
+        name.typeText("Crayola light-up tracing pad")
+        app.buttons["Wren Hartwell"].tap()
+        app.buttons["Next"].tap()
+
+        let target = app.buttons["Target"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        target.tap()
+        capture("build1-store")
+        app.buttons["More stores"].tap()
+        XCTAssertTrue(app.staticTexts["A to Z"].exists)
+        capture("build1-store-more")
+        app.buttons["Back to stores"].tap()
+        app.buttons["Next"].tap()
+
+        XCTAssertTrue(app.buttons["Crayola, from the name"].waitForExistence(timeout: 5))
+        capture("build1-brand")
+        app.buttons["Skip"].tap()
+        XCTAssertTrue(app.staticTexts["4 of 5"].exists)
+        app.buttons["Bought"].tap()
+        app.buttons["gift-holiday"].tap()
+        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Winter Gift Exchange")).firstMatch.tap()
+        app.buttons["Next"].tap()
+        XCTAssertTrue(app.buttons["Choose a photo"].exists)
+        XCTAssertTrue(app.buttons["Take a photo"].exists)
+        XCTAssertFalse(app.buttons["Find pictures"].exists)
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Crayola light-up tracing pad"].exists)
+        capture("build2-saved")
+        app.buttons["Done"].tap()
+
+        let gift = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Crayola light-up tracing pad")).firstMatch
+        XCTAssertTrue(gift.waitForExistence(timeout: 5))
+        gift.tap()
+        XCTAssertTrue(app.buttons["Edit gift"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["From"].exists)
+        XCTAssertTrue(app.staticTexts["Brand"].exists)
+        capture("build3-gift-marks-off")
+        app.buttons["Edit gift"].tap()
+        XCTAssertTrue(app.staticTexts["Edit"].waitForExistence(timeout: 5))
+        capture("build2-edit")
+        for (step, heading) in [
+            ("recipient", "What is it, and who is it for?"),
+            ("store", "Where is it from?"),
+            ("brand", "What brand?"),
+            ("price", "Price and where it stands"),
+            ("picture", "Picture")
+        ] {
+            app.buttons["gift-edit-\(step)"].tap()
+            XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5))
+            app.buttons["Cancel"].tap()
+        }
+        XCTAssertTrue(app.buttons["More details"].exists)
+    }
+
+    @MainActor
+    func testSaveFromFirstStepAndAddAnother() {
+        let app = launchGifts()
+        app.buttons["Add gift"].tap()
+        let name = app.textFields["gift-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Save idea"].isEnabled)
+        name.tap()
+        name.typeText("Paper kite")
+        app.buttons["Save idea"].tap()
+        XCTAssertTrue(app.staticTexts["Saved"].waitForExistence(timeout: 8))
+        app.buttons["Add another"].tap()
+        XCTAssertTrue(app.staticTexts["1 of 5"].exists)
+        XCTAssertFalse(app.buttons["Save idea"].isEnabled)
+    }
+
+    @MainActor
+    func testClosetShowsFixtureShelf() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--fixture", "christmas", "--screen", "closet"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Present Closet"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Kite kit"].exists)
+        capture("build3-closet")
+    }
+
+    @MainActor
+    private func launchGifts() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--fixture", "sample", "--screen", "gifts"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Add gift"].waitForExistence(timeout: 8))
+        return app
+    }
+
+    @MainActor
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

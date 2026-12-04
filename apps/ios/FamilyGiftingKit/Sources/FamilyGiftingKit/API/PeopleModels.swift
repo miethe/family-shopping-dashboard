@@ -135,8 +135,16 @@ public extension APIClient {
     }
 
     func uploadPersonPhoto(jpeg: Data) async throws -> PersonPhotoUpload {
+        try await uploadPhoto(jpeg: jpeg, filename: "person.jpg")
+    }
+
+    func uploadPhoto(jpeg: Data) async throws -> PersonPhotoUpload {
+        try await uploadPhoto(jpeg: jpeg, filename: "gift.jpg")
+    }
+
+    private func uploadPhoto(jpeg: Data, filename: String) async throws -> PersonPhotoUpload {
         let boundary = "FamilyGifting-\(UUID().uuidString)"
-        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"person.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)
         body.append(jpeg)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         return try await request("/api/v1/upload/image", method: "POST", body: body,

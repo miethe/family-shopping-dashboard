@@ -1,11 +1,30 @@
 import Foundation
 
 public struct GiftUpdate: Encodable, Sendable {
-    public let name: String?
-    public let url: String?
-    public let notes: String?
-    public let price: Decimal?
-    public let status: GiftStatus?
+    public enum Field: String, CodingKey, Sendable {
+        case name, url, notes, price, status, personIds, storeIds, brandId, occurrenceId, imageUrl
+        case purchaserId, quantity, salePrice, purchaseDate, additionalUrls, description, priority, source
+    }
+
+    public var name: String?
+    public var url: String?
+    public var notes: String?
+    public var price: Decimal?
+    public var status: GiftStatus?
+    public var personIds: [Int]?
+    public var storeIds: [Int]?
+    public var brandId: Int?
+    public var occurrenceId: Int?
+    public var imageUrl: String?
+    public var purchaserId: Int?
+    public var quantity: Int?
+    public var salePrice: Decimal?
+    public var purchaseDate: CalendarDate?
+    public var additionalUrls: [LabeledLink]?
+    public var description: String?
+    public var priority: GiftPriority?
+    public var source: String?
+    public var clearing: Set<Field> = []
 
     public init(name: String? = nil, url: String? = nil, notes: String? = nil, price: Decimal? = nil, status: GiftStatus? = nil) {
         self.name = name
@@ -13,6 +32,29 @@ public struct GiftUpdate: Encodable, Sendable {
         self.notes = notes
         self.price = price
         self.status = status
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Field.self)
+        for field in clearing { try container.encodeNil(forKey: field) }
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encodeIfPresent(url, forKey: .url)
+        try container.encodeIfPresent(notes, forKey: .notes)
+        try container.encodeIfPresent(price, forKey: .price)
+        try container.encodeIfPresent(status, forKey: .status)
+        try container.encodeIfPresent(personIds, forKey: .personIds)
+        try container.encodeIfPresent(storeIds, forKey: .storeIds)
+        try container.encodeIfPresent(brandId, forKey: .brandId)
+        try container.encodeIfPresent(occurrenceId, forKey: .occurrenceId)
+        try container.encodeIfPresent(imageUrl, forKey: .imageUrl)
+        try container.encodeIfPresent(purchaserId, forKey: .purchaserId)
+        try container.encodeIfPresent(quantity, forKey: .quantity)
+        try container.encodeIfPresent(salePrice, forKey: .salePrice)
+        try container.encodeIfPresent(purchaseDate, forKey: .purchaseDate)
+        try container.encodeIfPresent(additionalUrls, forKey: .additionalUrls)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(priority, forKey: .priority)
+        try container.encodeIfPresent(source, forKey: .source)
     }
 }
 

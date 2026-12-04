@@ -104,6 +104,7 @@ public enum ClosetState: String, Decodable, CaseIterable, Sendable {
 }
 
 public struct ClosetGift: Decodable, Identifiable, Sendable {
+    public let brand: CatalogEntry?
     public let id: Int
     public let name: String
     public let url: String?

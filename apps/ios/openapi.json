@@ -594,6 +594,18 @@
       },
       "CaptureCreate": {
         "properties": {
+          "brand_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Id"
+          },
           "kind": {
             "default": "ideas",
             "enum": [
@@ -647,6 +659,13 @@
             ],
             "title": "Price"
           },
+          "store_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Store Ids",
+            "type": "array"
+          },
           "url": {
             "anyOf": [
               {
@@ -668,8 +687,75 @@
         "title": "CaptureCreate",
         "type": "object"
       },
+      "CatalogCreate": {
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CatalogCreate",
+        "type": "object"
+      },
+      "CatalogEntry": {
+        "properties": {
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "mark_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark Url"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "id"
+        ],
+        "title": "CatalogEntry",
+        "type": "object"
+      },
       "ClosetGift": {
         "properties": {
+          "brand": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -1834,6 +1920,18 @@
             "title": "Additional Urls",
             "type": "array"
           },
+          "brand_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Id"
+          },
           "description": {
             "anyOf": [
               {
@@ -1877,6 +1975,18 @@
               }
             ],
             "title": "Notes"
+          },
+          "occurrence_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurrence Id"
           },
           "person_ids": {
             "items": {
@@ -1979,6 +2089,116 @@
         "title": "GiftCreate",
         "type": "object"
       },
+      "GiftLinkPreview": {
+        "properties": {
+          "brand_guess": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "price_unsure": {
+            "title": "Price Unsure",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "preview",
+            "default": "preview",
+            "title": "Status",
+            "type": "string"
+          },
+          "store": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "image_url",
+          "price",
+          "price_unsure",
+          "currency",
+          "store",
+          "brand_guess",
+          "url"
+        ],
+        "title": "GiftLinkPreview",
+        "type": "object"
+      },
+      "GiftLinkRequest": {
+        "properties": {
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "GiftLinkRequest",
+        "type": "object"
+      },
       "GiftListItemInfo": {
         "properties": {
           "id": {
@@ -2005,6 +2225,157 @@
           "status"
         ],
         "title": "GiftListItemInfo",
+        "type": "object"
+      },
+      "GiftLookupAvailability": {
+        "properties": {
+          "status": {
+            "enum": [
+              "off",
+              "available",
+              "premium_required"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "GiftLookupAvailability",
+        "type": "object"
+      },
+      "GiftLookupDraft": {
+        "properties": {
+          "brand_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Id"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "store_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Id"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "GiftLookupDraft",
+        "type": "object"
+      },
+      "GiftLookupOffer": {
+        "properties": {
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Price",
+            "type": "string"
+          },
+          "price_unsure": {
+            "title": "Price Unsure",
+            "type": "boolean"
+          },
+          "store": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogEntry"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Store"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store",
+          "price",
+          "price_unsure",
+          "currency",
+          "url"
+        ],
+        "title": "GiftLookupOffer",
+        "type": "object"
+      },
+      "GiftLookupPremium": {
+        "properties": {
+          "status": {
+            "const": "premium_required",
+            "default": "premium_required",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "GiftLookupPremium",
+        "type": "object"
+      },
+      "GiftLookupResults": {
+        "properties": {
+          "looked_up_at": {
+            "format": "date-time",
+            "title": "Looked Up At",
+            "type": "string"
+          },
+          "pictures": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pictures",
+            "type": "array"
+          },
+          "seen_at": {
+            "items": {
+              "$ref": "#/components/schemas/GiftLookupOffer"
+            },
+            "title": "Seen At",
+            "type": "array"
+          },
+          "status": {
+            "const": "results",
+            "default": "results",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "looked_up_at"
+        ],
+        "title": "GiftLookupResults",
         "type": "object"
       },
       "GiftPeopleLink": {
@@ -2141,6 +2512,27 @@
             "title": "Additional Urls",
             "type": "array"
           },
+          "brand": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "brand_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2172,6 +2564,18 @@
               "$ref": "#/components/schemas/GiftPersonLink"
             },
             "title": "Gift People",
+            "type": "array"
+          },
+          "holiday_can_move": {
+            "default": false,
+            "title": "Holiday Can Move",
+            "type": "boolean"
+          },
+          "holiday_placement_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Holiday Placement Ids",
             "type": "array"
           },
           "id": {
@@ -2244,6 +2648,17 @@
               }
             ],
             "title": "Purchase Date"
+          },
+          "purchaser_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchaser Id"
           },
           "quantity": {
             "default": 1,
@@ -2361,6 +2776,16 @@
       },
       "GiftSummary": {
         "properties": {
+          "brand": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -2441,6 +2866,18 @@
             ],
             "title": "Additional Urls"
           },
+          "brand_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Id"
+          },
           "description": {
             "anyOf": [
               {
@@ -2498,6 +2935,18 @@
             ],
             "title": "Notes"
           },
+          "occurrence_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurrence Id"
+          },
           "person_ids": {
             "anyOf": [
               {
@@ -2549,6 +2998,18 @@
               }
             ],
             "title": "Purchase Date"
+          },
+          "purchaser_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchaser Id"
           },
           "quantity": {
             "anyOf": [
@@ -4766,6 +5227,38 @@
         "title": "OccurrenceView",
         "type": "object"
       },
+      "PaginatedResponse_CatalogEntry_": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "PaginatedResponse[CatalogEntry]",
+        "type": "object"
+      },
       "PaginatedResponse_GiftResponse_": {
         "properties": {
           "has_more": {
@@ -6309,6 +6802,30 @@
         "title": "SetEntityBudgetRequest",
         "type": "object"
       },
+      "ShopRefusal": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "const": "shop_refused",
+            "default": "shop_refused",
+            "title": "Status",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "reason"
+        ],
+        "title": "ShopRefusal",
+        "type": "object"
+      },
       "SizeEntry": {
         "additionalProperties": false,
         "properties": {
@@ -6444,9 +6961,31 @@
             "title": "Created At",
             "type": "string"
           },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "mark_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark Url"
           },
           "name": {
             "maxLength": 255,
@@ -7589,6 +8128,234 @@
         ]
       }
     },
+    "/api/v1/brands": {
+      "get": {
+        "operationId": "list_brands_api_v1_brands_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 255,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_CatalogEntry_"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Brands",
+        "tags": [
+          "catalog"
+        ]
+      },
+      "post": {
+        "operationId": "create_brand_api_v1_brands_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Brand",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/brands/guess": {
+      "get": {
+        "operationId": "guess_brands_api_v1_brands_guess_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "gift_name",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Gift Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CatalogEntry"
+                  },
+                  "title": "Response Guess Brands Api V1 Brands Guess Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Guess Brands",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/brands/recents": {
+      "get": {
+        "operationId": "recent_brands_api_v1_brands_recents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CatalogEntry"
+                  },
+                  "title": "Response Recent Brands Api V1 Brands Recents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Recent Brands",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
     "/api/v1/budgets/occasions/{occasion_id}": {
       "post": {
         "operationId": "set_occasion_budget_api_v1_budgets_occasions__occasion_id__post",
@@ -7964,6 +8731,84 @@
         "summary": "Get budget warning status",
         "tags": [
           "budgets"
+        ]
+      }
+    },
+    "/api/v1/catalog-marks/{ref}": {
+      "get": {
+        "operationId": "read_mark_api_v1_catalog_marks__ref__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Read Mark",
+        "tags": [
+          "catalog"
+        ]
+      },
+      "head": {
+        "operationId": "read_mark_api_v1_catalog_marks__ref__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Read Mark",
+        "tags": [
+          "catalog"
         ]
       }
     },
@@ -9681,6 +10526,138 @@
         ]
       }
     },
+    "/api/v1/gifts/lookup": {
+      "get": {
+        "operationId": "lookup_availability_api_v1_gifts_lookup_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftLookupAvailability"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Lookup Availability",
+        "tags": [
+          "gifts"
+        ]
+      },
+      "post": {
+        "operationId": "lookup_draft_api_v1_gifts_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiftLookupDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/GiftLookupResults"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GiftLookupPremium"
+                    }
+                  ],
+                  "title": "Response Lookup Draft Api V1 Gifts Lookup Post"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Lookup Draft",
+        "tags": [
+          "gifts"
+        ]
+      }
+    },
+    "/api/v1/gifts/preview": {
+      "post": {
+        "operationId": "preview_link_api_v1_gifts_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiftLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/GiftLinkPreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ShopRefusal"
+                    }
+                  ],
+                  "title": "Response Preview Link Api V1 Gifts Preview Post"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Link",
+        "tags": [
+          "gifts"
+        ]
+      }
+    },
     "/api/v1/gifts/search": {
       "get": {
         "operationId": "search_gifts_api_v1_gifts_search_get",
@@ -9892,6 +10869,61 @@
           }
         ],
         "summary": "Update a gift",
+        "tags": [
+          "gifts"
+        ]
+      }
+    },
+    "/api/v1/gifts/{gift_id}/lookup": {
+      "post": {
+        "operationId": "lookup_saved_gift_api_v1_gifts__gift_id__lookup_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gift_id",
+            "required": true,
+            "schema": {
+              "title": "Gift Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/GiftLookupResults"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GiftLookupPremium"
+                    }
+                  ],
+                  "title": "Response Lookup Saved Gift Api V1 Gifts  Gift Id  Lookup Post"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Lookup Saved Gift",
         "tags": [
           "gifts"
         ]
@@ -12225,6 +13257,17 @@
         "parameters": [
           {
             "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 255,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
@@ -12324,6 +13367,60 @@
           }
         ],
         "summary": "Create a new store",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/api/v1/stores/recents": {
+      "get": {
+        "operationId": "recent_stores_api_v1_stores_recents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StoreResponse"
+                  },
+                  "title": "Response Recent Stores Api V1 Stores Recents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Recent Stores",
         "tags": [
           "stores"
         ]

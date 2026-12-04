@@ -52,7 +52,7 @@ struct NativePresentCloset: View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        artwork(present.gift, shelf: present.shelf, photo: false, aspect: 1.4)
+                        artwork(present.gift, shelf: present.shelf, aspect: 1.4)
                         Text(present.gift.closetTitle).font(ConfettiFont.heading)
                         cardMeta(present)
                         statusStrip(present.gift.state)
@@ -171,7 +171,7 @@ struct NativePresentCloset: View {
                 ForEach(gifts) { gift in
                     Button { selection = Present(gift: gift, shelf: shelf) } label: {
                         VStack(spacing: 3) {
-                            artwork(gift, shelf: shelf, photo: false, aspect: 1)
+                            artwork(gift, shelf: shelf, aspect: 1)
                                 .padding(.horizontal, 6)
                             Rectangle().fill(color).frame(height: 6).accessibilityHidden(true)
                             Text(gift.closetTitle).font(ConfettiFont.label)
@@ -198,7 +198,7 @@ struct NativePresentCloset: View {
 
     private func gridCard(_ present: Present) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            artwork(present.gift, shelf: present.shelf, photo: true, aspect: 4.0 / 3)
+            artwork(present.gift, shelf: present.shelf, aspect: 4.0 / 3)
             Text(present.gift.closetTitle).font(ConfettiFont.subheading)
             cardMeta(present)
             statusStrip(present.gift.state)
@@ -232,57 +232,12 @@ struct NativePresentCloset: View {
             .accessibilityHidden(true)
     }
 
-    private func artwork(_ gift: ClosetGift, shelf: ClosetShelf, photo: Bool, aspect: CGFloat) -> some View {
-        let color = shelfColor(shelf)
-        return RoundedRectangle(cornerRadius: 10)
-            .fill(color.opacity(0.55))
-            .aspectRatio(aspect, contentMode: .fit)
+    private func artwork(_ gift: ClosetGift, shelf: ClosetShelf, aspect: CGFloat) -> some View {
+        Color.clear.aspectRatio(aspect, contentMode: .fit)
             .overlay {
-                GeometryReader { geometry in
-                    let side = min(geometry.size.width, geometry.size.height)
-                    ZStack(alignment: .bottomTrailing) {
-                        if !photo && gift.state == .idea {
-                            Image(systemName: "lightbulb")
-                                .font(.system(size: side * 0.4))
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .foregroundStyle(ConfettiColor.purple)
-                                .background(ConfettiColor.lavender)
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .strokeBorder(ConfettiColor.purple.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-                                }
-                        } else if !photo && (gift.state == .wrapped || gift.state == .given) {
-                            Image(systemName: "gift")
-                                .font(.system(size: side * 0.61))
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            Image(systemName: gift.state == .given ? "checkmark" : "tag")
-                                .font(.system(size: min(18, side * 0.2), weight: .bold))
-                                .padding(4)
-                                .background(ConfettiColor.paper, in: RoundedRectangle(cornerRadius: 4))
-                                .padding(3)
-                        } else {
-                            productPhoto(gift)
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                                .opacity(!photo && gift.state == .toBuy ? 0.46 : 1)
-                            if !photo && gift.state == .toBuy {
-                                Image(systemName: "cart").font(.caption2).padding(4)
-                                    .background(ConfettiColor.selected, in: RoundedRectangle(cornerRadius: 4))
-                            }
-                        }
-                    }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                }
+                GiftPicture(model: model, imageURL: gift.imageUrl, state: gift.state,
+                            brand: gift.brand, tint: shelfColor(shelf))
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder private func productPhoto(_ gift: ClosetGift) -> some View {
-        if let url = giftImageURL(gift.imageUrl, model: model) {
-            ConfettiRemoteImage(url: url) { Image(systemName: "gift") }
-        } else {
-            Image(systemName: "gift")
-        }
     }
 
     private func statusStrip(_ state: ClosetState) -> some View {

@@ -46,7 +46,7 @@ struct NativeGiftsView: View {
 
             ForEach(visibleGifts) { gift in
                 Button { selectedGift = gift.id } label: {
-                    GiftCatalogRow(gift: gift, recipients: gift.recipients(from: model.people), imageURL: giftImageURL(gift.imageUrl, model: model))
+                    GiftCatalogRow(gift: gift, recipients: gift.recipients(from: model.people), model: model)
                 }
                 .buttonStyle(.plain)
                 .giftListRow()
@@ -75,7 +75,7 @@ struct NativeGiftsView: View {
             if let gift = model.gifts.first(where: { $0.id == id }) { NativeGiftDetailView(model: model, gift: gift) }
         }
         .refreshable { await model.reload() }
-        .sheet(isPresented: $showAdd) { GiftEditor(model: model, gift: nil) }
+        .fullScreenCover(isPresented: $showAdd) { GiftSheet(model: model) }
     }
 
     private var header: some View {
@@ -180,6 +180,7 @@ struct NativeGiftsView: View {
 struct NativeGiftDetailView: View {
     let model: AppModel
     @State private var gift: Gift
+    @Environment(\.dismiss) private var dismiss
     @State private var editor: GiftEditMode?
     @State private var changingStatus = false
     @Environment(\.confettiTheme) private var theme
@@ -193,9 +194,13 @@ struct NativeGiftDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                GiftArtwork(url: giftImageURL(gift.imageUrl, model: model), status: gift.planningStatus, hero: true)
+                ConfettiCard {
+                    GiftPicture(model: model, gift: gift).frame(width: 190, height: 190)
+                        .frame(maxWidth: .infinity)
+                }
                 giftTitle
                 priceAndStatus
+                catalogDetails
                 progressRail
                 if let error = model.error { ErrorNotice(message: error) }
                 locationCard
@@ -221,7 +226,13 @@ struct NativeGiftDetailView: View {
         .navigationTitle("Gift details")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if let latest = try? await model.client.gift(id: gift.id) { gift = latest }
+            do {
+                gift = try await model.client.gift(id: gift.id)
+            } catch APIError.server(statusCode: 404, detail: _) {
+                hideGift()
+            } catch {
+                if (error as? APIError)?.isUnauthorized == true { model.handle(error) }
+            }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -230,9 +241,16 @@ struct NativeGiftDetailView: View {
                 }.accessibilityLabel("Edit gift")
             }
         }
-        .sheet(item: $editor) { mode in
-            GiftEditor(model: model, gift: gift, notesOnly: mode == .notes) { gift = $0 }
+        .fullScreenCover(item: $editor) { mode in
+            GiftSheet(model: model, gift: gift, notesOnly: mode == .notes,
+                      onSaved: { gift = $0 }, onHidden: hideGift)
         }
+    }
+
+    private func hideGift() {
+        model.gifts.removeAll { $0.id == gift.id }
+        editor = nil
+        dismiss()
     }
 
     private func holidayStatusLinks(_ holidays: [GiftStatusHoliday]) -> some View {
@@ -366,8 +384,19 @@ struct NativeGiftDetailView: View {
         .accessibilityLabel("Edit location notes")
     }
 
+    private var catalogDetails: some View {
+        ConfettiCard {
+            VStack(alignment: .leading, spacing: 10) {
+                LabeledContent("From", value: gift.stores.map(\.name).joined(separator: ", ").nonempty ?? "No store")
+                Divider()
+                LabeledContent("Brand", value: gift.brand?.name ?? "No brand")
+            }
+            .font(ConfettiFont.detail)
+        }
+    }
+
     private var purchaseDetails: some View {
-        let buyers = gift.giftPeople.filter { $0.role == "purchaser" }.map(\.personId)
+        let buyers = gift.purchaserId.map { [$0] } ?? gift.giftPeople.filter { $0.role == "purchaser" }.map(\.personId)
         let names = model.people.filter { buyers.contains($0.id) }.map(\.displayName)
         let purchase = gift.purchaseDate.map { $0.date.formatted(date: .abbreviated, time: .omitted) }
         return VStack(alignment: .leading, spacing: 4) {
@@ -482,11 +511,11 @@ struct NativeIdeasView: View {
         ConfettiCard {
             VStack(alignment: .leading, spacing: 8) {
                 if typeSize.isAccessibilitySize {
-                    GiftArtwork(url: giftImageURL(imageURL, model: model), status: .idea)
+                    GiftPicture(model: model, imageURL: imageURL, state: .idea).frame(width: 62, height: 66)
                     ideaText(name, summary: summary)
                 } else {
                     HStack(alignment: .top, spacing: 12) {
-                        GiftArtwork(url: giftImageURL(imageURL, model: model), status: .idea)
+                        GiftPicture(model: model, imageURL: imageURL, state: .idea).frame(width: 62, height: 66)
                         ideaText(name, summary: summary)
                     }
                 }
@@ -534,7 +563,7 @@ struct NativeIdeasView: View {
 private struct GiftCatalogRow: View {
     let gift: Gift
     let recipients: [String]
-    let imageURL: URL?
+    let model: AppModel
 
     var body: some View {
         let status = gift.planningStatus
@@ -543,7 +572,7 @@ private struct GiftCatalogRow: View {
             .joined(separator: " · ")
         ConfettiCard(padding: 12) {
             HStack(alignment: .top, spacing: 12) {
-                GiftArtwork(url: imageURL, status: status)
+                GiftPicture(model: model, gift: gift).frame(width: 62, height: 66)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(gift.name).font(ConfettiFont.subheading)
                     ViewThatFits(in: .horizontal) {
@@ -585,188 +614,6 @@ private struct GiftCatalogRow: View {
 
     private func statusPill(_ status: GiftStatus) -> some View {
         ConfettiStatusPill(title: status.title, tone: status.tone)
-    }
-}
-
-private struct GiftArtwork: View {
-    let url: URL?
-    let status: GiftStatus
-    var hero = false
-    @Environment(\.confettiTheme) private var theme
-
-    private var isWrapped: Bool { status == .purchased || status == .received }
-    private var fallback: some View {
-        ZStack {
-            hero || isWrapped ? theme.accentSoft : ConfettiColor.selected
-            if isWrapped && !hero {
-                Rectangle().fill(theme.accent).frame(width: 14)
-            }
-            Image(systemName: isWrapped ? "gift.fill" : "gift")
-                .font(.system(size: hero ? 66 : 24, weight: .medium))
-                .foregroundStyle(isWrapped && !hero ? ConfettiColor.onAccent : theme.accent)
-        }
-    }
-
-    var body: some View {
-        let image = SwiftUI.Group {
-            if let url {
-                ConfettiRemoteImage(url: url) { fallback }
-            } else {
-                fallback
-            }
-        }
-        SwiftUI.Group {
-            if hero {
-                Color.clear.frame(height: 160)
-                    .frame(maxWidth: .infinity)
-                    .overlay { image }
-            } else {
-                Color.clear.frame(width: 62, height: 66)
-                    .overlay { image }
-            }
-        }
-        .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: hero ? ConfettiRadius.xLarge : ConfettiRadius.medium))
-        .accessibilityHidden(true)
-    }
-}
-
-private struct GiftEditor: View {
-    let model: AppModel
-    let gift: Gift?
-    let notesOnly: Bool
-    let onSaved: (Gift) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.confettiTheme) private var theme
-    @State private var name: String
-    @State private var url: String
-    @State private var notes: String
-    @State private var priceText: String
-    @State private var recipients: Set<Int> = []
-    @State private var saving = false
-    @State private var saveError: String?
-
-    init(model: AppModel, gift: Gift?, notesOnly: Bool = false, onSaved: @escaping (Gift) -> Void = { _ in }) {
-        self.model = model
-        self.gift = gift
-        self.notesOnly = notesOnly
-        self.onSaved = onSaved
-        _name = State(initialValue: gift?.name ?? "")
-        _url = State(initialValue: gift?.url ?? "")
-        _notes = State(initialValue: gift?.notes ?? "")
-        _priceText = State(initialValue: gift?.price?.formatted(.number.grouping(.never)) ?? "")
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if !notesOnly {
-                    Section("Details") {
-                        TextField("Gift name", text: $name)
-                            .frame(minHeight: 44)
-                        TextField("Store link (optional)", text: $url)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                            .frame(minHeight: 44)
-                        TextField("Price (optional)", text: $priceText)
-                            .keyboardType(.decimalPad)
-                            .frame(minHeight: 44)
-                        if !validLink { Text("Enter an http:// or https:// store link.").font(ConfettiFont.caption) }
-                        if let priceMessage { Text(priceMessage).font(ConfettiFont.caption) }
-                    }
-                    if gift == nil && !model.people.isEmpty {
-                        Section("Recipients") {
-                            ForEach(model.people) { person in
-                                Toggle(person.displayName, isOn: Binding(
-                                    get: { recipients.contains(person.id) },
-                                    set: { included in
-                                        if included { recipients.insert(person.id) }
-                                        else { recipients.remove(person.id) }
-                                    }
-                                )).frame(minHeight: 44)
-                            }
-                        }
-                    }
-                }
-                Section("Where is it?") {
-                    TextField("Delivery or hiding-place notes", text: $notes, axis: .vertical)
-                        .lineLimit(3...8)
-                        .frame(minHeight: 44, alignment: .topLeading)
-                }
-                if let saveError { ErrorNotice(message: saveError) }
-                Section {
-                    Button(saving ? "Saving…" : "Save") { Task { await save() } }
-                        .buttonStyle(ConfettiButtonStyle(.primary, expands: true))
-                        .disabled(saving || !validDetails)
-                        .listRowBackground(Color.clear)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(theme.paper)
-            .navigationTitle(notesOnly ? "Location notes" : gift == nil ? "Add gift" : "Edit gift")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Text("Cancel").frame(minWidth: 44, minHeight: 44) }
-                        .disabled(saving)
-                }
-            }
-            .interactiveDismissDisabled(saving)
-        }
-    }
-
-    private var validLink: Bool { url == gift?.url || url.trimmed.isEmpty || storeURL(url.trimmed) != nil }
-
-    private var price: Decimal? {
-        let point = Locale.current.decimalSeparator ?? "."
-        let value = priceText.trimmed.replacingOccurrences(of: point, with: ".")
-        guard value.wholeMatch(of: /(?:[0-9]+(?:\.[0-9]{0,2})?|\.[0-9]{1,2})/) != nil else { return nil }
-        return Decimal(string: value, locale: Locale(identifier: "en_US_POSIX"))
-    }
-
-    private var priceMessage: String? {
-        if priceText.trimmed.isEmpty && gift?.price != nil { return "Enter a replacement price to change the existing amount." }
-        if !priceText.trimmed.isEmpty && price == nil { return "Enter a nonnegative amount with up to two decimal places." }
-        return nil
-    }
-
-    private var validDetails: Bool {
-        notesOnly || ((1...255).contains(name.trimmed.count) && validLink && priceMessage == nil)
-    }
-
-    private func save() async {
-        guard !saving && validDetails else { return }
-        saving = true
-        saveError = nil
-        defer { saving = false }
-        do {
-            let savedGift: Gift
-            if let gift {
-                let updatedNotes = notes.trimmed == (gift.notes ?? "") ? nil : notes.trimmed
-                let input = GiftUpdate(
-                    name: notesOnly || name == gift.name ? nil : name.trimmed,
-                    url: notesOnly || url == (gift.url ?? "") ? nil : url.trimmed,
-                    notes: updatedNotes,
-                    price: notesOnly || price == gift.price ? nil : price
-                )
-                savedGift = try await model.client.updateGift(id: gift.id, input)
-                model.recordGift(savedGift)
-            } else {
-                savedGift = try await model.client.createGift(GiftCreate(
-                    name: name.trimmed, url: url.trimmed.nonempty, notes: notes.trimmed.nonempty,
-                    price: price, personIds: recipients.sorted()
-                ))
-                model.recordGift(savedGift, created: true)
-            }
-            onSaved(savedGift)
-            dismiss()
-            await model.reload()
-        } catch {
-            if (error as? APIError)?.isUnauthorized == true { model.handle(error) }
-            else { saveError = error.localizedDescription }
-        }
     }
 }
 
@@ -850,7 +697,7 @@ private extension View {
     }
 }
 
-private extension AppModel {
+extension AppModel {
     func recordGift(_ gift: Gift, created: Bool = false) {
         if let index = gifts.firstIndex(where: { $0.id == gift.id }) { gifts[index] = gift }
         else if created { gifts.insert(gift, at: 0) }
@@ -870,7 +717,7 @@ private extension AppModel {
     }
 }
 
-private extension Gift {
+extension Gift {
     var statusManagedInHoliday: Bool {
         let holidays = statusHolidays ?? []
         return holidays.count > 1 || holidays.first?.closed == true
@@ -889,7 +736,7 @@ private extension Array where Element == String {
     }
 }
 
-private extension String {
+extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     var nonempty: String? { isEmpty ? nil : self }
 }
