@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from app.schemas.base import TimestampSchema
+from app.schemas.catalog import CatalogEntry
 
 if TYPE_CHECKING:
     from app.schemas.tag import TagResponse
@@ -138,6 +139,7 @@ class GiftCreate(BaseModel):
         default_factory=list,
         description="Additional related URLs",
     )
+    brand_id: int | None = Field(None, gt=0)
     store_ids: list[int] = Field(
         default_factory=list,
         description="Optional store IDs to link",
@@ -168,6 +170,7 @@ class GiftUpdate(BaseModel):
     sale_price: Decimal | None = Field(None, ge=0, decimal_places=2)
     purchase_date: date | None = None
     additional_urls: list[AdditionalUrl] | None = None
+    brand_id: int | None = Field(None, gt=0)
     store_ids: list[int] | None = None
     person_ids: list[int] | None = None
     from_santa: bool | None = None
@@ -237,6 +240,8 @@ class GiftResponse(TimestampSchema):
         default=False,
         description="Gift is marked as from Santa",
     )
+    brand_id: int | None = None
+    brand: CatalogEntry | None = None
     stores: list[StoreMinimal] = Field(
         default_factory=list,
         description="Stores where this gift is available",

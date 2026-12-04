@@ -28,6 +28,7 @@ FROM python:3.11-slim
 RUN apt-get update && apt-get install -y \
     postgresql-client \
     curl \
+    imagemagick \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user for security
@@ -43,7 +44,8 @@ COPY --from=builder /app/.venv /app/.venv
 COPY --chown=appuser:appuser . .
 
 # New named upload volumes inherit this ownership for the non-root API user.
-RUN mkdir -p /tmp/uploads && chown appuser:appuser /tmp/uploads
+RUN mkdir -p /tmp/uploads /var/lib/family-gifting/marks \
+    && chown appuser:appuser /tmp/uploads /var/lib/family-gifting/marks
 
 # Switch to non-root user
 USER appuser

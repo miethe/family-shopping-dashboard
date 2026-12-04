@@ -242,9 +242,10 @@ from app.api import budgets
 app.include_router(budgets.router, prefix=API_V1_PREFIX)
 
 # Store routes (CRUD + search for inline creation)
-from app.api import stores
+from app.api import catalog, stores
 
 app.include_router(stores.router, prefix=API_V1_PREFIX)
+app.include_router(catalog.router, prefix=API_V1_PREFIX)
 
 # Group routes (organizing persons into groups)
 from app.api import groups

@@ -4,11 +4,13 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.catalog import CatalogName
+
 
 class StoreBase(BaseModel):
     """Base store schema with shared fields."""
 
-    name: str = Field(..., min_length=1, max_length=255, description="Store name")
+    name: CatalogName
     url: str | None = Field(None, description="Optional URL to store website or product page")
 
 
@@ -21,7 +23,7 @@ class StoreCreate(StoreBase):
 class StoreUpdate(BaseModel):
     """Schema for updating an existing store (all fields optional for partial updates)."""
 
-    name: str | None = Field(None, min_length=1, max_length=255, description="Store name")
+    name: CatalogName | None = None
     url: str | None = Field(None, description="Optional URL to store website or product page")
 
 
@@ -29,6 +31,8 @@ class StoreResponse(StoreBase):
     """Schema for store responses including database fields."""
 
     id: int
+    domain: str | None = None
+    mark_url: str | None = None
     created_at: datetime
     updated_at: datetime
 

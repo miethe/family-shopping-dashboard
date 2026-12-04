@@ -41,6 +41,8 @@ class PlacementUpdate(BaseSchema):
 
 
 class CaptureCreate(BaseSchema):
+    brand_id: int | None = Field(None, gt=0)
+    store_ids: list[int] = Field(default_factory=list)
     name: str = Field(min_length=1, max_length=255)
     url: HttpUrl | None = None
     price: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)

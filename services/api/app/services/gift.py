@@ -24,6 +24,7 @@ from app.schemas.gift import (
     MarkPurchasedRequest,
     StoreMinimal,
 )
+from app.services.catalog import catalog_entry
 
 
 class GiftService:
@@ -90,9 +91,11 @@ class GiftService:
         """
         additional_urls = [url.model_dump() for url in data.additional_urls]
 
+        await self.repo.require_catalog(data.brand_id, data.store_ids)
         gift = await self.repo.create(
             {
                 "name": data.name,
+                "brand_id": data.brand_id,
                 "url": data.url,
                 "price": data.price,
                 "image_url": data.image_url,
@@ -104,14 +107,16 @@ class GiftService:
                 "sale_price": data.sale_price,
                 "purchase_date": data.purchase_date,
                 "additional_urls": additional_urls,
-            }
+            },
+            commit=False,
         )
 
         # Handle relationships
         if data.person_ids:
-            await self.repo.set_people(gift.id, data.person_ids)
+            await self.repo.set_people(gift.id, data.person_ids, commit=False)
         if data.store_ids:
             await self.repo.set_stores(gift.id, data.store_ids)
+        await self.repo.commit()
 
         gift_with_relations = (
             await self.repo.get_with_relations(gift.id, write_receipt=True) or gift
@@ -340,12 +345,19 @@ class GiftService:
             Returns None if gift not found.
         """
         # Check gift exists
-        existing_gift = await self.repo.get(gift_id)
+        existing_gift = (
+            await self.repo.lock_for_update(gift_id)
+            if data.store_ids is not None
+            else await self.repo.get(gift_id)
+        )
         if existing_gift is None:
             return None
 
         # Build update dict (only non-None fields)
         update_data = {}
+        await self.repo.require_catalog(data.brand_id, data.store_ids)
+        if "brand_id" in data.model_fields_set:
+            update_data["brand_id"] = data.brand_id
         if data.name is not None:
             update_data["name"] = data.name
         if data.url is not None:
@@ -376,7 +388,7 @@ class GiftService:
             update_data["status"] = data.status
         # Update gift if there are changes
         if update_data:
-            updated_gift = await self.repo.update(gift_id, update_data)
+            updated_gift = await self.repo.update(gift_id, update_data, commit=False)
             if updated_gift is None:
                 # Should not happen since we checked existence, but handle gracefully
                 return None
@@ -386,10 +398,11 @@ class GiftService:
 
         # Refresh linked people and stores when provided
         if data.person_ids is not None:
-            await self.repo.set_people(gift_id, data.person_ids)
+            await self.repo.set_people(gift_id, data.person_ids, commit=False)
         if data.store_ids is not None:
             await self.repo.set_stores(gift_id, data.store_ids)
 
+        await self.repo.commit()
         refreshed = await self.repo.get_with_relations(gift_id, write_receipt=True)
         return (await self._responses([refreshed or gift]))[0]
 
@@ -822,6 +835,8 @@ class GiftService:
             purchase_date=getattr(gift, "purchase_date", None),
             additional_urls=normalized_urls,
             extra_data=extra_data,
+            brand_id=gift.brand_id,
+            brand=catalog_entry(gift.brand) if gift.brand is not None else None,
             stores=[
                 StoreMinimal(id=store.id, name=store.name, url=store.url)
                 for store in stores

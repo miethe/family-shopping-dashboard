@@ -47,6 +47,10 @@ export class ApiClient {
     this.baseUrl = baseUrl;
   }
 
+  urlFor(path: string): string {
+    return `${this.baseUrl}${path}`;
+  }
+
   /**
    * Make an HTTP request to the API
    */
@@ -56,7 +60,7 @@ export class ApiClient {
     options: RequestOptions = {}
   ): Promise<T> {
     // Construct URL by concatenating base + path (new URL() doesn't work with base path segments)
-    const fullPath = `${this.baseUrl}${path}`;
+    const fullPath = this.urlFor(path);
     const url = new URL(
       fullPath,
       typeof window === 'undefined' ? undefined : window.location.origin

@@ -4,6 +4,7 @@ from app.models.activity import ActivityLog
 from app.models.apple_challenge import AppleChallenge
 from app.models.base import BaseModel, TimestampMixin
 from app.models.auth_session import AuthSession
+from app.models.brand import Brand
 from app.models.comment import Comment, CommentParentType
 from app.models.entity_budget import EntityBudget
 from app.models.field_option import FieldOption
@@ -36,6 +37,7 @@ __all__ = [
     "List",
     "Gift",
     "Store",
+    "Brand",
     "Group",
     # Junction/dependent entities
     "ListItem",

@@ -95,7 +95,7 @@ def test_pending_apple_link_migration_round_trip(
             )
             conn.exec_driver_sql("INSERT INTO users VALUES (1, 'existing-subject')")
         command.stamp(config, "cf04_family_record")
-        command.upgrade(config, "head")
+        command.upgrade(config, "cf05_apple_linking")
         with engine.begin() as conn:
             assert "pending_apple_links" in sa.inspect(conn).get_table_names()
             assert conn.exec_driver_sql(

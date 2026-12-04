@@ -78,6 +78,8 @@ export interface YearBudget extends Totals {
   events: EventBudget[];
 }
 export interface Capture {
+  store_ids?: number[];
+  brand_id?: number | null;
   name: string;
   url?: string;
   price?: string;

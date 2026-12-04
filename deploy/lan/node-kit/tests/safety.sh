@@ -24,12 +24,12 @@ for bad in '-bad' 'A' 'bad_name' 'abcdefghijklmnopqrstuvwxyz01234567890123456'; 
   [ ! -s "$PODMAN_LOG" ]
 done; ok
 conf="$HOME/.config/family-gifting"; mkdir -p "$conf"
-[ "$("$kit" flags)" = 'FAMILY_RECORD_INTERESTS_ENABLED=false' ]; ok
+[ "$("$kit" flags)" = $'FAMILY_RECORD_INTERESTS_ENABLED=false\nCATALOG_MARKS_ENABLED=false' ]; ok
 printf 'FAMILY_RECORD_INTERESTS_ENABLED=true\n' > "$conf/env"
-[ "$("$kit" flags)" = 'FAMILY_RECORD_INTERESTS_ENABLED=true' ]; ok
+[ "$("$kit" flags)" = $'FAMILY_RECORD_INTERESTS_ENABLED=true\nCATALOG_MARKS_ENABLED=false' ]; ok
 printf 'FAMILY_RECORD_INTERESTS_ENABLED=false\n' > "$conf/flags.env"
-[ "$("$kit" flags)" = 'FAMILY_RECORD_INTERESTS_ENABLED=false' ]; ok
-for line in 'OTHER=true' 'FAMILY_RECORD_INTERESTS_ENABLED=yes' 'echo bad'; do
+[ "$("$kit" flags)" = $'FAMILY_RECORD_INTERESTS_ENABLED=false\nCATALOG_MARKS_ENABLED=false' ]; ok
+for line in 'OTHER=true' 'FAMILY_RECORD_INTERESTS_ENABLED=yes' 'CATALOG_MARKS_ENABLED=yes' 'echo bad'; do
   printf '%s\n' "$line" > "$conf/flags.env"
   if "$kit" flags >"$tmp/out" 2>&1; then exit 1; else [ "$?" -eq 2 ]; fi
   [ "$(wc -l < "$tmp/out" | tr -d ' ')" = 1 ]
@@ -40,11 +40,16 @@ cat > "$tmp/bin/mv" <<'STUB'
 #!/usr/bin/env bash
 [ "$(cat "$3")" = 'FAMILY_RECORD_INTERESTS_ENABLED=false' ] || exit 1
 [ "$(cat "$2")" = 'FAMILY_RECORD_INTERESTS_ENABLED=true' ] || exit 1
-[ "$(stat -f %Lp "$2" 2>/dev/null || stat -c %a "$2")" = 644 ] || exit 1
+[ "$(stat -c %a "$2" 2>/dev/null || stat -f %Lp "$2")" = 644 ] || exit 1
 exec /bin/mv "$@"
 STUB
 chmod +x "$tmp/bin/mv"
 : > "$PODMAN_LOG"
 "$kit" flag set FAMILY_RECORD_INTERESTS_ENABLED true
 [ "$(cat "$conf/flags.env")" = 'FAMILY_RECORD_INTERESTS_ENABLED=true' ]; [ ! -s "$PODMAN_LOG" ]; ok
+rm "$tmp/bin/mv"
+"$kit" flag set CATALOG_MARKS_ENABLED true
+[ "$("$kit" flags)" = $'FAMILY_RECORD_INTERESTS_ENABLED=true\nCATALOG_MARKS_ENABLED=true' ]; ok
+"$kit" flag set FAMILY_RECORD_INTERESTS_ENABLED false
+[ "$("$kit" flags)" = $'FAMILY_RECORD_INTERESTS_ENABLED=false\nCATALOG_MARKS_ENABLED=true' ]; ok
 printf 'safety tests passed: %s cases\n' "$count"

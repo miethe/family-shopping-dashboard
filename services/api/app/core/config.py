@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     APPLE_HOUSEHOLD_EMAILS: str = ""
     HOUSEHOLD_EMAILS: str = ""
     FAMILY_RECORD_INTERESTS_ENABLED: bool = False
+    CATALOG_MARKS_ENABLED: bool = False
+    CATALOG_MARKS_DIR: str = "/var/lib/family-gifting/marks"
 
     @property
     def apple_household_emails(self) -> frozenset[str]:

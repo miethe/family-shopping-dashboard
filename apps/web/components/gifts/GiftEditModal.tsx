@@ -25,6 +25,8 @@ import { Select } from '@/components/ui/select';
 import { StatusSelector } from '@/components/ui/status-selector';
 import { ImagePicker } from '@/components/ui/image-picker';
 import { UrlListInput } from '@/components/common/UrlListInput';
+import { CatalogPicker } from '@/components/gifts/CatalogPicker';
+import { useBrandGuess } from '@/hooks/useCatalog';
 import { StoreMultiSelect } from '@/components/gifts/StoreMultiSelect';
 import { PeopleMultiSelect } from '@/components/common/PeopleMultiSelect';
 import { useToast } from '@/components/ui/use-toast';
@@ -61,6 +63,9 @@ export function GiftEditModal({
   const [salePrice, setSalePrice] = useState(gift.sale_price?.toString() || '');
   const [purchaseDate, setPurchaseDate] = useState(gift.purchase_date || '');
   const [additionalUrls, setAdditionalUrls] = useState(gift.additional_urls || []);
+  const [brandChoice, setBrandChoice] = useState<number | null | undefined>(gift.brand_id ?? null);
+  const guessedBrand = useBrandGuess(name);
+  const brandId = brandChoice === undefined ? guessedBrand?.id : brandChoice;
   const [storeIds, setStoreIds] = useState(gift.stores?.map(s => s.id) || []);
   const [personIds, setPersonIds] = useState(gift.person_ids || []);
 
@@ -134,6 +139,7 @@ export function GiftEditModal({
       sale_price: salePrice ? parseFloat(salePrice) : undefined,
       purchase_date: purchaseDate || undefined,
       additional_urls: additionalUrls,
+      brand_id: brandId,
       store_ids: storeIds,
       person_ids: personIds,
     };
@@ -366,12 +372,13 @@ export function GiftEditModal({
 
         {/* Stores Multi-Select */}
         <StoreMultiSelect
-          label="Stores"
           value={storeIds}
           onChange={setStoreIds}
           stores={gift.stores}
-          helperText="Select stores where this gift can be purchased"
         />
+        <CatalogPicker kind="brand" value={brandId ?? null} guessed={guessedBrand}
+          initial={gift.brand ? [gift.brand] : undefined}
+          onChange={setBrandChoice} />
 
         {/* Divider */}
         <div className="border-t-2 border-border-light my-6" />

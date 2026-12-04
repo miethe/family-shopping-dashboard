@@ -19,10 +19,12 @@ dependencies = [
     "httpx>=0.27.0",
     "beautifulsoup4>=4.12.0",
     "python-multipart>=0.0.9",
+    "pillow",
 ]
 
 [project.scripts]
 pending-apple-link = "app.pending_apple_link:main"
+import-mark = "app.import_mark:main"
 
 
 [project.optional-dependencies]

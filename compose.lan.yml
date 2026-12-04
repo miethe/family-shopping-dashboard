@@ -30,6 +30,8 @@ services:
       # Relative URLs stay on the same gateway as the web app.
       PUBLIC_API_URL: ''
       UPLOAD_DIR: /tmp/uploads
+      CATALOG_MARKS_ENABLED: ${CATALOG_MARKS_ENABLED:-false}
+      CATALOG_MARKS_DIR: /tmp/uploads/catalog-marks
     # Declared here as well as in the Dockerfile: podman builds OCI images,
     # which silently drop Dockerfile HEALTHCHECK, so depends_on would never gate.
     healthcheck:

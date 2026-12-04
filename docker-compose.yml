@@ -50,6 +50,8 @@ services:
       # Uploads - public URL for image serving (uses external port)
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8030}
 
+      CATALOG_MARKS_ENABLED: ${CATALOG_MARKS_ENABLED:-false}
+
       # Python
       PYTHONUNBUFFERED: 1
     # ports: external:internal (sourced from .env)
@@ -57,6 +59,7 @@ services:
       - "${API_EXTERNAL_PORT:-8030}:8000"
     volumes:
       - ./uploads:/tmp/uploads
+      - catalog-marks:/var/lib/family-gifting/marks
     depends_on:
       postgres:
         condition: service_healthy
@@ -88,3 +91,6 @@ services:
 networks:
   gifting-network:
     driver: bridge
+
+volumes:
+  catalog-marks:

@@ -20,6 +20,7 @@ from app.models.occurrence import (
 )
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
+from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
 from app.repositories.placement_status import (
     STANDALONE_STATUS,
     STATUS_BY_PHASE,
@@ -384,11 +385,18 @@ class GiftingRepository:
             await self.require(Person, data.person_id)
         if data.occurrence_id is not None:
             await self.require(Occurrence, data.occurrence_id)
+        await require_brand(self.session, data.brand_id)
+        await require_stores(self.session, data.store_ids)
         gift = Gift(
-            name=data.name.strip(), url=str(data.url) if data.url else None, price=data.price
+            name=data.name.strip(),
+            url=str(data.url) if data.url else None,
+            price=data.price,
+            brand_id=data.brand_id,
         )
         self.session.add(gift)
         await self.session.flush()
+        if data.store_ids:
+            await replace_gift_stores(self.session, gift.id, data.store_ids)
         if data.person_id is not None:
             self.session.add(
                 GiftPerson(gift_id=gift.id, person_id=data.person_id, role=GiftPersonRole.RECIPIENT)
