@@ -103,44 +103,19 @@
   justify-self: center;
   border-radius: 12px;
 }
-.photo { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
-.art:not([data-photo="true"])[data-state="bought"], .art:not([data-photo="true"])[data-state="to_buy"] {
-  border: 3px solid rgb(var(--white));
-  box-shadow: 0 0 0 1px rgb(var(--line));
-  background: rgb(var(--recipient));
-}
-.art:not([data-photo="true"])[data-state="to_buy"] > .photo { opacity: .46; }
-.bulb {
-  display: grid;
-  place-items: center;
-  width: 90%;
-  aspect-ratio: 1;
-  border: 2px dashed rgb(var(--purple) / .55);
-  border-radius: 12px;
-  color: rgb(var(--purple));
-  background: rgb(var(--lavender));
-}
-.parcel {
-  display: grid;
-  place-items: center;
-  width: 88%;
-  aspect-ratio: 1.15;
-  border: 1px solid rgb(var(--ink) / .45);
-  border-radius: 9px;
-  background: repeating-linear-gradient(45deg, transparent 0 9px, rgb(var(--white) / .48) 9px 12px), rgb(var(--recipient));
-}
-.parcel > span:first-child { font-size: clamp(22px, 5vw, 36px); }
-.tag, .cart {
+.cart {
   position: absolute;
+  right: -5px;
+  bottom: -2px;
   display: grid;
   place-items: center;
+  padding: 3px;
   border: 1px solid rgb(var(--ink) / .25);
   border-radius: 5px;
-  background: rgb(var(--paper));
+  background: rgb(var(--selected));
+  color: rgb(var(--ochre));
 }
-.tag { right: 4%; bottom: 15%; width: 28%; aspect-ratio: 1.35; transform: rotate(12deg); }
-.tag > span, .cart > span { font-size: 14px; }
-.cart { right: -5px; bottom: -2px; padding: 3px; background: rgb(var(--selected)); color: rgb(var(--ochre)); }
+.cart > span { font-size: 14px; }
 .gridCard, .detail {
   display: grid;
   gap: 6px;
@@ -177,9 +152,6 @@
 .detailHeader button { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
 .detail > p { font-size: .875rem; color: rgb(var(--muted)); }
 .detailContent { display: grid; gap: 8px; }
-.detailContent .parcel, .detailContent .bulb { width: 45%; max-width: 140px; }
-.detailContent .tag { position: absolute; right: 4px; width: 25%; }
-.detailContent .parcel { position: relative; }
 .dialog { width: min(94%, 32rem); }
 .dialog h2 { padding-right: 36px; }
 @media (min-width: 1280px) {

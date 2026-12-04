@@ -39,8 +39,6 @@
 .kid .person :global(.sticker-avatar) > span { background: rgb(var(--sticker)); }
 .thumbs { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 3px; }
 .thumb { position: relative; display: grid; place-items: center; width: 29px; height: 29px; border-radius: 9px; background: var(--soft); overflow: hidden; }
-.thumb img { object-fit: cover; }
-.thumb[data-state="idea"] { border: 1px dashed var(--tone); color: var(--tone); }
 .kidMeters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-left: 36px; margin-top: 4px; }
 .metricLine { display: flex; align-items: center; flex-wrap: wrap; min-height: 1.35em; gap: 1px 5px; font-size: .86rem; }
 .metricLine .bar { flex: 1 1 32px; }

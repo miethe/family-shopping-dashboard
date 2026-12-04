@@ -16,6 +16,7 @@ from app.schemas.list_item import (
     ListItemWithGift,
 )
 from app.schemas.ws import WSEvent
+from app.services.catalog import catalog_entry
 from app.services.ws_manager import manager
 
 # Valid status transitions - allows flexible Kanban drag-and-drop
@@ -262,6 +263,8 @@ class ListItemService:
                     name=item.gift.name,
                     price=item.gift.price,
                     image_url=item.gift.image_url,
+                    status=item.gift.status,
+                    brand=catalog_entry(item.gift.brand) if item.gift.brand is not None else None,
                 ),
             )
             for item in list_items

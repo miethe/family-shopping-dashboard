@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import Image from '@/components/common/MediaImage';
+import { GiftImage } from '@/components/common/GiftImage';
 import { Button } from '@/components/ui/button';
 import { Gift as GiftIcon, Plus } from '@/components/ui/icons';
 import { useGiftsByPerson } from '@/hooks/useGifts';
@@ -175,20 +175,8 @@ function MiniGiftCard({ gift, onClick, isPurchased = false }: MiniGiftCardProps)
       <div className="space-y-2">
         {/* Image */}
         <div className="aspect-square rounded-md overflow-hidden bg-warm-100">
-          {gift.image_url ? (
-            <Image
-              src={gift.image_url}
-              alt={gift.name}
-              width={96}
-              height={96}
-              className="w-full h-full object-cover"
-              sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, 25vw"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <GiftIcon className="w-6 h-6 text-warm-300" />
-            </div>
-          )}
+          <GiftImage src={gift.image_url} alt={gift.name} brand={gift.brand} status={gift.status}
+            sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, 25vw" />
         </div>
 
         {/* Name */}

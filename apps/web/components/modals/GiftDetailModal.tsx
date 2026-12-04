@@ -17,7 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ExternalLink, Gift as GiftIcon, DollarSign, Calendar, User, Tag, Edit, Trash2, Heart, Lightbulb, CheckSquare, ShoppingBag, Plus, CalendarCheck, Store, Pencil, X, Package, ChevronRight } from "@/components/ui/icons";
+import { ExternalLink, DollarSign, Calendar, User, Tag, Edit, Trash2, Heart, Lightbulb, CheckSquare, ShoppingBag, Plus, CalendarCheck, Store, Pencil, X, Package, ChevronRight } from "@/components/ui/icons";
 import { formatDate } from "@/lib/date-utils";
 import { formatPrice } from "@/lib/utils";
 import { giftApi } from "@/lib/api/endpoints";
@@ -28,7 +28,7 @@ import type { Gift, GiftPriority, Person } from "@/types";
 import type { GiftStatus } from "@/components/ui/status-pill";
 import { StatusPill } from "@/components/ui/status-pill";
 import { cn } from "@/lib/utils";
-import Image from "@/components/common/MediaImage";
+import { GiftImage } from "@/components/common/GiftImage";
 import { ListDetailModal } from "./ListDetailModal";
 import { LinkGiftToListsModal } from "../gifts/LinkGiftToListsModal";
 import { PeopleMultiSelect } from "@/components/common/PeopleMultiSelect";
@@ -376,63 +376,51 @@ export function GiftDetailModal({
                     "flex items-center justify-center"
                   )}
                 >
-                  {gift.image_url ? (
-                    <>
-                      <Image
-                        src={gift.image_url}
-                        alt={gift.name}
-                        fill
-                        className="object-cover"
-                        sizes="(max-width: 768px) 100vw, 50vw"
-                      />
-                      {/* Price & Status Overlay */}
-                      <div className="absolute bottom-0 left-0 right-0 bg-black/60 backdrop-blur-sm p-3 rounded-b-2xl">
-                        <div className="flex flex-col gap-2">
-                          {/* Price Row */}
-                          {(hasPrice || hasSalePrice) && (
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                {hasSalePrice && (
-                                  <span className="text-white font-bold text-lg">
-                                    {salePriceDisplay}
-                                  </span>
-                                )}
-                                {hasPrice && hasSalePrice && (
-                                  <span className="text-white/70 line-through text-sm">
-                                    {priceDisplay}
-                                  </span>
-                                )}
-                                {hasPrice && !hasSalePrice && (
-                                  <span className="text-white font-bold text-lg">
-                                    {priceDisplay}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                          {/* Quantity & Status Row */}
-                          <div className="flex items-center justify-between gap-2">
+                  <GiftImage src={gift.image_url} alt={gift.name} brand={gift.brand}
+                    status={gift.status} sizes="(max-width: 768px) 100vw, 50vw" />
+                  {/* Price & Status Overlay */}
+                  {gift.image_url && (
+                    <div className="absolute bottom-0 left-0 right-0 bg-black/60 backdrop-blur-sm p-3 rounded-b-2xl">
+                      <div className="flex flex-col gap-2">
+                        {/* Price Row */}
+                        {(hasPrice || hasSalePrice) && (
+                          <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
-                              {gift.quantity && (
-                                <span className="text-white text-sm font-medium">
-                                  Qty: {gift.quantity}
+                              {hasSalePrice && (
+                                <span className="text-white font-bold text-lg">
+                                  {salePriceDisplay}
+                                </span>
+                              )}
+                              {hasPrice && hasSalePrice && (
+                                <span className="text-white/70 line-through text-sm">
+                                  {priceDisplay}
+                                </span>
+                              )}
+                              {hasPrice && !hasSalePrice && (
+                                <span className="text-white font-bold text-lg">
+                                  {priceDisplay}
                                 </span>
                               )}
                             </div>
-                            {giftStatus && (
-                              <StatusPill
-                                status={giftStatus as GiftStatus}
-                                size="sm"
-                              />
+                          </div>
+                        )}
+                        {/* Quantity & Status Row */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            {gift.quantity && (
+                              <span className="text-white text-sm font-medium">
+                                Qty: {gift.quantity}
+                              </span>
                             )}
                           </div>
+                          {giftStatus && (
+                            <StatusPill
+                              status={giftStatus as GiftStatus}
+                              size="sm"
+                            />
+                          )}
                         </div>
                       </div>
-                    </>
-                  ) : (
-                    <div className="flex flex-col items-center text-purple-300">
-                      <GiftIcon className="h-24 w-24 mb-2" />
-                      <p className="text-sm text-purple-400">No image available</p>
                     </div>
                   )}
                 </div>

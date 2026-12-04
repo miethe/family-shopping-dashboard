@@ -94,9 +94,9 @@ function GiftThumb({ gift }: { gift: ClosetGift }) {
   const label = `${gift.name}${gift.quantity > 1 ? ` × ${gift.quantity}` : ""} · ${giftStates[gift.state]}`;
   return (
     <li className={styles.thumb} title={label} data-state={gift.state}>
-      {gift.image_url
-        ? <GiftImage src={gift.image_url} alt={label} fill sizes="28px" />
-        : <Icon name={gift.state === "idea" ? "lightbulb" : "card_giftcard"} size="sm" aria-label={label} />}
+      <span className="contents" role="img" aria-label={label}>
+        <GiftImage src={gift.image_url} alt="" brand={gift.brand} status={gift.state} sizes="28px" />
+      </span>
     </li>
   );
 }

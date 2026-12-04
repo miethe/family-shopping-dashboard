@@ -8,7 +8,7 @@
 
 'use client';
 
-import Image from '@/components/common/MediaImage';
+import { GiftImage } from '@/components/common/GiftImage';
 import { Badge } from '@/components/ui/badge';
 import { GiftIcon } from '@/components/layout/icons';
 import { GiftTitleLink } from '@/components/common/GiftTitleLink';
@@ -36,21 +36,9 @@ export function ListItemRow({ item, onStatusChange }: ListItemRowProps) {
     <>
       <li className="p-4 flex items-center gap-4 min-h-[88px] hover:bg-gray-50 transition-colors">
         {/* Gift Image or Placeholder */}
-        {item.gift?.image_url ? (
-          <div className="relative w-12 h-12 flex-shrink-0">
-            <Image
-              src={item.gift.image_url}
-              alt={item.gift.name}
-              fill
-              className="object-cover rounded"
-              sizes="48px"
-            />
-          </div>
-        ) : (
-          <div className="w-12 h-12 bg-gray-100 rounded flex items-center justify-center flex-shrink-0">
-            <GiftIcon className="w-6 h-6 text-gray-400" />
-          </div>
-        )}
+        <GiftImage src={item.gift?.image_url} alt={item.gift?.name ?? "Gift"}
+          brand={item.gift?.brand} status={item.gift?.status ?? item.status}
+          sizes="48px" className="!w-12 !h-12 shrink-0 rounded" />
 
         {/* Gift Info */}
         <div className="flex-1 min-w-0">

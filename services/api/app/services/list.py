@@ -8,6 +8,7 @@ from app.repositories.list import ListRepository
 from app.schemas.gift import GiftSummary
 from app.schemas.list import ListCreate, ListResponse, ListUpdate, ListWithItems
 from app.schemas.list_item import ListItemWithGift
+from app.services.catalog import catalog_entry
 
 
 class ListService:
@@ -402,6 +403,8 @@ class ListService:
                         name=list_item.gift.name,
                         price=list_item.gift.price,
                         image_url=list_item.gift.image_url,
+                        status=list_item.gift.status,
+                        brand=catalog_entry(list_item.gift.brand) if list_item.gift.brand is not None else None,
                     ),
                 )
             )

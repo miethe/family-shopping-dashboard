@@ -3,7 +3,6 @@
 import { useCallback, useId, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { GiftImage } from '@/components/common/GiftImage';
-import { GiftIcon } from '@/components/layout/icons';
 import { Input } from '@/components/ui/input';
 import { ImagePicker } from '@/components/ui/image-picker';
 import { StickerAvatar } from '@/components/ui/sticker-avatar';
@@ -12,6 +11,7 @@ import { usePersonBindings } from '@/hooks/usePersonBindings';
 import { useOccurrences } from '@/hooks/useGifting';
 import { dateLabel } from '@/components/gifting/shared';
 import { formatPrice } from '@/lib/utils';
+import type { ClosetState } from '@/lib/api/gifting';
 import type { CatalogEntry, Gift, GiftStatus } from '@/types';
 import { CatalogPicker } from './CatalogPicker';
 import { GiftStatusHolidays, statusManagedInHoliday } from './GiftStatusHolidays';
@@ -153,16 +153,15 @@ export function GiftSheet({
   );
 }
 
-export function GiftLook({ name, imageUrl, brand, status, wrapped }: {
-  name: string; imageUrl?: string | null; brand?: CatalogEntry | null; status: GiftStatus; wrapped?: boolean;
+export function GiftLook({ name, imageUrl, brand, status }: {
+  name: string;
+  imageUrl?: string | null;
+  brand?: CatalogEntry | null;
+  status: GiftStatus | ClosetState;
 }) {
-  const showBrand = brand && (status === 'selected' || status === 'purchased');
   return (
-    <div className={styles.look} data-look={wrapped ? 'wrapped' : imageUrl ? 'photo' : showBrand ? 'brand' : status === 'idea' ? 'idea' : 'plain'}>
-      {imageUrl ? <GiftImage key={imageUrl} src={imageUrl} alt={name} fill sizes="260px"
-        className="object-contain" fallbackClassName="absolute inset-0 flex items-center justify-center" />
-        : showBrand ? <strong>{brand.name}</strong> : <GiftIcon className="w-1/3 h-1/3" />}
-    </div>
+    <GiftImage src={imageUrl} alt={name} brand={brand} status={status}
+      sizes="240px" className={styles.look} imageClassName={styles.lookPhoto} />
   );
 }
 

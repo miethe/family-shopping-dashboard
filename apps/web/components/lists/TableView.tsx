@@ -12,7 +12,7 @@
 
 'use client';
 
-import Image from '@/components/common/MediaImage';
+import { GiftImage } from '@/components/common/GiftImage';
 import { Icon, IconNames } from '@/components/ui/icon';
 import { GiftTitleLink } from '@/components/common/GiftTitleLink';
 import { cn } from '@/lib/utils';
@@ -122,24 +122,8 @@ export function TableView({ items, onItemClick }: TableViewProps) {
                 <td className="px-6 py-4">
                   <div className="flex items-center gap-4">
                     <div className="w-12 h-12 rounded-lg bg-slate-100 dark:bg-slate-700 flex-shrink-0 overflow-hidden">
-                      {item.gift.image_url ? (
-                        <Image
-                          src={item.gift.image_url}
-                          alt={item.gift.name}
-                          width={48}
-                          height={48}
-                          className="w-full h-full object-cover"
-                          unoptimized
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                          <Icon
-                            name={IconNames.gift}
-                            size="md"
-                            className="text-slate-400"
-                          />
-                        </div>
-                      )}
+                      <GiftImage src={item.gift.image_url} alt={item.gift.name}
+                        brand={item.gift.brand} status={item.gift.status ?? item.status} sizes="48px" />
                     </div>
                     <div>
                       <p className="font-bold text-slate-900 dark:text-white">

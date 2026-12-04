@@ -9,6 +9,7 @@ from sqlalchemy import select, true
 
 from app.core.config import settings
 from app.models.activity import ActivityLog
+from app.models.brand import Brand
 from app.models.comment import Comment
 from app.models.entity_budget import EntityBudget
 from app.models.gift import Gift, GiftStatus
@@ -293,7 +294,7 @@ async def test_claim_uniqueness_unbound_multi_recipient_and_undo(
 
 @pytest.mark.asyncio
 async def test_closet_snapshot_ignores_surprises_and_their_implicit_envelopes(
-    client, async_session, auth_service, auth_headers, test_occasion, test_person
+    client, async_session, auth_service, auth_headers, test_occasion, test_person, monkeypatch
 ):
     buyer = User(email="closet-buyer@example.test", password_hash="unused")
     child = Person(display_name="Synthetic child", birthdate=date(2017, 3, 1))
@@ -301,6 +302,9 @@ async def test_closet_snapshot_ignores_surprises_and_their_implicit_envelopes(
     other = Person(display_name="Synthetic additional recipient")
     occurrence = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 25))
     visible = Gift(name="Visible puzzle", image_url=IMAGE, status=GiftStatus.SELECTED)
+    mark_ref = "a" * 64 + ".png"
+    visible.brand = Brand(name="Sample Workshop", name_key="sample workshop", mark_ref=mark_ref)
+    monkeypatch.setattr(settings, "CATALOG_MARKS_ENABLED", True)
     async_session.add_all([buyer, child, buyer_person, other, occurrence, visible])
     await async_session.flush()
     child_envelope = RecipientEnvelope(
@@ -330,6 +334,12 @@ async def test_closet_snapshot_ignores_surprises_and_their_implicit_envelopes(
             "state": "to_buy",
             "name": visible.name,
             "image_url": IMAGE,
+            "brand": {
+                "id": visible.brand_id,
+                "name": "Sample Workshop",
+                "domain": None,
+                "mark_url": f"/catalog-marks/{mark_ref}",
+            },
             "url": None,
             "price": "11.50",
             "quantity": 2,
@@ -369,6 +379,11 @@ async def test_closet_snapshot_ignores_surprises_and_their_implicit_envelopes(
     await async_session.commit()
 
     assert await get_json(client, path, auth_headers) == before
+    monkeypatch.setattr(settings, "CATALOG_MARKS_ENABLED", False)
+    without_marks = await get_json(client, path, auth_headers)
+    assert without_marks["shelves"][0]["gifts"][0]["brand"] == {
+        **before["shelves"][0]["gifts"][0]["brand"], "mark_url": None,
+    }
     buyer_view = await get_json(client, path, buyer_headers)
     assert any(
         gift["name"] == TITLE and gift["state"] == "wrapped"

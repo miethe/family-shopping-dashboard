@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.gift import Gift
+from app.models.brand import Brand
+from app.models.gift import Gift, GiftStatus
 from app.models.list_item import ListItem, ListItemStatus
 from app.repositories.list_item import ListItemRepository
 from app.schemas.list_item import ListItemCreate, ListItemResponse, ListItemUpdate
@@ -122,11 +123,14 @@ class TestListItemService:
         mock_items = [
             _item(
                 id=1, gift_id=1, list_id=5, status=ListItemStatus.idea,
-                gift=Gift(id=1, name="Gift 1"),
+                gift=Gift(id=1, name="Gift 1", status=GiftStatus.IDEA),
             ),
             _item(
                 id=2, gift_id=2, list_id=5, status=ListItemStatus.selected,
-                gift=Gift(id=2, name="Gift 2"),
+                gift=Gift(
+                    id=2, name="Gift 2", status=GiftStatus.SELECTED,
+                    brand=Brand(id=1, name="Sample Workshop", name_key="sample workshop"),
+                ),
             ),
         ]
         mock_list_item_repo.get_by_list.return_value = mock_items
@@ -138,6 +142,8 @@ class TestListItemService:
         assert len(result) == 2
         assert result[0].list_id == 5
         assert result[1].list_id == 5
+        assert result[1].gift.status == GiftStatus.SELECTED
+        assert result[1].gift.brand.name == "Sample Workshop"
 
     @pytest.mark.asyncio
     @patch("app.services.list_item.manager.broadcast_event")

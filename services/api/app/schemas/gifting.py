@@ -7,6 +7,7 @@ from typing import Literal, get_args
 from pydantic import Field, HttpUrl
 
 from app.schemas.base import BaseSchema
+from app.schemas.catalog import CatalogEntry
 
 Phase = Literal["considering", "bought", "in_hand", "wrapped", "given"]
 
@@ -128,6 +129,7 @@ ClosetState = Literal["idea", "to_buy", "bought", "wrapped", "given"]
 
 
 class ClosetGift(BaseSchema):
+    brand: CatalogEntry | None = None
     id: int
     name: str
     url: str | None

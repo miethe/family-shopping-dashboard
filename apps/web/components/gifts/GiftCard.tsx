@@ -1,12 +1,11 @@
 'use client';
 
 import * as React from 'react';
-import Image from '@/components/common/MediaImage';
+import { GiftImage } from '@/components/common/GiftImage';
 import { Card, Avatar, AvatarImage, AvatarFallback, getInitials, Check, Button } from '@/components/ui';
 import { StatusSelector } from '@/components/ui/status-selector';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { PersonDropdown } from '@/components/common/PersonDropdown';
-import { GiftIcon } from '@/components/layout/icons';
 import { ExternalLink, UserPlus, MoreVertical } from '@/components/ui/icons';
 import { GiftTitleLink } from '@/components/common/GiftTitleLink';
 import { formatPrice, cn } from '@/lib/utils';
@@ -321,20 +320,8 @@ export function GiftCard({
               className="aspect-square w-full rounded-large overflow-hidden bg-[rgb(var(--accent-soft))] mb-3 relative"
               aria-label={selectionMode ? `Select ${gift.name}` : `Open ${gift.name}`}
             >
-              {gift.image_url ? (
-                <Image
-                  src={gift.image_url}
-                  alt={gift.name}
-                  width={400}
-                  height={400}
-                  className="w-full h-full object-cover"
-                  sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, 25vw"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <GiftIcon className="w-10 h-10 text-primary-600" />
-                </div>
-              )}
+              <GiftImage src={gift.image_url} alt={gift.name} brand={gift.brand} status={gift.status}
+                sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, 25vw" />
 
               {/* From Santa Icon */}
               {gift.from_santa && (

@@ -143,24 +143,14 @@
 .holiday a { text-decoration: underline; }
 .holiday small { color: rgb(var(--muted)); }
 
-.look {
-  position: relative;
-  display: grid;
-  place-items: center;
+.look[data-look] {
   width: min(100%, 240px);
+  height: auto;
   aspect-ratio: 1;
   margin: auto;
-  overflow: hidden;
   border-radius: 18px;
-  background: rgb(var(--lavender));
-  text-align: center;
-  color: rgb(var(--ink));
 }
-.look[data-look=idea] { border: 2px dashed rgb(var(--muted) / .48); background: transparent; }
-.look[data-look=wrapped] { background: rgb(var(--butter)); color: rgb(112 74 20); border: 2px solid rgb(var(--white)); }
-.look[data-look=brand] { background: rgb(var(--butter)); }
-.look[data-look=photo] { background: rgb(var(--paper)); }
-.look strong { overflow-wrap: anywhere; font: 750 1.25rem/1.1 var(--font-family-display); padding: .5rem; }
+.look .lookPhoto { object-fit: contain; }
 .picture, .pictureActions, .rows {
   border: 1px solid rgb(var(--line));
   border-radius: 18px;
@@ -201,9 +191,8 @@
 .shelfGifts { display: flex; gap: 6px; overflow-x: auto; }
 .savedGift { flex: 0 0 96px; max-width: 104px; text-align: center; padding: 6px; font-size: .75rem; line-height: 1.2; }
 .savedGift:last-child { border: 1px solid rgb(var(--cranberry) / .42); border-radius: 12px; background: rgb(var(--white)); }
-.savedGift :is(strong, span) { display: block; overflow-wrap: anywhere; }
+.savedGift > :is(strong, span:not([data-look])) { display: block; overflow-wrap: anywhere; }
 .savedGift .look { margin-bottom: 4px; border-radius: 10px; }
-.savedGift .look strong { font-size: .85rem; }
 
 .bottom { border-top: 1px solid rgb(var(--line)); background: rgb(var(--white)); padding-bottom: env(safe-area-inset-bottom); }
 .footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 20px; }

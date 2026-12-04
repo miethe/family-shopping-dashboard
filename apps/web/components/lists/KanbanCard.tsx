@@ -106,13 +106,10 @@ export function KanbanCard({ item, status, onDragStart, onDragEnd, onMove, movin
       <div className="aspect-[16/10] bg-slate-100 dark:bg-slate-700 rounded-xl mb-3 overflow-hidden relative">
         <GiftImage
           src={item.gift?.image_url}
+          brand={item.gift?.brand}
+          status={item.gift?.status ?? item.status}
           alt={item.gift?.name || 'Gift'}
-          width={320}
-          height={200}
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-          fallbackClassName="w-full h-full rounded-xl"
-          draggable={false}
-          unoptimized
+          imageClassName="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
         />
         {/* Price Badge Overlay (top-right) */}
         {item.gift?.price && (

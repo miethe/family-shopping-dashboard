@@ -37,6 +37,7 @@ from app.schemas.recipient_groups import (
     GroupPerson,
     RecipientGroupsView,
 )
+from app.services.catalog import catalog_entry
 from app.services.recipient_groups import group_card, is_covered, person_progress, sum_progress
 
 
@@ -173,6 +174,7 @@ class GiftingService:
                     name=gift.name,
                     url=gift.url,
                     image_url=gift.image_url,
+                    brand=catalog_entry(gift.brand) if gift.brand is not None else None,
                     price=item.unit_price,
                     quantity=item.quantity,
                     state=closet_state(

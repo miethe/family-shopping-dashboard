@@ -129,6 +129,8 @@ export function useUpdateGift(id: number) {
     onSuccess: (updatedGift) => {
       syncGiftCaches(queryClient, updatedGift);
       queryClient.invalidateQueries({ queryKey: ['gifting'] });
+      queryClient.invalidateQueries({ queryKey: ['lists'] });
+      queryClient.invalidateQueries({ queryKey: ['list-items'] });
       // Invalidate to stay in sync with any filtered queries
       queryClient.invalidateQueries({ queryKey: ['gifts'], exact: false });
     },
