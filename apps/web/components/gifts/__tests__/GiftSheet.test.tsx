@@ -1,0 +1,163 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, test, vi } from 'vitest';
+import { apiClient } from '@/lib/api/client';
+import { GiftPriority, type Gift } from '@/types';
+import { AddGiftModal } from '../AddGiftModal';
+import { GiftEditModal } from '../GiftEditModal';
+
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 1 } }) }));
+afterEach(() => vi.restoreAllMocks());
+
+const gift: Gift = {
+  id: 14, name: 'Crayola light-up tracing pad', status: 'purchased', price: 24.99,
+  url: null, image_url: null, source: null, description: null, notes: null, quantity: 1,
+  sale_price: null, purchase_date: null, additional_urls: [], priority: GiftPriority.MEDIUM,
+  brand_id: 1, brand: { id: 1, name: 'Crayola' }, stores: [{ id: 3, name: 'Target', url: null }],
+  person_ids: [2], extra_data: null, from_santa: false, created_at: '', updated_at: '',
+};
+
+function mount(component: React.ReactNode, saved: Gift = gift) {
+  const get = vi.spyOn(apiClient, 'get').mockImplementation(async (path: string) => {
+    switch (path) {
+      case '/person-bindings': return { viewer_person_id: 1, bindings: [] };
+      case '/persons': return { items: [{ id: 1, display_name: 'Sam' }, { id: 2, display_name: 'Wren' }] };
+      case '/gifting/occurrences': return [{ id: 4, name: 'Christmas', date: '2026-12-25' }];
+      case '/gifting/occurrences/4/closet':
+        return { shelves: [
+          { person_id: 1, is_own: true, gifts: [] },
+          { person_id: 2, is_own: false, gifts: [
+            { id: 20, name: 'Wooden tea set', state: 'wrapped', quantity: 1, price: '24.00' },
+          ] },
+        ] };
+      case '/brands': return { items: [gift.brand] };
+      case '/stores': return { items: gift.stores };
+      case '/stores/recents':
+      case '/brands/recents': return [];
+      default: throw new Error(`Unexpected GET ${path}`);
+    }
+  });
+  const post = vi.spyOn(apiClient, 'post').mockResolvedValue(saved);
+  const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue(saved);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    {component}
+  </QueryClientProvider>);
+  return { get, post, patch, user: userEvent.setup({ delay: null }) };
+}
+
+const add = () => <AddGiftModal isOpen onClose={vi.fn()} />;
+const edit = () => <GiftEditModal gift={gift} isOpen onClose={vi.fn()} />;
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const fillName = () => fireEvent.change(screen.getByLabelText(/Name \(required\)/), { target: { value: gift.name } });
+
+test('saves from step one with just a name and stores a pasted URL without pulling it', async () => {
+  const { user, post } = mount(add(), { ...gift, status: 'idea', person_ids: [] });
+  expect(button('Save idea')).toBeDisabled();
+  fillName();
+  await user.type(screen.getByLabelText('or paste a link'), 'https://example.test/tracing-pad');
+  await user.click(button('Save idea'));
+  expect(await screen.findByRole('heading', { name: 'Saved', level: 2 })).toBeVisible();
+  expect(post).toHaveBeenCalledExactlyOnceWith('/gifts', expect.objectContaining({
+    name: gift.name, url: 'https://example.test/tracing-pad', person_ids: [], status: 'idea',
+  }));
+  await user.click(button('Add another'));
+  expect(screen.getByLabelText(/Name \(required\)/)).toHaveValue('');
+});
+
+test('skips all four optional steps and still saves', async () => {
+  const { user, post } = mount(add());
+  fillName();
+  await user.click(button('Next'));
+  for (const name of ['What brand?', 'Price and where it stands', 'Picture']) {
+    await user.click(button('Skip'));
+    expect(screen.getByRole('heading', { name, level: 2 })).toBeVisible();
+  }
+  expect(screen.queryByText(/Find pictures/i)).toBeNull();
+  await user.click(button('Skip'));
+  expect(await screen.findByRole('heading', { name: 'Saved', level: 2 })).toBeVisible();
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+test('preserves name, recipient, link, store, guessed brand, price, status and holiday across Back', async () => {
+  const { user, post } = mount(add());
+  fillName();
+  await user.click(await screen.findByRole('button', { name: /Wren/ }));
+  fireEvent.change(screen.getByLabelText('or paste a link'), { target: { value: 'example.test/pad' } });
+  await user.click(button('Next'));
+  await user.click(await screen.findByRole('button', { name: 'Target' }));
+  await user.click(button('Next'));
+  expect(await screen.findByRole('button', { name: 'Crayola from the name' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(button('Next'));
+  fireEvent.change(screen.getByLabelText('Price'), { target: { value: '24.99' } });
+  await user.click(button('Bought'));
+  await user.selectOptions(screen.getByLabelText('Holiday'), '4');
+  await user.click(button('Next'));
+  await user.click(button('‹ Back'));
+  expect(screen.getByLabelText('Price')).toHaveValue(24.99);
+  expect(button('Bought')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByLabelText('Holiday')).toHaveValue('4');
+  await user.click(button('‹ Back'));
+  await user.click(button('‹ Back'));
+  expect(await screen.findByRole('button', { name: 'Target' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(button('‹ Back'));
+  expect(screen.getByLabelText(/Name \(required\)/)).toHaveValue(gift.name);
+  expect(screen.getByLabelText('or paste a link')).toHaveValue('example.test/pad');
+  expect(screen.getByRole('button', { name: /Wren/ })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(button('Save'));
+  expect(post).toHaveBeenCalledExactlyOnceWith('/gifts', expect.objectContaining({
+    person_ids: [2], price: 24.99, status: 'purchased', store_ids: [3], brand_id: 1, occurrence_id: 4,
+  }));
+}, 15_000);
+
+test('opens each Edit row in the same step, discards Cancel, and saves only the edited fields', async () => {
+  const { user, patch } = mount(edit());
+  for (const [row, heading] of [
+    ['Name and who', 'What is it, and who is it for?'],
+    ['Store', 'Where is it from?'],
+    ['Brand', 'What brand?'],
+    ['Price and status', 'Price and where it stands'],
+    ['Picture', 'Picture'],
+  ]) {
+    await user.click(screen.getByRole('button', { name: new RegExp(`^${row} `) }));
+    expect(screen.getByRole('heading', { name: heading, level: 2 })).toBeVisible();
+    if (row === 'Store') await user.click(await screen.findByRole('button', { name: 'Target' }));
+    await user.click(button('Cancel'));
+  }
+  expect(patch).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: /^Store Target/ }));
+  expect(await screen.findByRole('button', { name: 'Target' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(button('Target'));
+  await user.click(button('Done'));
+  expect(patch).toHaveBeenCalledExactlyOnceWith('/gifts/14', { store_ids: [] });
+});
+
+test('More details exposes every legacy extra and saves notes and purchaser', async () => {
+  const { user, patch } = mount(edit());
+  await user.click(button('More details'));
+  const labels = Array.from(document.querySelectorAll('#gift-more-details label, #gift-more-details summary'),
+    (element) => element.textContent?.trim()).filter(Boolean);
+  expect(labels).toEqual([
+    'Notes', 'Quantity*', 'Sale price', 'Purchase date', 'Extra links', 'More stores', 'Other',
+    'Description', 'PriorityLowMediumHigh', 'PurchaserUnassignedSamWren', 'Source',
+  ]);
+  await user.type(screen.getByLabelText('Notes'), 'On the top shelf');
+  await user.selectOptions(screen.getByLabelText('Purchaser'), '1');
+  await user.click(button('Done'));
+  expect(patch).toHaveBeenCalledExactlyOnceWith('/gifts/14', { notes: 'On the top shelf', purchaser_id: 1 });
+});
+
+test('does not offer the viewer as recipient or render their own shelf in Saved', async () => {
+  const { user, get } = mount(add(), { ...gift, holiday_placement_ids: [21] });
+  fillName();
+  await user.click(await screen.findByRole('button', { name: /Wren/ }));
+  expect(screen.queryByRole('button', { name: /Sam/ })).toBeNull();
+  await user.click(button('Next'));
+  for (let i = 0; i < 2; i++) await user.click(button('Skip'));
+  await user.selectOptions(screen.getByLabelText('Holiday'), '4');
+  await user.click(button('Save'));
+  const shelf = await screen.findByRole('region', { name: 'Wren’s shelf' });
+  expect(await within(shelf).findByText('Wooden tea set')).toBeVisible();
+  expect(screen.queryByRole('region', { name: /Sam/ })).toBeNull();
+  expect(get).toHaveBeenCalledWith('/gifting/occurrences/4/closet');
+});

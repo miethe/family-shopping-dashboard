@@ -16,8 +16,6 @@ export {
 } from './GiftToolbar';
 export { GiftGrid, type GiftGridProps } from './GiftGrid';
 export { GiftGroupedView, type GiftGroupedViewProps } from './GiftGroupedView';
-export { UrlGiftForm } from './UrlGiftForm';
-export { ManualGiftForm } from './ManualGiftForm';
 export { GiftDetail, type GiftDetailProps } from './GiftDetail';
 export { GiftUsage, type GiftUsageProps } from './GiftUsage';
 export { GiftDetailSkeleton } from './GiftDetailSkeleton';

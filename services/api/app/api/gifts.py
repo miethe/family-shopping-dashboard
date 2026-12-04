@@ -376,7 +376,7 @@ async def update_gift(
 
     Note:
         - Only provided fields are updated (partial update)
-        - Missing/null fields are left unchanged
+        - Missing fields are left unchanged. Explicit null clears nullable gift details.
         - Returns 404 if gift not found
     """
     service = GiftService(db)

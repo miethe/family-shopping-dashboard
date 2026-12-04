@@ -139,6 +139,7 @@ class GiftCreate(BaseModel):
         default_factory=list,
         description="Additional related URLs",
     )
+    occurrence_id: int | None = Field(None, gt=0)
     brand_id: int | None = Field(None, gt=0)
     store_ids: list[int] = Field(
         default_factory=list,
@@ -157,6 +158,7 @@ class GiftCreate(BaseModel):
 class GiftUpdate(BaseModel):
     """DTO for updating a gift (all fields optional)."""
 
+    purchaser_id: int | None = Field(None, gt=0)
     name: str | None = Field(None, min_length=1, max_length=255)
     url: str | None = None
     price: Decimal | None = Field(None, ge=0, decimal_places=2)
@@ -170,6 +172,7 @@ class GiftUpdate(BaseModel):
     sale_price: Decimal | None = Field(None, ge=0, decimal_places=2)
     purchase_date: date | None = None
     additional_urls: list[AdditionalUrl] | None = None
+    occurrence_id: int | None = Field(None, gt=0)
     brand_id: int | None = Field(None, gt=0)
     store_ids: list[int] | None = None
     person_ids: list[int] | None = None
@@ -221,6 +224,9 @@ class GiftResponse(TimestampSchema):
     """DTO for gift response."""
 
     id: int
+    purchaser_id: int | None = None
+    holiday_can_move: bool = False
+    holiday_placement_ids: list[int] = Field(default_factory=list)
     name: str
     url: str | None
     price: Decimal | None

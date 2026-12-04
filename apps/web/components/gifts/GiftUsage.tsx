@@ -1,6 +1,9 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { LinkGiftToListsModal } from './LinkGiftToListsModal';
 import { useLists } from '@/hooks/useLists';
 import { usePersons } from '@/hooks/usePersons';
 import { useOccasions } from '@/hooks/useOccasions';
@@ -20,6 +23,7 @@ export interface GiftUsageProps {
  * Future: Backend should support GET /list-items?gift_id={id}
  */
 export function GiftUsage({ giftId }: GiftUsageProps) {
+  const [linkOpen, setLinkOpen] = useState(false);
   const { data: listsResponse, isLoading: listsLoading } = useLists();
   const { data: personsResponse } = usePersons();
   const { data: occasionsResponse } = useOccasions();
@@ -88,17 +92,16 @@ export function GiftUsage({ giftId }: GiftUsageProps) {
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex-row items-center justify-between">
         <CardTitle>Used In Lists</CardTitle>
+        <Button type="button" variant="outline" onClick={() => setLinkOpen(true)}>Add to lists</Button>
       </CardHeader>
+      {linkOpen && <LinkGiftToListsModal giftId={giftId} isOpen onClose={() => setLinkOpen(false)} />}
       <CardContent>
         {listsWithGift.length === 0 ? (
           <div className="text-center py-8">
             <p className="text-sm text-warm-600 mb-2">
               This gift is not in any lists yet.
-            </p>
-            <p className="text-xs text-warm-500">
-              Edit this gift to add it to lists, or add it from a list page.
             </p>
           </div>
         ) : (

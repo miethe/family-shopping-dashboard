@@ -49,10 +49,6 @@ export default function GiftEditPage({ params }: GiftEditPageProps) {
       gift={gift}
       isOpen={open}
       onClose={() => setOpen(false)}
-      onSuccess={() => {
-        setOpen(false);
-        router.push(`/gifts/${giftId}`);
-      }}
     />
   );
 }

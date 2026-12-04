@@ -6,7 +6,7 @@ from sqlalchemy import asc, delete, desc, distinct, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import AppException
+from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.list import List
@@ -96,6 +96,76 @@ class GiftRepository(BaseRepository[Gift]):
     async def commit(self) -> None:
         await self.session.commit()
 
+    async def require_person(self, person_id: int) -> None:
+        if await self.session.get(Person, person_id) is None:
+            raise NotFoundError(message="Person not found")
+
+    async def recipient_ids(self, gift_id: int) -> list[int]:
+        return list((await self.session.scalars(
+            select(GiftPerson.person_id).where(
+                GiftPerson.gift_id == gift_id, GiftPerson.role == GiftPersonRole.RECIPIENT
+            )
+        )).all())
+
+    async def holiday_for_placement(self, occurrence_id: int) -> Occurrence:
+        holiday = await self.session.scalar(
+            select(Occurrence).where(Occurrence.id == occurrence_id).with_for_update()
+        )
+        if holiday is None:
+            raise NotFoundError(message="Holiday not found")
+        if holiday.closed:
+            raise AppException("CONFLICT", "Reopen the holiday to add a gift", 409)
+        return holiday
+
+    async def holiday_envelope(self, occurrence_id: int, person_id: int) -> RecipientEnvelope:
+        envelope = await self.session.scalar(select(RecipientEnvelope).where(
+            RecipientEnvelope.occurrence_id == occurrence_id, RecipientEnvelope.person_id == person_id
+        ))
+        if envelope is None:
+            envelope = RecipientEnvelope(occurrence_id=occurrence_id, person_id=person_id)
+            self.session.add(envelope)
+            await self.session.flush()
+        return envelope
+
+    @staticmethod
+    def holiday_can_move(placements) -> bool:
+        return len({event.id for _, event, _ in placements}) == 1 and all(
+            not event.closed and item.source_list_item_id is None and item.phase in {"considering", "bought"}
+            for item, event, _ in placements
+        )
+
+    async def set_gift_holiday(self, gift: Gift, occurrence_id: int, person_ids: list[int]) -> None:
+        placements = (await self.status_placements([gift.id], lock=True)).get(gift.id, [])
+        if placements and all(event.id == occurrence_id for _, event, _ in placements):
+            return
+        if placements and not self.holiday_can_move(placements):
+            raise AppException("CONFLICT", "Manage existing placements in their holiday", 409)
+        await self.holiday_for_placement(occurrence_id)
+        if placements:
+            for item, _, _ in placements:
+                person_id = await self.session.scalar(
+                    select(RecipientEnvelope.person_id).where(RecipientEnvelope.id == item.envelope_id)
+                )
+                envelope = await self.holiday_envelope(occurrence_id, person_id)
+                item.envelope_id = envelope.id
+            return
+
+        await self.place_new_holiday_gift(gift, occurrence_id, person_ids)
+
+    async def place_new_holiday_gift(self, gift: Gift, occurrence_id: int, person_ids: list[int]) -> None:
+        if not person_ids:
+            raise ValidationError(message="Choose a recipient for an event gift")
+        if gift.status == GiftStatus.IDEA:
+            gift.extra_data = synced_metadata(gift)
+        for person_id in dict.fromkeys(person_ids):
+            envelope = await self.holiday_envelope(occurrence_id, person_id)
+            self.session.add(OccurrenceGift(
+                envelope_id=envelope.id, gift_id=gift.id,
+                phase=PHASE_BY_STATUS[gift.status],
+                quantity=gift.quantity,
+                unit_price=gift.sale_price if gift.sale_price is not None else gift.price,
+            ))
+
     async def update(self, id: int, obj_in: dict, *, commit: bool = True) -> Gift | None:
         if "status" not in obj_in:
             return await super().update(id, obj_in, commit=commit)
@@ -118,9 +188,13 @@ class GiftRepository(BaseRepository[Gift]):
                 raise AppException("CONFLICT", "Set the gift phase in its holiday", 409)
             for item, _, _ in placements:
                 # Saving an already received gift must not reset Wrapped or Given.
-                if STATUS_BY_PHASE[item.phase] != status:
+                if status == GiftStatus.IDEA or STATUS_BY_PHASE[item.phase] != status:
                     item.phase = PHASE_BY_STATUS[status]
-            obj_in = {**obj_in, "extra_data": synced_metadata(gift, extra_data)}
+            metadata = synced_metadata(gift, extra_data)
+            if (status in {GiftStatus.IDEA, GiftStatus.SELECTED}
+                    and metadata[STANDALONE_STATUS] != GiftStatus.RECEIVED):
+                metadata[STANDALONE_STATUS] = status.value
+            obj_in = {**obj_in, "extra_data": metadata}
         elif STANDALONE_STATUS in extra_data:
             obj_in = {
                 **obj_in,
@@ -629,7 +703,7 @@ class GiftRepository(BaseRepository[Gift]):
 
     async def set_people(self, gift_id: int, person_ids: list[int], *, commit: bool = True) -> None:
         """
-        Replace all linked people with new list.
+        Replace recipient links, preserving other roles.
 
         Args:
             gift_id: Gift ID to update people for
@@ -642,16 +716,17 @@ class GiftRepository(BaseRepository[Gift]):
             ```
 
         Note:
-            - Removes ALL existing links first
+            - Removes existing recipient links first
             - Then adds new links
             - Commits changes to database
         """
-        # Remove all existing links
-        stmt = delete(GiftPerson).where(GiftPerson.gift_id == gift_id)
+        stmt = delete(GiftPerson).where(
+            GiftPerson.gift_id == gift_id, GiftPerson.role == GiftPersonRole.RECIPIENT
+        )
         await self.session.execute(stmt)
 
         # Add new links
-        for person_id in person_ids:
+        for person_id in dict.fromkeys(person_ids):
             link = GiftPerson(gift_id=gift_id, person_id=person_id)
             self.session.add(link)
 

@@ -146,6 +146,7 @@ export default function GiftDetailPage({ params }: Props) {
               <Button
                 variant="outline"
                 size="sm"
+                aria-label="Edit"
                 onClick={handleEdit}
                 className="inline-flex items-center gap-2"
               >
@@ -155,6 +156,7 @@ export default function GiftDetailPage({ params }: Props) {
               <Button
                 variant="destructive"
                 size="sm"
+                aria-label="Delete"
                 onClick={handleDelete}
                 disabled={deleteMutation.isPending}
                 className="inline-flex items-center gap-2"
