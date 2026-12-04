@@ -106,7 +106,7 @@ struct GiftPicture: View {
                 }
                 .padding(side * 0.13)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(ConfettiColor.butter)
+                .background(ConfettiColor.butter.opacity(0.48))
             }
         }
     }

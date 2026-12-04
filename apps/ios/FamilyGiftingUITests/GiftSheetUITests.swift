@@ -47,8 +47,12 @@ final class GiftSheetUITests: XCTestCase {
         XCTAssertTrue(gift.waitForExistence(timeout: 5))
         gift.tap()
         XCTAssertTrue(app.buttons["Edit gift"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["From"].exists)
-        XCTAssertTrue(app.staticTexts["Brand"].exists)
+        let store = app.descendants(matching: .any)["gift-detail-from"]
+        let brand = app.descendants(matching: .any)["gift-detail-brand"]
+        XCTAssertTrue(store.exists)
+        XCTAssertEqual(store.value as? String, "Target")
+        XCTAssertTrue(brand.exists)
+        XCTAssertEqual(brand.value as? String, "Crayola")
         capture("build3-gift-marks-off")
         app.buttons["Edit gift"].tap()
         XCTAssertTrue(app.staticTexts["Edit"].waitForExistence(timeout: 5))

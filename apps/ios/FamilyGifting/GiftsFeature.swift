@@ -385,11 +385,21 @@ struct NativeGiftDetailView: View {
     }
 
     private var catalogDetails: some View {
-        ConfettiCard {
+        let stores = gift.stores.map(\.name).joined(separator: ", ").nonempty ?? "No store"
+        let brand = gift.brand?.name ?? "No brand"
+        return ConfettiCard {
             VStack(alignment: .leading, spacing: 10) {
-                LabeledContent("From", value: gift.stores.map(\.name).joined(separator: ", ").nonempty ?? "No store")
+                LabeledContent("From", value: stores)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("From")
+                    .accessibilityValue(stores)
+                    .accessibilityIdentifier("gift-detail-from")
                 Divider()
-                LabeledContent("Brand", value: gift.brand?.name ?? "No brand")
+                LabeledContent("Brand", value: brand)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Brand")
+                    .accessibilityValue(brand)
+                    .accessibilityIdentifier("gift-detail-brand")
             }
             .font(ConfettiFont.detail)
         }
