@@ -270,3 +270,100 @@ async def test_event_warnings_count_only_visible_envelopes_and_gifts(
     closed = (await client.patch(path, headers=buyer_headers, json={"closed": True})).json()
     assert closed["closed"]
     assert (closed["gifts_not_given"], closed["people_without_bought_gifts"]) == (3, 1)
+
+
+@pytest.mark.asyncio
+async def test_gift_sheet_places_gift_and_hides_it_from_recipient(
+    client, async_session, buyer_headers, auth_service, test_person, test_occasion
+):
+    from app.models.person_binding import PersonBinding
+    from app.models.user import User
+
+    viewer = User(email="synthetic-recipient@example.test", password_hash="unused")
+    async_session.add(viewer)
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=viewer.id, person_id=test_person.id))
+    await async_session.commit()
+    viewer_token = auth_service.create_access_token(user_id=viewer.id)
+    recipient_headers = {"Authorization": f"Bearer {viewer_token}"}
+
+    event = await occurrence(client, buyer_headers, test_occasion.id)
+    created = await client.post("/api/v1/gifts", headers=buyer_headers, json={
+        "name": "Crayola light-up tracing pad",
+        "url": "https://example.test/tracing-pad",
+        "person_ids": [test_person.id],
+        "occurrence_id": event["id"],
+        "price": "24.99",
+        "status": "purchased",
+    })
+    assert created.status_code == 201, created.text
+    gift = created.json()
+    assert gift["status"] == "purchased"
+    assert gift["status_holidays"][0]["id"] == event["id"]
+    path = f"{BASE}/occurrences/{event['id']}/closet"
+    buyer_shelves = (await client.get(path, headers=buyer_headers)).json()["shelves"]
+    buyer_shelf = next(shelf for shelf in buyer_shelves if shelf["person_id"] == test_person.id)
+    assert buyer_shelf["gifts"][0]["id"] in gift["holiday_placement_ids"]
+    assert buyer_shelf["gifts"][0]["state"] == "bought"
+    recipient_shelves = (await client.get(path, headers=recipient_headers)).json()["shelves"]
+    recipient_shelf = next(shelf for shelf in recipient_shelves if shelf["person_id"] == test_person.id)
+    assert recipient_shelf["is_own"]
+    assert recipient_shelf["gifts"] == []
+    assert (await client.get(f"/api/v1/gifts/{gift['id']}", headers=recipient_headers)).status_code == 404
+    assert (await client.patch(
+        f"/api/v1/gifts/{gift['id']}", headers=recipient_headers, json={"notes": "Example"}
+    )).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_gift_sheet_moves_an_open_holiday_idea_and_saves_details(
+    client, buyer_headers, test_person, test_occasion
+):
+    first = await occurrence(client, buyer_headers, test_occasion.id)
+    second = await occurrence(client, buyer_headers, test_occasion.id, "2027-12-25")
+    created = await client.post("/api/v1/gifts", headers=buyer_headers, json={
+        "name": "Wooden jigsaw",
+        "person_ids": [test_person.id],
+        "occurrence_id": first["id"],
+        "status": "idea",
+    })
+    assert created.status_code == 201, created.text
+    gift = created.json()
+    assert gift["status"] == "idea"
+    assert gift["holiday_can_move"]
+    filtered = await client.get("/api/v1/gifts?statuses=idea", headers=buyer_headers)
+    assert gift["id"] in [item["id"] for item in filtered.json()["items"]]
+    path = f"/api/v1/gifts/{gift['id']}"
+    moved = await client.patch(path, headers=buyer_headers, json={
+        "occurrence_id": second["id"], "status": "selected",
+        "notes": "Top shelf", "purchaser_id": test_person.id,
+    })
+    assert moved.status_code == 200, moved.text
+    data = moved.json()
+    assert [holiday["id"] for holiday in data["status_holidays"]] == [second["id"]]
+    assert data["holiday_placement_ids"] == gift["holiday_placement_ids"]
+    assert data["status"] == "selected"
+    closet = (await client.get(f"{BASE}/occurrences/{second['id']}/closet", headers=buyer_headers)).json()
+    shelf = next(shelf for shelf in closet["shelves"] if shelf["person_id"] == test_person.id)
+    assert shelf["gifts"][0]["state"] == "to_buy"
+    assert data["notes"] == "Top shelf"
+    assert data["purchaser_id"] == test_person.id
+    cleared = await client.patch(path, headers=buyer_headers, json={"notes": None, "purchaser_id": None})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["purchaser_id"] is None
+    assert cleared.json()["notes"] is None
+
+
+@pytest.mark.asyncio
+async def test_gift_sheet_does_not_create_a_gift_when_holiday_is_closed(
+    client, buyer_headers, test_person, test_occasion
+):
+    event = await occurrence(client, buyer_headers, test_occasion.id)
+    await client.patch(f"{BASE}/occurrences/{event['id']}", headers=buyer_headers, json={"closed": True})
+    name = "Invented closed-holiday gift"
+    response = await client.post("/api/v1/gifts", headers=buyer_headers, json={
+        "name": name, "person_ids": [test_person.id], "occurrence_id": event["id"],
+    })
+    assert response.status_code == 409, response.text
+    catalog = await client.get("/api/v1/gifts", headers=buyer_headers)
+    assert name not in [row["name"] for row in catalog.json()["items"]]

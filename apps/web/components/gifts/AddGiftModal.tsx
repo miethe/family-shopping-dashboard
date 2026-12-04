@@ -1,79 +1,159 @@
-/**
- * Add Gift Modal Component
- *
- * Modal dialog wrapper for adding gifts via URL or manual form.
- * Reuses existing UrlGiftForm and ManualGiftForm components with tabs.
- */
-
 'use client';
 
-import { useState } from 'react';
-import { EntityModal } from '@/components/modals/EntityModal';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { Card, CardContent } from '@/components/ui/card';
-import { UrlGiftForm } from './UrlGiftForm';
-import { ManualGiftForm } from './ManualGiftForm';
+import { useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCreateGift } from '@/hooks/useGifts';
+import { useOccurrences } from '@/hooks/useGifting';
+import { StickerAvatar } from '@/components/ui/sticker-avatar';
+import { useBrandGuess, useCatalogDirectory } from '@/hooks/useCatalog';
+import { giftingApi } from '@/lib/api/gifting';
+import { formatPrice } from '@/lib/utils';
+import type { Gift } from '@/types';
+import {
+  GiftLook, GiftSheet, GiftStep, giftDraft, giftPrice, normalizedGiftLink, steps, useGiftRecipients,
+} from './GiftSheet';
+import styles from './gift-sheet.module.css';
 
 export interface AddGiftModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: () => void;
-  defaultListId?: number;
 }
 
-export function AddGiftModal({
-  isOpen,
-  onClose,
-  onSuccess,
-  defaultListId,
-}: AddGiftModalProps) {
-  const [activeTab, setActiveTab] = useState<'url' | 'manual'>('url');
+function SavedShelf({ gift, occurrenceId }: { gift: Gift; occurrenceId?: number }) {
+  const { recipients } = useGiftRecipients();
+  const { data: holidays } = useOccurrences();
+  const holiday = holidays?.find(({ id }) => id === occurrenceId);
+  const people = recipients.filter((person) => gift.person_ids.includes(person.id));
+  const { data: closet } = useQuery({
+    queryKey: ['gifting', 'closet', occurrenceId],
+    queryFn: () => giftingApi.closet(occurrenceId!),
+    enabled: Boolean(occurrenceId && people.length),
+  });
+  const placementIds = new Set(gift.holiday_placement_ids ?? []);
 
-  const handleSuccess = () => {
-    onSuccess?.();
-    onClose();
-  };
+  const savedCard = <article className={styles.savedGift}>
+    <GiftLook name={gift.name} imageUrl={gift.image_url} brand={gift.brand} status={gift.status} />
+    <strong>{gift.name}</strong>
+    {gift.price != null && <span>${formatPrice(gift.price)}</span>}
+  </article>;
 
-  if (!isOpen) {
-    return null;
+  if (!people.length) return <section className={styles.shelf} aria-label="Saved gift">{savedCard}</section>;
+
+  return people.map((person) => {
+    const shelf = closet?.shelves.find((row) => row.person_id === person.id && !row.is_own);
+    const budget = holiday?.envelopes?.find((row) => row.person_id === person.id && !row.is_own);
+    const others = shelf?.gifts.filter((row) => !placementIds.has(row.id)) ?? [];
+    const count = others.reduce((total, row) => total + row.quantity, gift.quantity);
+    const total = others.reduce((cents, row) => cents + Math.round(Number(row.price) * 100) * row.quantity,
+      Math.round(Number(gift.price) * 100) * gift.quantity);
+    return (
+      <section key={person.id} className={styles.shelf} aria-label={`${person.display_name}’s shelf`}>
+        <div className={styles.shelfTitle}>
+          <strong><StickerAvatar name={person.display_name} photo={person.photo_url} />{person.display_name}</strong>
+          {shelf && <span>
+            {count} {count === 1 ? 'gift' : 'gifts'} · ${formatPrice(total / 100)}
+            {budget?.money_allowance != null && ` of $${formatPrice(budget.money_allowance)}`}
+          </span>}
+        </div>
+        {!!budget?.count_allowance && <p className={styles.shelfProgress}>
+          <progress max={budget.count_allowance} value={Math.min(count, budget.count_allowance)}
+            aria-label="Gift count" />
+          {count} of {budget.count_allowance}
+        </p>}
+        <div className={styles.shelfGifts}>
+          {others.map((row) => <article key={row.id} className={styles.savedGift}>
+            <GiftLook name={row.name} wrapped={['wrapped', 'given'].includes(row.state)}
+              imageUrl={['wrapped', 'given'].includes(row.state) ? null : row.image_url}
+              status={row.state === 'idea' ? 'idea' : 'received'} />
+            <strong>{row.name}</strong>
+            {row.price != null && <span>${formatPrice(row.price)}</span>}
+          </article>)}
+          {savedCard}
+        </div>
+      </section>
+    );
+  });
+}
+
+function AddGiftSheet({ onClose, onSuccess }: Omit<AddGiftModalProps, 'isOpen'>) {
+  const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState(() => giftDraft());
+  const [saved, setSaved] = useState<Gift>();
+  const [childBusy, setChildBusy] = useState(false);
+  const [error, setError] = useState('');
+  const submitting = useRef(false);
+  const create = useCreateGift();
+  const guessed = useBrandGuess(draft.name);
+  const { data: brands } = useCatalogDirectory('brand');
+  const brand = draft.brandChoice === undefined ? guessed : brands?.find((entry) => entry.id === draft.brandChoice);
+  const busy = childBusy || create.isPending;
+  const canSave = Boolean(draft.name.trim()) && !busy;
+
+  function goTo(index: number) {
+    setError('');
+    setStep(index);
   }
 
-  return (
-    <EntityModal
-      open={isOpen}
-      onOpenChange={onClose}
-      entityType="gift"
-      title="Add Gift"
-      size="lg"
-    >
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'url' | 'manual')}>
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="url">From URL</TabsTrigger>
-          <TabsTrigger value="manual">Manual</TabsTrigger>
-        </TabsList>
+  async function save() {
+    if (!canSave || submitting.current) return;
+    setError('');
+    submitting.current = true;
+    try {
+      const gift = await create.mutateAsync({
+        name: draft.name.trim(),
+        url: normalizedGiftLink(draft.url),
+        person_ids: draft.personIds,
+        store_ids: draft.storeIds,
+        brand_id: brand?.id ?? null,
+        price: giftPrice(draft.price),
+        status: draft.status,
+        occurrence_id: draft.personIds.length ? draft.occurrenceId : undefined,
+        image_url: draft.imageUrl,
+      });
+      setSaved(gift);
+      onSuccess?.();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not save the gift.');
+    } finally {
+      submitting.current = false;
+    }
+  }
 
-        <TabsContent value="url">
-          <Card>
-            <CardContent className="p-6">
-              <UrlGiftForm
-                defaultListId={defaultListId}
-                onSuccess={handleSuccess}
-              />
-            </CardContent>
-          </Card>
-        </TabsContent>
+  if (saved) return <GiftSheet title="Saved" onClose={onClose} footer={<>
+    <button type="button" className={styles.soft} onClick={() => {
+      setSaved(undefined);
+      setDraft(giftDraft());
+      goTo(0);
+    }}>Add another</button>
+    <button type="button" className={styles.primary} onClick={onClose}>Done</button>
+  </>}>
+    <SavedShelf gift={saved} occurrenceId={draft.occurrenceId} />
+  </GiftSheet>;
 
-        <TabsContent value="manual">
-          <Card>
-            <CardContent className="p-6">
-              <ManualGiftForm
-                defaultListId={defaultListId}
-                onSuccess={handleSuccess}
-              />
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
-    </EntityModal>
-  );
+  const last = step === steps.length - 1;
+  return <GiftSheet title="Add gift" step={step} onClose={onClose} busy={busy} error={error}
+    onBack={step > 0 ? () => goTo(step - 1) : undefined} onStep={goTo}
+    footer={<>
+      {step === 0
+        ? <button type="button" className={styles.soft} disabled={!canSave} onClick={save}>{draft.status === 'idea' ? 'Save idea' : 'Save'}</button>
+        : <button type="button" className={styles.quiet} disabled={busy}
+          onClick={last ? save : () => goTo(step + 1)}>Skip</button>}
+      <div className={styles.forward}>
+        {step > 0 && <button type="button" className={last ? styles.primary : styles.soft}
+          disabled={!canSave} onClick={save}>{create.isPending ? 'Saving…' : 'Save'}</button>}
+        {!last && <button type="button" className={styles.primary} disabled={!canSave}
+          onClick={() => goTo(step + 1)}>Next</button>}
+      </div>
+    </>}>
+    <GiftStep key={step} step={step} draft={draft} brand={brand} guessed={guessed}
+      onBusyChange={setChildBusy} onChange={(changes) => setDraft((current) => ({
+        ...current, ...changes,
+        ...(changes.personIds?.length === 0 ? { occurrenceId: undefined } : {}),
+      }))} />
+  </GiftSheet>;
+}
+
+export function AddGiftModal({ isOpen, ...props }: AddGiftModalProps) {
+  return isOpen ? <AddGiftSheet {...props} /> : null;
 }

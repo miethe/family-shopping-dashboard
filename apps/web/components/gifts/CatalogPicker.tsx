@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   useCatalogDirectory, useCatalogRecents, useCreateCatalogEntry,
 } from '@/hooks/useCatalog';
@@ -14,10 +14,10 @@ const starterNames = {
 };
 const colors = [styles.butter, styles.pink, styles.mint, styles.lavender];
 
-type CatalogPickerProps =
+type CatalogPickerProps = { hideHeading?: boolean; onBusyChange?: (busy: boolean) => void } & (
   | { kind: 'store'; value: number[]; onChange: (ids: number[]) => void; initial?: CatalogEntry[] }
   | { kind: 'brand'; value: number | null; onChange: (id: number | null) => void;
-      initial?: CatalogEntry[]; guessed?: CatalogEntry };
+      initial?: CatalogEntry[]; guessed?: CatalogEntry });
 
 function EntryMark({ entry, color }: { entry: CatalogEntry; color: string }) {
   const [failed, setFailed] = useState<string | null>(null);
@@ -36,7 +36,7 @@ function EntryMark({ entry, color }: { entry: CatalogEntry; color: string }) {
 }
 
 export function CatalogPicker(props: CatalogPickerProps) {
-  const { kind, initial = [] } = props;
+  const { kind, initial = [], hideHeading, onBusyChange } = props;
   const guessed = props.kind === 'brand' ? props.guessed : undefined;
   const inputId = useId();
   const headingId = useId();
@@ -45,6 +45,7 @@ export function CatalogPicker(props: CatalogPickerProps) {
   const directory = useCatalogDirectory(kind);
   const recents = useCatalogRecents(kind);
   const create = useCreateCatalogEntry(kind);
+  useEffect(() => { onBusyChange?.(create.isPending); }, [onBusyChange, create.isPending]);
 
   const entries = new Map([...initial, ...(recents.data ?? []), ...(directory.data ?? [])]
     .map((item) => [item.id, item]));
@@ -117,7 +118,7 @@ export function CatalogPicker(props: CatalogPickerProps) {
 
   return (
     <section className={styles.picker} aria-labelledby={headingId}>
-      <h3 id={headingId}>{kind === 'store' ? 'Where is it from?' : 'What brand?'}</h3>
+      <h3 id={headingId} className={hideHeading ? "sr-only" : undefined}>{kind === 'store' ? 'Where is it from?' : 'What brand?'}</h3>
       {directory.isPending && <p role="status">Loading {kind}s…</p>}
       {directory.isError && <p role="alert">Couldn’t load {kind}s. <button type="button"
         onClick={() => directory.refetch()}>Retry</button></p>}

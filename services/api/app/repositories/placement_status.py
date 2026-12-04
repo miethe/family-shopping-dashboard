@@ -19,6 +19,7 @@ STATUS_BY_PHASE = {
     "given": GiftStatus.RECEIVED,
 }
 PHASE_BY_STATUS = {
+    GiftStatus.IDEA: "considering",
     GiftStatus.SELECTED: "considering",
     GiftStatus.PURCHASED: "bought",
     GiftStatus.RECEIVED: "in_hand",
@@ -26,6 +27,15 @@ PHASE_BY_STATUS = {
 PHASE_ORDER = tuple(STATUS_BY_PHASE)
 items = ListItem.__table__
 lists = List.__table__
+
+
+def status_for_placement(gift, phase: str) -> GiftStatus:
+    if (
+        phase == "considering" and gift.status == GiftStatus.IDEA
+        and STANDALONE_STATUS in (gift.extra_data or {})
+    ):
+        return GiftStatus.IDEA
+    return STATUS_BY_PHASE[phase]
 
 
 def standalone_status(gift):
@@ -62,8 +72,18 @@ def catalog_status(gift, user_id):
     phase = (
         select(
             case(
-                {phase: status.value for phase, status in STATUS_BY_PHASE.items()},
-                value=OccurrenceGift.phase,
+                (
+                    and_(
+                        OccurrenceGift.phase == "considering",
+                        gift.status == GiftStatus.IDEA,
+                        gift.extra_data[STANDALONE_STATUS].as_string().is_not(None),
+                    ),
+                    GiftStatus.IDEA.value,
+                ),
+                else_=case(
+                    {phase: status.value for phase, status in STATUS_BY_PHASE.items()},
+                    value=OccurrenceGift.phase,
+                ),
             )
         )
         .where(OccurrenceGift.gift_id == gift.id, catalog_placement_visible(user_id))

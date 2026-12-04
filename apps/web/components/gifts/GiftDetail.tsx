@@ -1,10 +1,9 @@
 'use client';
 
-import Image from '@/components/common/MediaImage';
+import { GiftLook } from './GiftSheet';
 import { Card, CardContent } from '@/components/ui/card';
 import { StatusPill } from '@/components/ui/status-pill';
 import { Badge } from '@/components/ui/badge';
-import { GiftIcon } from '@/components/layout/icons';
 import { GiftTitleLink } from '@/components/common/GiftTitleLink';
 import { formatPrice } from '@/lib/utils';
 import type { Gift } from '@/types';
@@ -40,20 +39,8 @@ export function GiftDetail({ gift }: GiftDetailProps) {
   return (
     <div className="grid md:grid-cols-2 gap-6">
       {/* Image */}
-      <div className="aspect-square relative rounded-xlarge overflow-hidden bg-[rgb(var(--accent-soft))]">
-        {gift.image_url ? (
-          <Image
-            src={gift.image_url}
-            alt={gift.name}
-            fill
-            className="object-cover"
-            sizes="(max-width: 768px) 100vw, 50vw"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center">
-            <GiftIcon className="w-24 h-24 text-primary-600" />
-          </div>
-        )}
+      <div className="rounded-xlarge border border-[rgb(var(--line))] bg-[rgb(var(--white))] p-6">
+        <GiftLook name={gift.name} imageUrl={gift.image_url} brand={gift.brand} status={gift.status} />
       </div>
 
       {/* Info */}
@@ -95,6 +82,15 @@ export function GiftDetail({ gift }: GiftDetailProps) {
               <Badge variant="info">{gift.source}</Badge>
             </div>
           )}
+
+          <dl className="divide-y divide-[rgb(var(--line))] rounded-xlarge border border-[rgb(var(--line))] px-3">
+            <div className="grid grid-cols-[4rem_1fr] gap-2 py-3">
+              <dt>From</dt><dd className="font-semibold">{gift.stores?.map((store) => store.name).join(', ') || gift.source || '—'}</dd>
+            </div>
+            <div className="grid grid-cols-[4rem_1fr] gap-2 py-3">
+              <dt>Brand</dt><dd className="font-semibold">{gift.brand?.name ?? '—'}</dd>
+            </div>
+          </dl>
 
           {gift.notes && (
             <div><h2 className="font-semibold">Where it is / notes</h2><p className="whitespace-pre-wrap">{gift.notes}</p></div>

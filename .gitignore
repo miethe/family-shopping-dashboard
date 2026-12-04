@@ -95,3 +95,5 @@ Pipfile.lock
 # Kubernetes secrets (DO NOT commit)
 k8s/secrets.yaml
 uploads/
+
+/.leg-shots/

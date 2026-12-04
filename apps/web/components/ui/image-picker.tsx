@@ -37,6 +37,8 @@ export interface ImagePickerProps {
   onError?: (error: string) => void;
   className?: string;
   disabled?: boolean;
+  compact?: boolean;
+  onUploadingChange?: (busy: boolean) => void;
   cropShape?: 'circle' | 'square' | 'none';
 }
 
@@ -48,6 +50,8 @@ export function ImagePicker({
   onError,
   className,
   disabled = false,
+  compact = false,
+  onUploadingChange,
   cropShape = 'none'
 }: ImagePickerProps) {
   const [inputMode, setInputMode] = React.useState<InputMode>('file');
@@ -60,6 +64,8 @@ export function ImagePicker({
   const [pendingFile, setPendingFile] = React.useState<File | null>(null);
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const cameraRef = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => { onUploadingChange?.(isUploading); }, [isUploading, onUploadingChange]);
   const containerRef = React.useRef<HTMLDivElement>(null);
 
   // Clear error when value changes
@@ -184,6 +190,7 @@ export function ImagePicker({
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
+      event.target.value = '';
       if (cropShape && cropShape !== 'none') {
         handleFileForCrop(file);
       } else {
@@ -298,6 +305,34 @@ export function ImagePicker({
     e.preventDefault();
     uploadFromUrl(urlInput);
   };
+
+  if (compact) {
+    const unavailable = disabled || isUploading;
+    return (
+      <div className={className}>
+        <input ref={cameraRef} type="file" accept="image/*" capture="environment"
+          onChange={handleFileChange} disabled={unavailable} hidden />
+        <input ref={fileInputRef} type="file" accept={ALLOWED_TYPES.join(',')}
+          onChange={handleFileChange} disabled={unavailable} hidden />
+        <button type="button" disabled={unavailable} onClick={() => cameraRef.current?.click()}>
+          Take a photo <span aria-hidden="true">›</span>
+        </button>
+        <button type="button" disabled={unavailable} onClick={() => fileInputRef.current?.click()}>
+          Choose a photo <span aria-hidden="true">›</span>
+        </button>
+        <details>
+          <summary>Use an image link</summary>
+          <Input label="Image URL" type="url" value={urlInput}
+            onChange={(event) => setUrlInput(event.target.value)} disabled={unavailable} />
+          <button type="button" disabled={unavailable || !urlInput.trim()}
+            onClick={() => void uploadFromUrl(urlInput)}>Use image link</button>
+        </details>
+        {value && <button type="button" disabled={unavailable} onClick={handleClear}>Remove image</button>}
+        {isUploading && <p role="status">Uploading image…</p>}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    );
+  }
 
   return (
     <div className={cn('w-full', className)}>

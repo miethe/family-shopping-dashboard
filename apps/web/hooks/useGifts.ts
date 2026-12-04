@@ -95,6 +95,7 @@ export function useCreateGift() {
     onSuccess: () => {
       // Invalidate all gift queries to refetch
       queryClient.invalidateQueries({ queryKey: ['gifts'] });
+      queryClient.invalidateQueries({ queryKey: ['gifting'] });
     },
   });
 }

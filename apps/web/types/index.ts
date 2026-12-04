@@ -366,6 +366,7 @@ export interface GiftListItemInfo {
  * Matches backend GiftResponse schema
  */
 export interface Gift extends TimestampFields {
+  purchaser_id?: number | null;
   id: number;
   name: string;
   url: string | null;
@@ -377,6 +378,8 @@ export interface Gift extends TimestampFields {
   notes: string | null;
   priority: GiftPriority;
   status: GiftStatus;
+  holiday_can_move?: boolean;
+  holiday_placement_ids?: number[];
   status_holidays?: { id: number; name: string; date: string; closed: boolean }[];
   quantity: number;
   sale_price: number | null;
@@ -399,6 +402,7 @@ export interface Gift extends TimestampFields {
  * Gift creation DTO
  */
 export interface GiftCreate {
+  occurrence_id?: number;
   name: string;
   url?: string | null;
   price?: number | null;
@@ -422,6 +426,8 @@ export interface GiftCreate {
  * Gift update DTO
  */
 export interface GiftUpdate {
+  occurrence_id?: number;
+  purchaser_id?: number | null;
   name?: string;
   url?: string | null;
   price?: number | null;

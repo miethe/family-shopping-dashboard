@@ -10,8 +10,9 @@ import httpx
 from bs4 import BeautifulSoup
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import ValidationError
 from app.repositories.gift import GiftRepository
-from app.repositories.placement_status import PHASE_ORDER, STANDALONE_STATUS, STATUS_BY_PHASE
+from app.repositories.placement_status import PHASE_ORDER, STANDALONE_STATUS, status_for_placement
 from app.schemas.gift import (
     AdditionalUrl,
     GiftCreate,
@@ -92,6 +93,11 @@ class GiftService:
         additional_urls = [url.model_dump() for url in data.additional_urls]
 
         await self.repo.require_catalog(data.brand_id, data.store_ids)
+        holiday = None
+        if data.occurrence_id is not None:
+            if not data.person_ids:
+                raise ValidationError(message="Choose a recipient for an event gift")
+            holiday = await self.repo.holiday_for_placement(data.occurrence_id)
         gift = await self.repo.create(
             {
                 "name": data.name,
@@ -103,6 +109,7 @@ class GiftService:
                 "description": data.description,
                 "notes": data.notes,
                 "priority": data.priority,
+                "status": data.status,
                 "quantity": data.quantity,
                 "sale_price": data.sale_price,
                 "purchase_date": data.purchase_date,
@@ -116,12 +123,14 @@ class GiftService:
             await self.repo.set_people(gift.id, data.person_ids, commit=False)
         if data.store_ids:
             await self.repo.set_stores(gift.id, data.store_ids)
+        if holiday is not None:
+            await self.repo.place_new_holiday_gift(gift, holiday.id, data.person_ids)
         await self.repo.commit()
 
         gift_with_relations = (
             await self.repo.get_with_relations(gift.id, write_receipt=True) or gift
         )
-        return self._to_response(gift_with_relations)
+        return (await self._responses([gift_with_relations]))[0]
 
     async def create_from_url(self, url: str) -> GiftResponse:
         """
@@ -347,45 +356,21 @@ class GiftService:
         # Check gift exists
         existing_gift = (
             await self.repo.lock_for_update(gift_id)
-            if data.store_ids is not None
+            if data.store_ids is not None or data.occurrence_id is not None
             else await self.repo.get(gift_id)
         )
         if existing_gift is None:
             return None
 
-        # Build update dict (only non-None fields)
-        update_data = {}
         await self.repo.require_catalog(data.brand_id, data.store_ids)
-        if "brand_id" in data.model_fields_set:
-            update_data["brand_id"] = data.brand_id
-        if data.name is not None:
-            update_data["name"] = data.name
-        if data.url is not None:
-            update_data["url"] = data.url
-        if data.price is not None:
-            update_data["price"] = data.price
-        if data.image_url is not None:
-            update_data["image_url"] = data.image_url
-        if data.source is not None:
-            update_data["source"] = data.source
-        if data.description is not None:
-            update_data["description"] = data.description
-        if data.notes is not None:
-            update_data["notes"] = data.notes
-        if data.priority is not None:
-            update_data["priority"] = data.priority
-        if data.quantity is not None:
-            update_data["quantity"] = data.quantity
-        if data.sale_price is not None:
-            update_data["sale_price"] = data.sale_price
-        if data.purchase_date is not None:
-            update_data["purchase_date"] = data.purchase_date
-        if data.additional_urls is not None:
-            update_data["additional_urls"] = [
-                url.model_dump() for url in data.additional_urls
-            ]
-        if data.status is not None:
-            update_data["status"] = data.status
+        if data.purchaser_id is not None:
+            await self.repo.require_person(data.purchaser_id)
+        update_data = data.model_dump(
+            exclude_unset=True, exclude={"person_ids", "store_ids", "occurrence_id", "from_santa"}
+        )
+        for field in ("name", "priority", "quantity", "additional_urls", "status"):
+            if update_data.get(field) is None:
+                update_data.pop(field, None)
         # Update gift if there are changes
         if update_data:
             updated_gift = await self.repo.update(gift_id, update_data, commit=False)
@@ -402,6 +387,11 @@ class GiftService:
         if data.store_ids is not None:
             await self.repo.set_stores(gift_id, data.store_ids)
 
+        if data.occurrence_id is not None:
+            recipients = data.person_ids
+            if recipients is None:
+                recipients = await self.repo.recipient_ids(gift_id)
+            await self.repo.set_gift_holiday(gift, data.occurrence_id, recipients)
         await self.repo.commit()
         refreshed = await self.repo.get_with_relations(gift_id, write_receipt=True)
         return (await self._responses([refreshed or gift]))[0]
@@ -816,11 +806,12 @@ class GiftService:
         }
         if placements:
             phase = max((item.phase for item, _, _ in placements), key=PHASE_ORDER.index)
-            status = STATUS_BY_PHASE[phase]
+            status = status_for_placement(gift, phase)
 
         return GiftResponse(
             id=gift.id,
             name=gift.name,
+            purchaser_id=gift.purchaser_id,
             url=gift.url,
             price=gift.price,
             image_url=gift.image_url,
@@ -830,6 +821,8 @@ class GiftService:
             priority=getattr(gift, "priority", None),
             status=GiftStatus(status),
             status_holidays=list(holidays.values()),
+            holiday_placement_ids=[item.id for item, _, _ in placements],
+            holiday_can_move=self.repo.holiday_can_move(placements),
             quantity=getattr(gift, "quantity", 1),
             sale_price=getattr(gift, "sale_price", None),
             purchase_date=getattr(gift, "purchase_date", None),
