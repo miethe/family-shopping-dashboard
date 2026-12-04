@@ -135,3 +135,36 @@ extension GiftStatus {
         }
     }
 }
+
+extension GiftSheetDraft {
+    mutating func confirmLink(_ preview: GiftLinkPreview) {
+        guard preview.status == .preview else { return }
+        if name.trimmed.isEmpty, let title = preview.title {
+            name = String(title.prefix(255))
+        }
+        if let image = preview.imageUrl { pickPicture(image) }
+        if let amount = usablePulledPrice(preview.price, currency: preview.currency, unsure: preview.priceUnsure != false) {
+            price = Self.priceText(amount)
+        }
+        if let store = preview.store { addStore(store) }
+        if let brand = preview.brandGuess {
+            automaticBrand = false
+            self.brand = brand
+        }
+    }
+
+    mutating func pickPicture(_ image: String) {
+        imageUrl = image
+        photo = nil
+        uploadedPhoto = nil
+    }
+
+    mutating func pickOffer(price: Decimal, store: CatalogEntry) {
+        self.price = Self.priceText(price)
+        addStore(store)
+    }
+
+    private mutating func addStore(_ entry: CatalogEntry) {
+        if !stores.contains(where: { $0.id == entry.id }) { stores.append(entry) }
+    }
+}

@@ -224,6 +224,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.pendingIdeas.map(\.name), ["Hartwell paper kite"])
     }
 
+    func testSharedGiftLinkOpensForReviewWithoutImportingAGift() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ExtensionStore(directory: root.appendingPathComponent("shared"))
+        let client = try await extensionFixture(transport: FixtureTransport(scenario: .sample))
+        let model = AppModel(arguments: ["app", "--fixture", "sample"], fixtureClient: client,
+                             extensionStore: store, journalFile: root.appendingPathComponent("journal.json"))
+        await model.start()
+        let before = model.gifts.map(\.id)
+        let binding = try XCTUnwrap(store.binding())
+        let url = "https://cloud-cart.example/blocks"
+        try store.saveGiftLink(url: url, notes: "", product: SharedProduct(safariFields: ["title": "Rainbow blocks"]),
+                               using: binding)
+        await model.resume()
+        XCTAssertEqual(model.sharedGiftLink?.url, url)
+        XCTAssertEqual(model.sharedGiftLink?.product?.title, "Rainbow blocks")
+        XCTAssertEqual(model.gifts.map(\.id), before)
+        XCTAssertTrue(model.pendingIdeas.isEmpty)
+        model.sharedGiftLink = nil
+        model.closeSharedGiftLink()
+        await model.resume()
+        XCTAssertNil(model.sharedGiftLink)
+    }
+
     func testChangingServerInvalidatesExtensionBindingAndCountdown() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

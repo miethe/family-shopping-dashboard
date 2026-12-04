@@ -50,6 +50,71 @@ final class GiftSheetTests: XCTestCase {
                        ["Light-up tracing pad · Wren", "Target", "Crayola", "Bought", "Brand picture"])
     }
 
+    func testLinkRefusalKeepsTypedLinkAndManualFields() throws {
+        let link = "https://cloud-cart.example/refused"
+        let payload = Data("""
+        {"status":"shop_refused","url":"\(link)","reason":"shop_refused"}
+        """.utf8)
+        let preview = try JSONDecoder().decode(GiftLinkPreview.self, from: payload)
+        var draft = GiftSheetDraft()
+        draft.url = link
+        draft.name = "Rainbow blocks"
+        XCTAssertEqual(GiftLinkReview(preview), .refused)
+        draft.confirmLink(preview)
+        XCTAssertEqual(draft.name, "Rainbow blocks")
+        XCTAssertEqual(draft.normalizedLink, link)
+        XCTAssertNil(draft.imageUrl)
+        XCTAssertTrue(draft.canSave)
+    }
+
+    func testLinkAndLookupChoicesOnlyChangeDraftWhenApplied() {
+        let link = "https://cloud-cart.example/blocks"
+        let preview = GiftLinkPreview(url: link, title: "Rainbow blocks", imageUrl: link + ".png",
+                                      price: 24, currency: "USD")
+        var draft = GiftSheetDraft()
+        draft.url = link
+        XCTAssertEqual(GiftLinkReview(preview), .offered)
+        XCTAssertEqual(draft.name, "")
+        XCTAssertNil(draft.imageUrl)
+        XCTAssertEqual(draft.price, "")
+        draft.confirmLink(preview)
+        XCTAssertEqual(draft.name, "Rainbow blocks")
+        XCTAssertEqual(draft.imageUrl, link + ".png")
+        XCTAssertEqual(draft.price, "24")
+
+        let store = CatalogEntry(id: 12, name: "Cloud Cart")
+        draft.pickPicture(link + "-side.png")
+        draft.pickOffer(price: 26, store: store)
+        draft.pickOffer(price: 27, store: store)
+        XCTAssertEqual(draft.imageUrl, link + "-side.png")
+        XCTAssertEqual(draft.price, "27")
+        XCTAssertEqual(draft.stores, [store])
+    }
+
+    func testUnsureOrNonUSDPricesAreNotApplied() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let payload = Data("""
+        {"status":"preview","url":"https://cloud-cart.example/blocks","price":"24.99","price_unsure":true,"currency":"USD"}
+        """.utf8)
+        let preview = try decoder.decode(GiftLinkPreview.self, from: payload)
+        var draft = GiftSheetDraft()
+        draft.confirmLink(preview)
+        XCTAssertEqual(draft.price, "")
+        XCTAssertTrue(pulledPrice(try XCTUnwrap(preview.price), currency: "USD", unsure: true).contains("Unsure"))
+        XCTAssertNil(usablePulledPrice(24, currency: "EUR", unsure: false))
+    }
+
+    func testLookupEntryVisibility() {
+        XCTAssertEqual(GiftLookupEntry(availability: nil, visible: true), .hidden)
+        XCTAssertEqual(GiftLookupEntry(availability: .off, visible: true), .hidden)
+        XCTAssertEqual(GiftLookupEntry(availability: .premiumRequired, visible: true), .premium)
+        XCTAssertEqual(GiftLookupEntry(availability: .available, visible: true), .search)
+        for status in [GiftLookupAvailability.off, .premiumRequired, .available] {
+            XCTAssertEqual(GiftLookupEntry(availability: status, visible: false), .hidden)
+        }
+    }
+
     func testLongestBrandGuessAndExplicitNoBrand() {
         var draft = GiftSheetDraft()
         draft.name = "junior kite kit"

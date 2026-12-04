@@ -108,7 +108,9 @@ targets:
     platform: iOS
     sources:
       - path: ShareIdea
-        excludes: [Info.plist]
+        excludes: [Info.plist, ShopProduct.js]
+      - path: ShareIdea/ShopProduct.js
+        buildPhase: resources
     dependencies:
       - package: FamilyGiftingKit
         product: GiftingExtensions
@@ -124,14 +126,16 @@ targets:
     info:
       path: ShareIdea/Info.plist
       properties:
-        CFBundleDisplayName: Family Gifting
+        CFBundleDisplayName: Confetti
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
           NSExtensionAttributes:
+            NSExtensionJavaScriptPreprocessingFile: ShopProduct
             NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
   FamilyGiftingTests:

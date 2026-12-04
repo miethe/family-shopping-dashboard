@@ -175,6 +175,49 @@ public struct ExtensionStore: Sendable {
         }
     }
 
+    public func saveGiftLink(url: String, notes: String, product: SharedProduct?, using binding: ShareBinding) throws {
+        guard let url = SharedIdeaDraft.webURL(url) else { throw ExtensionStoreError.invalidURL }
+        let detail = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard detail.unicodeScalars.count <= 4_096 else { throw ExtensionStoreError.invalidNotes }
+        try locked {
+            guard try active()?.binding == binding else { throw ExtensionStoreError.accountChanged }
+            let link = SharedGiftLink(id: UUID(), account: binding.account, url: url.absoluteString,
+                                      notes: detail.isEmpty ? nil : detail, product: product)
+            try FileManager.default.createDirectory(at: giftLinks, withIntermediateDirectories: true)
+            try write(link, to: linkFile(link.id))
+        }
+    }
+
+    public func pendingGiftLink(for account: String) throws -> SharedGiftLink? {
+        try locked {
+            guard try active()?.binding.account == account,
+                  FileManager.default.fileExists(atPath: giftLinks.path) else { return nil }
+            let files = try FileManager.default.contentsOfDirectory(at: giftLinks, includingPropertiesForKeys: [.creationDateKey])
+            let ordered = try files.filter { $0.pathExtension == "json" }
+                .map { ($0, try $0.resourceValues(forKeys: [.creationDateKey]).creationDate ?? .distantPast) }
+                .sorted { $0.1 < $1.1 }
+            for (file, _) in ordered {
+                let link = try JSONDecoder().decode(SharedGiftLink.self, from: Data(contentsOf: file))
+                if link.account == account && file.lastPathComponent == linkFile(link.id).lastPathComponent { return link }
+            }
+            return nil
+        }
+    }
+
+    public func removeGiftLink(id: UUID, for account: String) throws {
+        try locked {
+            guard try active()?.binding.account == account else { return }
+            let file = linkFile(id)
+            guard FileManager.default.fileExists(atPath: file.path) else { return }
+            let link = try JSONDecoder().decode(SharedGiftLink.self, from: Data(contentsOf: file))
+            guard link.account == account, link.id == id else { return }
+            try remove(file)
+        }
+    }
+
+    private var giftLinks: URL { directory.appendingPathComponent("gift-links", isDirectory: true) }
+    private func linkFile(_ id: UUID) -> URL { giftLinks.appendingPathComponent(id.uuidString + ".json") }
+
     /// The app supplies a durable, idempotent journal write before an outbox item is removed.
     public func importIdeas(for account: String, enqueue: (SharedIdea) throws -> Void) throws {
         try locked {
