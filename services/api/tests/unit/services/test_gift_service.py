@@ -12,6 +12,8 @@ from app.models.gift import Gift, GiftPriority, GiftStatus
 from app.repositories.gift import GiftRepository
 from app.schemas.gift import GiftCreate, GiftResponse, GiftUpdate
 from app.services.gift import GiftService
+from app.services.shop_page import ShopRefusedError
+from app.services.shop_preview import ProductDetails
 
 
 _NOW = datetime(2025, 1, 1, tzinfo=timezone.utc)
@@ -243,63 +245,21 @@ class TestGiftService:
         assert result is False
 
     @pytest.mark.asyncio
-    @patch("app.services.gift.httpx.AsyncClient")
-    async def test_parse_url_metadata_success(
-        self, mock_httpx: AsyncMock, gift_service: GiftService
-    ) -> None:
-        """Test URL metadata parsing successfully extracts title and price."""
-        # Arrange
-        mock_response = AsyncMock()
-        mock_response.text = """
-        <html>
-            <head>
-                <meta property="og:title" content="Amazing Product" />
-                <meta property="og:image" content="https://example.com/img.jpg" />
-            </head>
-            <body>
-                <div>Price: $49.99</div>
-            </body>
-        </html>
-        """
-        mock_response.raise_for_status = AsyncMock()
-
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client.__aexit__.return_value = None
-        mock_client.get.return_value = mock_response
-        mock_httpx.return_value = mock_client
-
-        # Act
+    @patch("app.services.gift.read_product")
+    async def test_parse_url_metadata_success(self, read_product, gift_service):
+        read_product.return_value = ProductDetails(
+            "Amazing Product", "https://example.com/img.jpg", Decimal("49.99"), True, "USD", None,
+        )
         result = await gift_service._parse_url_metadata("https://example.com/product")
-
-        # Assert
-        assert "name" in result
-        assert result["name"] == "Amazing Product"
-        assert "image_url" in result
-        assert result["image_url"] == "https://example.com/img.jpg"
-        assert "price" in result
-        assert result["price"] == Decimal("49.99")
+        assert result == {
+            "name": "Amazing Product", "image_url": "https://example.com/img.jpg", "price": None,
+        }
 
     @pytest.mark.asyncio
-    @patch("app.services.gift.httpx.AsyncClient")
-    async def test_parse_url_metadata_failure_fallback(
-        self, mock_httpx: AsyncMock, gift_service: GiftService
-    ) -> None:
-        """Test URL parsing falls back gracefully on error."""
-        # Arrange
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client.__aexit__.return_value = None
-        mock_client.get.side_effect = Exception("Network error")
-        mock_httpx.return_value = mock_client
-
+    @patch("app.services.gift.read_product", side_effect=ShopRefusedError("network"))
+    async def test_parse_url_metadata_failure_fallback(self, read_product, gift_service):
         url = "https://example.com/error"
-
-        # Act
-        result = await gift_service._parse_url_metadata(url)
-
-        # Assert
-        assert result == {"name": url}
+        assert await gift_service._parse_url_metadata(url) == {"name": url}
 
     @pytest.mark.asyncio
     @patch.object(GiftService, "_parse_url_metadata")

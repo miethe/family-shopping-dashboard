@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useId, useRef, useState, type ClipboardEventHandler, type ReactNode, type Ref } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { GiftImage } from '@/components/common/GiftImage';
 import { Input } from '@/components/ui/input';
@@ -38,6 +38,9 @@ export interface GiftDraft {
   storeIds: number[];
   brandChoice: number | null | undefined;
   price: string;
+  pulledPrice?: string;
+  pulledStore?: CatalogEntry;
+  pulledBrand?: CatalogEntry;
   status: GiftStatus;
   occurrenceId?: number;
   imageUrl: string | null;
@@ -166,7 +169,7 @@ export function GiftLook({ name, imageUrl, brand, status }: {
 }
 
 export function GiftStep({
-  step, draft, onChange, brand, guessed, gift, onBusyChange,
+  step, draft, onChange, brand, guessed, gift, onBusyChange, nameRef, onLinkPaste, linkFeedback,
 }: {
   step: number;
   draft: GiftDraft;
@@ -175,6 +178,9 @@ export function GiftStep({
   guessed?: CatalogEntry;
   gift?: Gift;
   onBusyChange: (busy: boolean) => void;
+  nameRef?: Ref<HTMLInputElement>;
+  onLinkPaste?: ClipboardEventHandler<HTMLInputElement>;
+  linkFeedback?: ReactNode;
 }) {
   const { recipients, unavailable } = useGiftRecipients();
   const { data: holidays } = useOccurrences();
@@ -187,7 +193,7 @@ export function GiftStep({
   switch (step) {
     case 0:
       return <>
-        <Input label="Name (required)" value={draft.name} maxLength={255}
+        <Input ref={nameRef} label="Name (required)" value={draft.name} maxLength={255}
           onChange={(event) => onChange({ name: event.target.value })} />
         <fieldset className={styles.people}>
           <legend>Who is it for?</legend>
@@ -207,22 +213,26 @@ export function GiftStep({
           </div>
         </fieldset>
         <div className={styles.link}><Input label="or paste a link" type="text" inputMode="url"
-          maxLength={2048} value={draft.url} onChange={(event) => onChange({ url: event.target.value })} /></div>
+          maxLength={2048} value={draft.url} onPaste={onLinkPaste}
+          onChange={(event) => onChange({ url: event.target.value })} />{linkFeedback}</div>
       </>;
     case 1:
-      return <CatalogPicker kind="store" hideHeading value={draft.storeIds} initial={gift?.stores}
+      return <CatalogPicker kind="store" hideHeading value={draft.storeIds} initial={draft.pulledStore ? [draft.pulledStore] : gift?.stores}
         onChange={(storeIds) => onChange({ storeIds })} onBusyChange={onBusyChange} />;
     case 2:
       return <CatalogPicker kind="brand" hideHeading value={brand?.id ?? null} guessed={guessed}
-        initial={gift?.brand ? [gift.brand] : undefined}
+        initial={draft.pulledBrand ? [draft.pulledBrand] : gift?.brand ? [gift.brand] : undefined}
         onChange={(brandChoice) => onChange({ brandChoice })} onBusyChange={onBusyChange} />;
     case 3:
       return <>
         <div className={styles.priceField}>
           <Input label="Price" type="number" min="0" step="0.01" inputMode="decimal" placeholder="0.00"
-            className={styles.priceInput} value={draft.price} onChange={(event) => onChange({ price: event.target.value })} />
+            className={styles.priceInput} value={draft.price} onChange={(event) => onChange({ price: event.target.value, pulledPrice: undefined })} />
           <span aria-hidden="true">$</span>
         </div>
+        {draft.pulledPrice && <p className={styles.priceHint}>
+          The shop showed {draft.pulledPrice}. Enter a confirmed price in dollars to save it.
+        </p>}
         {statusManagedInHoliday(existingHolidays) ? <GiftStatusHolidays holidays={existingHolidays} /> : (
           <fieldset className={styles.status}>
             <legend>Status</legend>

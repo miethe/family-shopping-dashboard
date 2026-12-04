@@ -92,3 +92,49 @@ async def test_delete_gift(
     """Test deleting a gift."""
     response = await client.delete(f"/api/v1/gifts/{test_gift.id}", headers=auth_headers)
     assert response.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_preview_reads_catalog_and_saves_nothing(client, auth_headers, async_session, monkeypatch):
+    from pathlib import Path
+
+    import httpx
+    from sqlalchemy import func, select
+
+    from app.models.brand import Brand
+    from app.models.store import Store
+    from app.services import shop_preview
+
+    brand = Brand(name="Little Orbit", name_key="little orbit")
+    store = Store(name="Cloud Cart", name_key="cloud cart", domain="cloudcart.co.uk")
+    async_session.add_all([brand, store])
+    await async_session.commit()
+
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "shop_pages"
+    url = "https://toys.cloudcart.co.uk/pocket-observatory"
+
+    async def fixture_page(value):
+        assert value == url
+        return (fixtures / "json_ld.html").read_bytes(), httpx.URL(value)
+
+    monkeypatch.setattr(shop_preview, "fetch_shop_page", fixture_page)
+    before = await async_session.scalar(select(func.count(Gift.id)))
+    response = await client.post("/api/v1/gifts/preview", json={"url": url}, headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "preview", "title": "Pocket Observatory",
+        "image_url": "https://toys.cloudcart.co.uk/observatory.png",
+        "price": "24.99", "price_unsure": False, "currency": "USD",
+        "store": {"id": store.id, "name": "Cloud Cart", "domain": "cloudcart.co.uk", "mark_url": None},
+        "brand_guess": {"id": brand.id, "name": "Little Orbit", "domain": None, "mark_url": None},
+        "url": url,
+    }
+    assert await async_session.scalar(select(func.count(Gift.id))) == before
+
+
+@pytest.mark.asyncio
+async def test_preview_returns_typed_refusal(client, auth_headers):
+    url = "file:///fixture.html"
+    response = await client.post("/api/v1/gifts/preview", json={"url": url}, headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json() == {"status": "shop_refused", "url": url, "reason": "invalid_url"}

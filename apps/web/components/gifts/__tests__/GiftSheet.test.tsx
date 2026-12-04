@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
+import type { GiftLinkPreview } from '@/lib/api/gift-preview';
 import { apiClient } from '@/lib/api/client';
 import { GiftPriority, type Gift } from '@/types';
 import { AddGiftModal } from '../AddGiftModal';
@@ -51,7 +52,7 @@ const edit = () => <GiftEditModal gift={gift} isOpen onClose={vi.fn()} />;
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const fillName = () => fireEvent.change(screen.getByLabelText(/Name \(required\)/), { target: { value: gift.name } });
 
-test('saves from step one with just a name and stores a pasted URL without pulling it', async () => {
+test('saves from step one without a recipient and keeps a manually typed URL', async () => {
   const { user, post } = mount(add(), { ...gift, status: 'idea', person_ids: [] });
   expect(button('Save idea')).toBeDisabled();
   fillName();
@@ -63,6 +64,100 @@ test('saves from step one with just a name and stores a pasted URL without pulli
   }));
   await user.click(button('Add another'));
   expect(screen.getByLabelText(/Name \(required\)/)).toHaveValue('');
+});
+
+const shopLink = 'https://cloudcart.example/observatory';
+const preview: GiftLinkPreview = {
+  status: 'preview', url: shopLink, title: 'Pocket Observatory',
+  image_url: 'https://cloudcart.example/observatory.png', price: '24.99',
+  price_unsure: false, currency: 'USD', brand_guess: { id: 20, name: 'Little Orbit' },
+  store: { id: 21, name: 'Cloud Cart', domain: 'cloudcart.example' },
+};
+
+function pasteLink(value = shopLink) {
+  const field = screen.getByLabelText<HTMLInputElement>('or paste a link');
+  field.setSelectionRange(0, field.value.length);
+  fireEvent.paste(field, { clipboardData: { getData: () => value } });
+}
+
+test('shows pulled details and only fills the draft after Looks right', async () => {
+  const { user, post } = mount(add());
+  post.mockResolvedValueOnce(preview);
+  pasteLink();
+  const card = await screen.findByRole('region', { name: 'Link preview' });
+  expect(within(card).getByRole('img', { name: preview.title! })).toHaveAttribute('src', preview.image_url);
+  expect(within(card).getByText('$24.99')).toBeVisible();
+  expect(within(card).getByText('from cloudcart.example')).toBeVisible();
+  expect(screen.getByLabelText('Name (required)')).toHaveValue('');
+  expect(post).toHaveBeenCalledExactlyOnceWith('/gifts/preview', { url: shopLink });
+
+  await user.click(button('Looks right'));
+  expect(screen.getByLabelText('Name (required)')).toHaveValue(preview.title);
+  expect(screen.queryByRole('region', { name: 'Link preview' })).toBeNull();
+  await user.click(button('Next'));
+  expect(button('Cloud Cart')).toHaveAttribute('aria-pressed', 'true');
+  await user.click(button('Next'));
+  expect(button('Little Orbit')).toHaveAttribute('aria-pressed', 'true');
+  await user.click(button('Save'));
+  expect(post).toHaveBeenLastCalledWith('/gifts', expect.objectContaining({
+    name: preview.title, url: shopLink, price: 24.99, store_ids: [21], brand_id: 20,
+    image_url: preview.image_url,
+  }));
+}, 15_000);
+
+test('Fix something focuses the name and discards the pulled fields', async () => {
+  const { user, post } = mount(add());
+  post.mockResolvedValueOnce(preview);
+  pasteLink();
+  await user.click(await screen.findByRole('button', { name: 'Fix something' }));
+  const name = screen.getByLabelText('Name (required)');
+  expect(name).toHaveFocus();
+  expect(name).toHaveValue('');
+  expect(screen.queryByRole('region', { name: 'Link preview' })).toBeNull();
+  await user.type(name, 'Observatory kit');
+  await user.click(button('Save idea'));
+  expect(post).toHaveBeenLastCalledWith('/gifts', expect.objectContaining({
+    name: 'Observatory kit', url: shopLink, price: null, store_ids: [], brand_id: null, image_url: null,
+  }));
+}, 15_000);
+
+test('a refused shop leaves the link and can be saved by hand', async () => {
+  const { user, post } = mount(add());
+  post.mockResolvedValueOnce({ status: 'shop_refused', url: shopLink, reason: 'http_403' });
+  pasteLink();
+  expect(await screen.findByText('That shop would not share details. We kept the link.')).toBeVisible();
+  expect(screen.getByLabelText('or paste a link')).toHaveValue(shopLink);
+  expect(button('Save idea')).toBeDisabled();
+  fillName();
+  await user.click(button('Save idea'));
+  expect(post).toHaveBeenLastCalledWith('/gifts', expect.objectContaining({ name: gift.name, url: shopLink }));
+});
+
+test('an approximate price remains a hint and quick save leaves the price empty', async () => {
+  const { user, post } = mount(add());
+  post.mockResolvedValueOnce({ ...preview, price_unsure: true });
+  fillName();
+  pasteLink();
+  expect(await screen.findByText('about $24.99')).toBeVisible();
+  await user.click(button('Looks right'));
+  expect(screen.getByLabelText('Name (required)')).toHaveValue(gift.name);
+  for (let step = 0; step < 3; step++) await user.click(button('Next'));
+  expect(screen.getByText(/The shop showed about/)).toBeVisible();
+  expect(screen.getByLabelText('Price')).toHaveValue(null);
+  await user.click(button('Save'));
+  expect(post).toHaveBeenLastCalledWith('/gifts', expect.objectContaining({ name: gift.name, price: null }));
+}, 15_000);
+
+test('ignores the result of a preview for a replaced link', async () => {
+  const { post } = mount(add());
+  let complete!: (result: GiftLinkPreview) => void;
+  post.mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
+  post.mockResolvedValueOnce({ status: 'shop_refused', url: 'https://closed.example/', reason: 'http_403' });
+  pasteLink();
+  pasteLink('https://closed.example/');
+  expect(await screen.findByText('That shop would not share details. We kept the link.')).toBeVisible();
+  complete(preview);
+  expect(screen.queryByRole('region', { name: 'Link preview' })).toBeNull();
 });
 
 test('skips all four optional steps and still saves', async () => {

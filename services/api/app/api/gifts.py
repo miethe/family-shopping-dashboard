@@ -15,9 +15,20 @@ from app.schemas.gift import (
     GiftUpdate,
     MarkPurchasedRequest,
 )
+from app.schemas.gift_preview import GiftLinkPreview, GiftLinkRequest, ShopRefusal
 from app.services.gift import GiftService
+from app.services.shop_preview import preview_gift_link
 
 router = APIRouter(prefix="/gifts", tags=["gifts"])
+
+
+@router.post("/preview", response_model=GiftLinkPreview | ShopRefusal)
+async def preview_link(
+    data: GiftLinkRequest,
+    current_user_id: int = Depends(get_current_user),
+    db: AsyncSession = Depends(get_gift_db),
+) -> GiftLinkPreview | ShopRefusal:
+    return await preview_gift_link(data.url, db)
 
 
 @router.get(
