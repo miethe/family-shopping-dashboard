@@ -700,7 +700,6 @@ private struct PersonDraft {
 }
 
 private extension String {
-    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     var nonEmpty: String? { trimmed.isEmpty ? nil : trimmed }
 }
 
@@ -846,10 +845,7 @@ struct PersonProfileView: View {
                 } label: {
                     ConfettiCard {
                         HStack(spacing: 12) {
-                            Image(systemName: "gift.fill").foregroundStyle(theme.accent)
-                                .frame(width: 46, height: 46)
-                                .background(theme.accentSoft, in: RoundedRectangle(cornerRadius: 13))
-                                .accessibilityHidden(true)
+                            GiftPicture(model: model, gift: gift).frame(width: 46, height: 46)
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(gift.name).font(ConfettiFont.subheading)
                                 if let price = gift.salePrice ?? gift.price {
@@ -1357,25 +1353,25 @@ private struct PersonPhotoFields: View {
 }
 
 private func loadPersonJPEG(_ item: PhotosPickerItem) async throws -> Data {
-    guard let data = try await item.loadTransferable(type: Data.self) else { throw PersonPhotoError.unreadable }
-    return try await Task.detached(priority: .userInitiated) { try preparePersonJPEG(data) }.value
+    guard let data = try await item.loadTransferable(type: Data.self) else { throw PhotoPreparationError.unreadable }
+    return try await Task.detached(priority: .userInitiated) { try preparePhotoJPEG(data) }.value
 }
 
-private func preparePersonJPEG(_ data: Data) throws -> Data {
+func preparePhotoJPEG(_ data: Data) throws -> Data {
     let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                    kCGImageSourceThumbnailMaxPixelSize: 1200] as CFDictionary
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { throw PersonPhotoError.unreadable }
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { throw PhotoPreparationError.unreadable }
     let result = NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(result, UTType.jpeg.identifier as CFString, 1, nil) else {
-        throw PersonPhotoError.unreadable
+        throw PhotoPreparationError.unreadable
     }
     CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else { throw PersonPhotoError.unreadable }
+    guard CGImageDestinationFinalize(destination) else { throw PhotoPreparationError.unreadable }
     return result as Data
 }
 
-private enum PersonPhotoError: LocalizedError {
+enum PhotoPreparationError: LocalizedError {
     case unreadable
     var errorDescription: String? { "This photo couldn’t be opened. Choose another image." }
 }

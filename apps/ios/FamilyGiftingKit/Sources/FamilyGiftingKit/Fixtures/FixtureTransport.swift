@@ -8,6 +8,7 @@ public enum FixtureScenario: String, CaseIterable, Sendable {
 public actor FixtureTransport: HTTPTransport {
     public static let token = "fixture-token"
     public static let recipientEventID = 9001
+    private static let viewerPersonID = 1
 
     public let scenario: FixtureScenario
     private var fixtures: Object?
@@ -17,6 +18,7 @@ public actor FixtureTransport: HTTPTransport {
     private var occurrenceRecords: [Object] = []
     private var createdChristmas = false
     private var groupRecords: [Int: [Object]] = [:]
+    private var addedCatalog: [CatalogKind: [Object]] = [:]
     private var matchedFixturePerson: Int?
     private let offlineWrites: Bool
 
@@ -46,11 +48,14 @@ public actor FixtureTransport: HTTPTransport {
             return try json(user.merging(["token": token], uniquingKeysWith: { _, new in new }))
         }
 
+        if path.hasPrefix("/api/v1/catalog-marks/") { return try notFound() }
+
         guard request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.token)" else {
             return try error(401, code: "UNAUTHORIZED", message: "Sign in to continue.")
         }
 
         let query = FixtureQuery(url)
+        if let response = try catalogResponse(request, query: query, fixtures: fixtures) { return response }
         if let response = try mutation(request, fixtures: fixtures) { return response }
         if path == "/api/v1/gifting/occurrences" && method == "GET" { return try json(occurrenceRecords) }
         if path.hasPrefix("/api/v1/gifting/occurrences/"), method == "GET" {
@@ -76,6 +81,8 @@ public actor FixtureTransport: HTTPTransport {
         case ("GET", "/api/v1/dashboard"):
             let key = scenario == .christmas ? "christmas_dashboard" : "sample_dashboard"
             return try json(scenario == .empty ? emptyDashboard : fixtures[key] ?? emptyDashboard)
+        case ("GET", "/api/v1/person-bindings"):
+            return try json(["viewer_person_id": Self.viewerPersonID, "bindings": []])
         case ("GET", "/api/v1/persons"):
             let people = records("persons", in: fixtures).filter { person in
                 guard let groupId = query.integers("group_id").first else { return true }
@@ -140,9 +147,21 @@ public actor FixtureTransport: HTTPTransport {
         ]
     }
 
-    private func records(_ key: String, in fixtures: Object) -> [Object] {
+    private func allRecords(_ key: String, in fixtures: Object) -> [Object] {
         let base = changed[key] ?? (scenario == .empty ? [] : fixtures[key] as? [Object] ?? [])
         return key == "gifts" ? addedGifts + base : base
+    }
+
+    private func records(_ key: String, in fixtures: Object) -> [Object] {
+        let rows = allRecords(key, in: fixtures)
+        return key == "gifts" ? visibleGifts(rows) : rows
+    }
+
+    private func visibleGifts(_ gifts: [Object]) -> [Object] {
+        gifts.filter { gift in
+            gift["status"] as? String == "received" ||
+                (gift["person_ids"] as? [Int])?.contains(Self.viewerPersonID) != true
+        }
     }
 
     private func filteredGifts(in fixtures: Object, query: FixtureQuery) -> [Object] {
@@ -236,10 +255,10 @@ public actor FixtureTransport: HTTPTransport {
               let name = body["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return try error(422, code: "VALIDATION_ERROR", message: "Enter a gift name.")
         }
-        let id = (records("gifts", in: fixtures).compactMap { $0["id"] as? Int }.max() ?? 0) + 1
+        let id = (allRecords("gifts", in: fixtures).compactMap { $0["id"] as? Int }.max() ?? 0) + 1
         let timestamp = ISO8601DateFormatter().string(from: .now)
         let personIds = body["person_ids"] as? [Int] ?? []
-        let gift: Object = [
+        var gift: Object = [
             "id": id, "name": name, "url": body["url"] ?? NSNull(), "notes": body["notes"] ?? NSNull(),
             "price": body["price"] ?? NSNull(), "image_url": NSNull(), "source": body["source"] ?? NSNull(), "description": NSNull(),
             "priority": "medium", "status": "idea", "quantity": 1, "sale_price": NSNull(), "purchase_date": NSNull(),
@@ -247,8 +266,63 @@ public actor FixtureTransport: HTTPTransport {
             "gift_people": personIds.map { ["person_id": $0, "role": "recipient"] },
             "list_items": [], "created_at": timestamp, "updated_at": timestamp
         ]
+        applyGiftFields(body, to: &gift)
         addedGifts.insert(gift, at: 0)
         return try json(gift, status: 201)
+    }
+
+    private func catalogRecords(_ kind: CatalogKind) -> [Object] {
+        let extra = kind == .store ? ["Apple", "Michaels", "REI"] : ["Playmobil", "Ravensburger"]
+        let starters: [Object] = (kind.starterNames + extra).enumerated().map { index, name in
+            ["id": index + 1, "name": name]
+        }
+        return starters + (addedCatalog[kind] ?? [])
+    }
+
+    private func catalogResponse(_ request: URLRequest, query: FixtureQuery, fixtures: Object) throws -> HTTPResponse? {
+        guard let path = request.url?.path,
+              let kind = CatalogKind.allCases.first(where: { path == $0.path || path == $0.path + "/recents" })
+        else { return nil }
+        let entries = catalogRecords(kind)
+        if path.hasSuffix("/recents") {
+            let ids = records("gifts", in: fixtures).flatMap { gift in
+                switch kind {
+                case .store: (gift["stores"] as? [Object] ?? []).compactMap { $0["id"] as? Int }
+                case .brand: [gift["brand_id"] as? Int].compactMap { $0 }
+                }
+            }
+            return try json(entries.filter { ids.contains($0["id"] as? Int ?? -1) })
+        }
+        if request.httpMethod == "GET" { return try paginated(entries, query: query) }
+        guard request.httpMethod == "POST", let data = request.httpBody,
+              let body = try JSONSerialization.jsonObject(with: data) as? Object,
+              let name = body["name"] as? String, !name.isEmpty else { return try notFound() }
+        if let entry = entries.first(where: { ($0["name"] as? String)?.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+            return try json(entry, status: 201)
+        }
+        let entry: Object = ["id": entries.count + 1, "name": name]
+        addedCatalog[kind, default: []].append(entry)
+        return try json(entry, status: 201)
+    }
+
+    private func applyGiftFields(_ body: Object, to gift: inout Object) {
+        for field in ["status", "image_url", "brand_id"] {
+            if let value = body[field] { gift[field] = value }
+        }
+        if let brand = body["brand_id"] {
+            gift["brand"] = catalogRecords(.brand).first { $0["id"] as? Int == brand as? Int } as Any? ?? NSNull()
+        }
+        if let ids = body["store_ids"] as? [Int] {
+            gift["stores"] = ids.compactMap { id in catalogRecords(.store).first { $0["id"] as? Int == id } }
+        }
+        if let ids = body["person_ids"] as? [Int] {
+            gift["gift_people"] = ids.map { ["person_id": $0, "role": "recipient"] }
+        }
+        if let occurrence = body["occurrence_id"] as? Int,
+           let holiday = occurrenceRecords.first(where: { $0["id"] as? Int == occurrence }) {
+            gift["status_holidays"] = [holiday.filter { ["id", "name", "date", "closed"].contains($0.key) }]
+            gift["holiday_can_move"] = true
+        }
     }
 
     private func mutation(_ request: URLRequest, fixtures: Object) throws -> HTTPResponse? {
@@ -313,15 +387,22 @@ public actor FixtureTransport: HTTPTransport {
             guard method == (parts[2] == "gifts" ? "PATCH" : "PUT") else {
                 return try error(405, code: "METHOD_NOT_ALLOWED", message: "This fixture does not support that method.")
             }
-            let key = parts[2]; var rows = records(key, in: fixtures)
+            let key = parts[2]
+            var rows = allRecords(key, in: fixtures)
+            if key == "gifts" {
+                guard visibleGifts(rows).contains(where: { $0["id"] as? Int == id }) else { return try notFound() }
+            }
             guard let index = rows.firstIndex(where: { $0["id"] as? Int == id }) else { return try notFound() }
             rows[index].merge(body, uniquingKeysWith: { _, n in n }); rows[index]["updated_at"] = now
             if let ids = body["group_ids"] as? [Int] { rows[index]["groups"] = records("groups", in: fixtures).filter { ids.contains($0["id"] as? Int ?? -1) } }
-            if key == "gifts" { addedGifts = [] }
+            if key == "gifts" {
+                applyGiftFields(body, to: &rows[index])
+                addedGifts = []
+            }
             changed[key] = rows; return try json(rows[index])
         }
         if parts.count == 5, parts[2] == "list-items", method == "PUT", let id = Int(parts[3]) {
-            var gifts = records("gifts", in: fixtures)
+            var gifts = allRecords("gifts", in: fixtures)
             for index in gifts.indices {
                 var links = gifts[index]["list_items"] as? [Object] ?? []
                 if let link = links.firstIndex(where: { $0["id"] as? Int == id }) {
@@ -425,8 +506,10 @@ extension FixtureTransport {
 
     private var sampleGroupPeople: [Object] {
         func gift(_ id: Int, _ name: String, _ state: String, _ price: String) -> Object {
-            ["id": id, "name": name, "state": state, "price": price, "quantity": 1,
-             "url": NSNull(), "image_url": NSNull()]
+            var row: Object = ["id": id, "name": name, "state": state, "price": price, "quantity": 1,
+                               "url": NSNull(), "image_url": NSNull()]
+            if id == 912 { row["brand"] = catalogRecords(.brand).first { $0["name"] as? String == "Crayola" } }
+            return row
         }
         return [
             ["person_id": 901, "person_name": "Avery", "photo_url": StickerImage(icon: .fox, tint: .pink).dataURI,

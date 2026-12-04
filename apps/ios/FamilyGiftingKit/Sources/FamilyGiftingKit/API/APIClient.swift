@@ -358,6 +358,12 @@ public actor APIClient {
         return try await send(path).body
     }
 
+    public func catalogMarkData(at path: String) async throws -> Data {
+        guard path.range(of: #"^/catalog-marks/[0-9a-f]{64}\.png$"#,
+                         options: .regularExpression) != nil else { throw APIError.invalidPayload }
+        return try await send("/api/v1" + path, authenticated: false).body
+    }
+
     /// Read-only diagnostics preserve coding paths without exposing response contents.
     public func smokeRead<T: Decodable & Sendable>(_ path: String, as type: T.Type) async throws -> T {
         try await request(path, authenticated: path != "/health", diagnostic: true)

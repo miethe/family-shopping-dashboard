@@ -131,6 +131,10 @@ public enum GiftPriority: String, Codable, CaseIterable, Sendable {
 public struct Gift: Codable, Identifiable, Sendable {
     public let id: Int
     public let name: String
+    public let brand: CatalogEntry?
+    public let brandId: Int?
+    public let purchaserId: Int?
+    public let holidayCanMove: Bool?
     public let url: String?
     @OptionalMoney public var price: Decimal?
     public let imageUrl: String?
@@ -161,9 +165,14 @@ public struct GiftStatusHoliday: Codable, Identifiable, Sendable {
     public let closed: Bool
 }
 
-public struct LabeledLink: Codable, Sendable {
+public struct LabeledLink: Codable, Equatable, Sendable {
     public let label: String
     public let url: String
+
+    public init(label: String, url: String) {
+        self.label = label
+        self.url = url
+    }
 }
 
 public struct StoreSummary: Codable, Identifiable, Sendable {
@@ -190,13 +199,25 @@ public struct GiftCreate: Encodable, Sendable {
     public let notes: String?
     public let price: Decimal?
     public let personIds: [Int]
+    public let status: GiftStatus?
+    public let storeIds: [Int]?
+    public let brandId: Int?
+    public let occurrenceId: Int?
+    public let imageUrl: String?
 
-    public init(name: String, url: String? = nil, notes: String? = nil, price: Decimal? = nil, personIds: [Int] = []) {
+    public init(name: String, url: String? = nil, notes: String? = nil, price: Decimal? = nil,
+                personIds: [Int] = [], status: GiftStatus? = nil, storeIds: [Int]? = nil,
+                brandId: Int? = nil, occurrenceId: Int? = nil, imageUrl: String? = nil) {
         self.name = name
         self.url = url
         self.notes = notes
         self.price = price
         self.personIds = personIds
+        self.status = status
+        self.storeIds = storeIds
+        self.brandId = brandId
+        self.occurrenceId = occurrenceId
+        self.imageUrl = imageUrl
     }
 }
 

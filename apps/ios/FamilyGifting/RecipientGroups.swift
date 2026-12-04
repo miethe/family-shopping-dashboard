@@ -405,17 +405,8 @@ private struct GroupGiftThumb: View {
     let model: AppModel
 
     var body: some View {
-        let fallback = gift.state == .idea ? "lightbulb" : "gift"
-        color.frame(width: 30, height: 30)
-            .overlay {
-                if let url = giftImageURL(gift.imageUrl, model: model) {
-                    ConfettiRemoteImage(url: url) { Image(systemName: fallback) }
-                } else {
-                    Image(systemName: fallback)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .accessibilityLabel(gift.name)
+        GiftPicture(model: model, imageURL: gift.imageUrl, state: gift.state, brand: gift.brand, tint: color)
+            .frame(width: 30, height: 30)
     }
 }
 
