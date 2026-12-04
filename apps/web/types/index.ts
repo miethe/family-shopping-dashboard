@@ -458,6 +458,8 @@ export interface GiftSummary {
   url: string | null;
   price: number | null;
   image_url: string | null;
+  status?: GiftStatus;
+  brand?: CatalogEntry | null;
   priority: GiftPriority;
   quantity: number;
   sale_price: number | null;

@@ -1,7 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import Image from '@/components/common/MediaImage';
+import type { CatalogEntry, GiftStatus } from '@/types';
+import { GiftImage } from '@/components/common/GiftImage';
 import { cn } from '@/lib/utils';
 import {
   Tooltip,
@@ -30,6 +31,8 @@ export interface TooltipItem {
   price: number;
   status: 'purchased' | 'planned';
   imageUrl?: string;
+  giftStatus?: GiftStatus;
+  brand?: CatalogEntry | null;
 }
 
 export interface StackedProgressBarProps {
@@ -281,23 +284,8 @@ export function StackedProgressBar({
                 onClick={() => onItemClick?.(item.id)}
               >
                 {/* Image thumbnail */}
-                {item.imageUrl ? (
-                  <div className="relative w-10 h-10 rounded-sm overflow-hidden flex-shrink-0">
-                    <Image
-                      src={item.imageUrl}
-                      alt={item.name}
-                      fill
-                      sizes="40px"
-                      className="object-cover"
-                    />
-                  </div>
-                ) : (
-                  <div className="w-10 h-10 rounded-sm bg-warm-200 flex items-center justify-center flex-shrink-0">
-                    <span className="text-xs text-warm-500 font-medium">
-                      {item.name.charAt(0).toUpperCase()}
-                    </span>
-                  </div>
-                )}
+                <GiftImage src={item.imageUrl} alt={item.name} status={item.giftStatus} brand={item.brand}
+                  sizes="40px" className="!w-10 !h-10 rounded-sm shrink-0" />
 
                 {/* Gift details */}
                 <div className="flex-1 min-w-0">

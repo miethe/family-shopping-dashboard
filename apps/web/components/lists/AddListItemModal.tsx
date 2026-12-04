@@ -12,7 +12,7 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
-import Image from '@/components/common/MediaImage';
+import { GiftImage } from '@/components/common/GiftImage';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Dialog,
@@ -396,16 +396,8 @@ export function AddListItemModal({
                           selectedGiftId === gift.id ? 'bg-blue-50 border-l-4 border-blue-500' : ''
                         }`}
                       >
-                        {gift.image_url && (
-                          <Image
-                            src={gift.image_url}
-                            alt={gift.name}
-                            width={48}
-                            height={48}
-                            className="w-12 h-12 object-cover rounded"
-                            unoptimized
-                          />
-                        )}
+                        <GiftImage src={gift.image_url} alt="" brand={gift.brand} status={gift.status}
+                          sizes="48px" className="!w-12 !h-12 shrink-0 rounded" />
                         <div className="flex-1 min-w-0">
                           <div className="font-medium text-gray-900 truncate">{gift.name}</div>
                           {gift.price && (

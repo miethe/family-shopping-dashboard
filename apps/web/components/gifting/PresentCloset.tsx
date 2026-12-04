@@ -49,15 +49,12 @@ function price(gift: ClosetGift) {
   return gift.price == null ? "Price unknown" : money(gift.price);
 }
 
-function Artwork({ gift, photo = false }: { gift: ClosetGift; photo?: boolean }) {
-  const parcel = gift.state === "wrapped" || gift.state === "given";
-  const showPhoto = photo || (!parcel && gift.state !== "idea");
-  return <div className={styles.art} data-state={gift.state} data-photo={photo} aria-hidden="true">
-    {showPhoto && <GiftImage key={gift.id} src={gift.image_url} alt="" fill sizes="(max-width: 600px) 45vw, 320px" className={styles.photo} />}
-    {!showPhoto && parcel && <span className={styles.parcel}><Icon name="redeem" /><span className={styles.tag}>{gift.state === "given" && <Icon name="check" />}</span></span>}
-    {!showPhoto && gift.state === "idea" && <Icon name="lightbulb" className={styles.bulb} />}
-    {!photo && gift.state === "to_buy" && <span className={styles.cart}><Icon name="shopping_cart" /></span>}
-  </div>;
+function Artwork({ gift, grid = false }: { gift: ClosetGift; grid?: boolean }) {
+  return <span className={styles.art} aria-hidden="true">
+    <GiftImage src={gift.image_url} alt="" brand={gift.brand} status={gift.state}
+      sizes={grid ? "(max-width: 600px) 45vw, 320px" : "74px"} />
+    {!grid && gift.state === "to_buy" && <span className={styles.cart}><Icon name="shopping_cart" /></span>}
+  </span>;
 }
 
 function StateStrip({ state }: { state: ClosetState }) {
@@ -161,7 +158,7 @@ export function ClosetContents({ data }: { data: ClosetData }) {
       </div> : <div className={styles.grid}>
         {presents.map(({ person, gift }) => <button key={gift.id} className={styles.gridCard} type="button"
           style={shelfColor(person)} aria-pressed={gift.id === selectedId} onClick={() => setSelectedId(gift.id)}>
-          <Artwork gift={gift} photo />
+          <Artwork gift={gift} grid />
           <strong>{gift.name}{gift.quantity > 1 && ` × ${gift.quantity}`}</strong>
           <div className={styles.meta}><PersonTag person={person} /><span>{price(gift)}</span></div>
           <StateStrip state={gift.state} />

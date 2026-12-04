@@ -1,99 +1,49 @@
-/**
- * GiftImage Component
- *
- * A robust image component that gracefully handles loading errors by:
- * - Displaying a placeholder when image fails to load
- * - Showing a gift icon fallback on error
- * - Managing loading states
- * - Supporting both Next.js Image and standard img usage
- *
- * Usage:
- *   <GiftImage src={url} alt="Gift name" className="w-full h-full" />
- */
-
 'use client';
 
 import { useState } from 'react';
 import Image from 'next/image';
+import { GiftIcon } from '@/components/layout/icons';
 import { useMediaSource } from '@/hooks/useMediaSource';
 import { cn } from '@/lib/utils';
+import type { ClosetState } from '@/lib/api/gifting';
+import type { CatalogEntry, GiftStatus } from '@/types';
+import { CatalogMark } from './CatalogMark';
+import styles from './gift-image.module.css';
 
 interface GiftImageProps {
   src?: string | null;
   alt: string;
+  status?: GiftStatus | ClosetState;
+  brand?: Pick<CatalogEntry, 'name' | 'mark_url'> | null;
   className?: string;
-  fallbackClassName?: string;
-  width?: number;
-  height?: number;
-  fill?: boolean;
+  imageClassName?: string;
   sizes?: string;
-  priority?: boolean;
-  unoptimized?: boolean;
-  draggable?: boolean;
-  onLoad?: () => void;
-  onError?: () => void;
 }
 
-export function GiftImage({
-  src,
-  alt,
-  className,
-  fallbackClassName,
-  width,
-  height,
-  fill,
-  sizes,
-  priority,
-  unoptimized = true,
-  draggable = false,
-  onLoad,
-  onError,
-}: GiftImageProps) {
-  const [hasError, setHasError] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-
-  // Show fallback if no src or error occurred
+export function GiftImage({ src, alt, status, brand, className, imageClassName, sizes }: GiftImageProps) {
   const resolved = useMediaSource(src);
-  if (!resolved || hasError) {
-    return (
-      <div
-        className={cn(
-          'flex items-center justify-center bg-gradient-to-br from-purple-50 to-pink-50 dark:from-purple-900/20 dark:to-pink-900/20',
-          fallbackClassName || className
-        )}
-      >
-        <span className="material-symbols-outlined text-4xl text-purple-200 dark:text-purple-700">
-          redeem
-        </span>
-      </div>
-    );
-  }
-
-  const handleError = () => {
-    setHasError(true);
-    setIsLoading(false);
-    onError?.();
-  };
-
-  const handleLoad = () => {
-    setIsLoading(false);
-    onLoad?.();
-  };
+  const [failed, setFailed] = useState<string>();
+  const photo = resolved && resolved !== failed ? resolved : undefined;
+  const wrapped = status === 'wrapped' || status === 'given';
+  const showBrand = brand && (status === 'selected' || status === 'purchased' || status === 'to_buy' || status === 'bought');
+  const look = photo ? 'photo' : status === 'idea' ? 'idea' : wrapped ? 'wrapped' : showBrand ? 'brand' : 'plain';
 
   return (
-    <Image
-      src={resolved}
-      alt={alt}
-      width={fill ? undefined : width ?? height ?? 400}
-      height={fill ? undefined : height ?? width ?? 400}
-      fill={fill || (!width && !height)}
-      sizes={sizes ?? (fill || (!width && !height) ? '100vw' : undefined)}
-      priority={priority}
-      className={cn(className, isLoading && 'opacity-0 transition-opacity duration-300')}
-      unoptimized={unoptimized || resolved.startsWith('blob:')}
-      draggable={draggable}
-      onError={handleError}
-      onLoad={handleLoad}
-    />
+    <span className={cn(styles.picture, className)} data-look={look}>
+      {photo ? (
+        <Image src={photo} alt={alt} fill sizes={sizes ?? '100vw'} unoptimized draggable={false}
+          className={cn(styles.photo, imageClassName)} onError={() => setFailed(photo)} />
+      ) : status === 'idea' ? (
+        <span aria-hidden="true" className={`material-symbols-outlined ${styles.bulb}`}>lightbulb</span>
+      ) : wrapped ? (
+        <span aria-hidden="true" className={styles.parcel}>
+          <GiftIcon className={styles.drawing} />
+          <span className={styles.tag}>{status === 'given' && '✓'}</span>
+        </span>
+      ) : showBrand ? (
+        <CatalogMark url={brand.mark_url} alt={brand.name} className={styles.mark}
+          fallback={<span className={styles.name}>{brand.name}</span>} />
+      ) : <GiftIcon className={styles.drawing} />}
+    </span>
   );
 }

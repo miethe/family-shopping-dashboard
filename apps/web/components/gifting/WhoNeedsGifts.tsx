@@ -34,8 +34,7 @@ function Pips({ person }: { person: RollCallPerson }) {
 function IdeaArt({ idea }: { idea: UnmatchedIdea }) {
   return (
     <span className={styles.ideaArt} style={{ "--sticker": `var(--${colors[idea.id % colors.length]})` } as CSSProperties} aria-hidden="true">
-      {idea.image_url ? <GiftImage src={idea.image_url} alt="" fill sizes="(min-width: 1280px) 220px, 120px" />
-        : <span className={styles.ideaInitial}>{idea.name.trim().charAt(0).toUpperCase()}</span>}
+      <GiftImage src={idea.image_url} alt="" status="idea" sizes="(min-width: 1280px) 220px, 120px" />
     </span>
   );
 }

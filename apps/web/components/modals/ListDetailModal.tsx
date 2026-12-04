@@ -482,10 +482,10 @@ export function ListDetailModal({
                           <div className="aspect-square rounded-xl overflow-hidden bg-gradient-to-br from-warm-50 to-warm-100 mb-1.5 relative">
                             <GiftImage
                               src={item.gift?.image_url}
+                              brand={item.gift?.brand}
+                              status={item.gift?.status ?? item.status}
                               alt={item.gift?.name || 'Gift'}
-                              fill
-                              className="object-cover group-hover:scale-105 transition-transform duration-300"
-                              fallbackClassName="aspect-square"
+                              imageClassName="object-cover group-hover:scale-105 transition-transform duration-300"
                               sizes="(max-width: 640px) 33vw, (max-width: 1024px) 25vw, 20vw"
                             />
                             {/* Status Badge Overlay - Smaller */}

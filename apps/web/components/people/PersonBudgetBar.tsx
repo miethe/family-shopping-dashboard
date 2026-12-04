@@ -108,6 +108,8 @@ const PersonBudgetBarComponent = ({
     price: gift.price || 0,
     status: gift.purchase_date ? 'purchased' : 'planned',
     imageUrl: gift.image_url || undefined,
+    giftStatus: gift.status,
+    brand: gift.brand,
   })), [gifts]);
 
   // Card variant: hide if loading or no data

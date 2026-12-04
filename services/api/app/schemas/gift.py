@@ -277,6 +277,8 @@ class GiftResponse(TimestampSchema):
 class GiftSummary(BaseModel):
     """Lightweight gift summary."""
 
+    brand: CatalogEntry | None = None
+
     id: int
     name: str
     price: Decimal | None

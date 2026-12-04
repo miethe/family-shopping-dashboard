@@ -63,9 +63,7 @@ function SavedShelf({ gift, occurrenceId }: { gift: Gift; occurrenceId?: number 
         </p>}
         <div className={styles.shelfGifts}>
           {others.map((row) => <article key={row.id} className={styles.savedGift}>
-            <GiftLook name={row.name} wrapped={['wrapped', 'given'].includes(row.state)}
-              imageUrl={['wrapped', 'given'].includes(row.state) ? null : row.image_url}
-              status={row.state === 'idea' ? 'idea' : 'received'} />
+            <GiftLook name={row.name} imageUrl={row.image_url} brand={row.brand} status={row.state} />
             <strong>{row.name}</strong>
             {row.price != null && <span>${formatPrice(row.price)}</span>}
           </article>)}

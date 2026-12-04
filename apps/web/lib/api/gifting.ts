@@ -1,3 +1,4 @@
+import type { CatalogEntry } from '@/types';
 import { apiClient } from "./client";
 
 export const phases = ["considering", "bought", "in_hand", "wrapped", "given"] as const;
@@ -93,6 +94,7 @@ export interface ClosetGift {
   name: string;
   url: string | null;
   image_url: string | null;
+  brand?: CatalogEntry | null;
   price: string | null;
   quantity: number;
   state: ClosetState;

@@ -59,7 +59,6 @@
 .ideas button { display: grid; width: 100%; min-height: 44px; gap: 5px; padding: 3px; border: 1px solid rgb(var(--line)); border-radius: 12px; background: rgb(var(--white)); }
 .ideas button[aria-pressed="true"] { border-color: rgb(var(--accent)); background: rgb(var(--accent-soft)); }
 .ideaArt { position: relative; display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border-radius: 8px; color: rgb(var(--accent)); background: rgb(var(--sticker) / .55); }
-.ideaInitial { font: 700 1rem var(--font-family-display); }
 .ideaArt img { object-fit: contain; pointer-events: none; }
 .ideaDetails { display: none; }
 .ideaDetails, .selection > div { min-width: 0; overflow-wrap: anywhere; }

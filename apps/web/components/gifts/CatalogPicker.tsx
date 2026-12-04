@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from 'react';
 import {
   useCatalogDirectory, useCatalogRecents, useCreateCatalogEntry,
 } from '@/hooks/useCatalog';
-import { apiClient } from '@/lib/api/client';
+import { CatalogMark } from '@/components/common/CatalogMark';
 import type { CatalogEntry } from '@/types';
 import styles from './catalog-picker.module.css';
 
@@ -20,19 +20,11 @@ type CatalogPickerProps = { hideHeading?: boolean; onBusyChange?: (busy: boolean
       initial?: CatalogEntry[]; guessed?: CatalogEntry });
 
 function EntryMark({ entry, color }: { entry: CatalogEntry; color: string }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  if (entry.mark_url && /^\/catalog-marks\/[a-f0-9]{64}\.png$/.test(entry.mark_url)
-      && entry.mark_url !== failed) {
-    return (
-      // The instance serves its own PNGs without a Next image proxy.
-      // eslint-disable-next-line @next/next/no-img-element
-      <img className={styles.mark} src={apiClient.urlFor(entry.mark_url)} alt=""
-        width={40} height={40} onError={() => setFailed(entry.mark_url!)} />
-    );
-  }
-  return <span aria-hidden="true" className={`${styles.initial} ${color}`}>
-    {Array.from(entry.name)[0]?.toLocaleUpperCase()}
-  </span>;
+  return <CatalogMark url={entry.mark_url} alt="" className={styles.mark} fallback={
+    <span aria-hidden="true" className={`${styles.initial} ${color}`}>
+      {Array.from(entry.name)[0]?.toLocaleUpperCase()}
+    </span>
+  } />;
 }
 
 export function CatalogPicker(props: CatalogPickerProps) {

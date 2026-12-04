@@ -13,7 +13,7 @@ import { MiniCardTooltip } from '@/components/common/MiniCardTooltip';
 import { GiftIcon } from '@/components/layout/icons';
 import { formatPrice } from '@/lib/utils';
 import Link from 'next/link';
-import Image from '@/components/common/MediaImage';
+import { GiftImage } from '@/components/common/GiftImage';
 import type { Person, Gift } from '@/types';
 
 export interface PersonCardProps {
@@ -160,17 +160,7 @@ export function PersonCard({ person }: PersonCardProps) {
                     >
                       {/* Image thumbnail */}
                       <div className="w-12 h-12 rounded bg-warm-100 flex-shrink-0 flex items-center justify-center overflow-hidden">
-                        {gift.image_url ? (
-                          <Image
-                            src={gift.image_url}
-                            alt={gift.name}
-                            width={48}
-                            height={48}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <GiftIcon className="w-6 h-6 text-warm-300" />
-                        )}
+                        <GiftImage src={gift.image_url} alt={gift.name} brand={gift.brand} status={gift.status} sizes="48px" />
                       </div>
                       {/* Gift info */}
                       <div className="flex-1 min-w-0">

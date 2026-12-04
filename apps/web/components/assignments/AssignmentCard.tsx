@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import Image from '@/components/common/MediaImage';
+import { GiftImage } from '@/components/common/GiftImage';
 import { Card, Badge } from '@/components/ui';
 import { GiftIcon, CheckCircleIcon, ShoppingCartIcon, LightbulbIcon } from '@/components/layout/icons';
 import { GiftTitleLink } from '@/components/common/GiftTitleLink';
@@ -89,21 +89,9 @@ export function AssignmentCard({ assignment }: AssignmentCardProps) {
         <div className="flex gap-3 p-3">
           {/* Image */}
           <div className="flex-shrink-0">
-            {assignment.gift.image_url ? (
-              <div className="w-16 h-16 relative bg-gray-100 rounded">
-                <Image
-                  src={assignment.gift.image_url}
-                  alt={assignment.gift.name}
-                  fill
-                  className="object-cover rounded"
-                  sizes="64px"
-                />
-              </div>
-            ) : (
-              <div className="w-16 h-16 bg-gray-100 rounded flex items-center justify-center">
-                <GiftIcon className="w-8 h-8 text-gray-300" />
-              </div>
-            )}
+            <GiftImage src={assignment.gift.image_url} alt={assignment.gift.name}
+              brand={assignment.gift.brand} status={assignment.gift.status ?? assignment.status}
+              sizes="64px" className="!w-16 !h-16 rounded" />
           </div>
 
           {/* Content */}
