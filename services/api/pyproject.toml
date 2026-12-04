@@ -23,6 +23,7 @@ dependencies = [
 
 [project.scripts]
 pending-apple-link = "app.pending_apple_link:main"
+import-mark = "app.import_mark:main"
 
 
 [project.optional-dependencies]

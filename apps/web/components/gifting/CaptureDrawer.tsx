@@ -9,6 +9,8 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CatalogPicker } from "@/components/gifts/CatalogPicker";
+import { useBrandGuess } from "@/hooks/useCatalog";
 import { usePersons } from "@/hooks/usePersons";
 import { useOccurrences, useGiftingMutation } from "@/hooks/useGifting";
 import { giftingApi, type Capture } from "@/lib/api/gifting";
@@ -24,6 +26,11 @@ export function CaptureDrawer({
   const router = useRouter();
   const people = usePersons({ limit: 100 }, { enabled: isOpen });
   const occurrences = useOccurrences();
+  const [name, setName] = useState("");
+  const [storeIds, setStoreIds] = useState<number[]>([]);
+  const [brandChoice, setBrandChoice] = useState<number | null | undefined>(undefined);
+  const guessedBrand = useBrandGuess(name);
+  const brandId = brandChoice === undefined ? guessedBrand?.id : brandChoice;
   const [person, setPerson] = useState("");
   const [url, setUrl] = useState("");
   const save = useGiftingMutation((data: Capture) => giftingApi.capture(data));
@@ -50,7 +57,9 @@ export function CaptureDrawer({
             const occurrence = String(form.get("occurrence") || "");
             save.mutate(
               {
-                name: String(form.get("name")).trim(),
+                name: name.trim(),
+                ...(storeIds.length ? { store_ids: storeIds } : {}),
+                ...(brandId !== undefined ? { brand_id: brandId } : {}),
                 kind: String(form.get("kind")) as Capture["kind"],
                 ...(url ? { url } : {}),
                 ...(form.get("price")
@@ -62,6 +71,9 @@ export function CaptureDrawer({
               {
                 onSuccess: () => {
                   onClose();
+                  setName("");
+                  setStoreIds([]);
+                  setBrandChoice(undefined);
                   setUrl("");
                   setPerson("");
                   router.push("/ideas");
@@ -73,6 +85,8 @@ export function CaptureDrawer({
           <Input
             label="Gift name"
             name="name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
             required
             maxLength={255}
             placeholder="What caught your eye?"
@@ -140,6 +154,15 @@ export function CaptureDrawer({
                 ))}
             </select>
           </label>
+          <details>
+            <summary className="cursor-pointer min-h-[44px] py-3">
+              Stores and brand
+              {brandChoice === undefined && guessedBrand ? ` · ${guessedBrand.name}` : ""}
+            </summary>
+            <CatalogPicker kind="store" value={storeIds} onChange={setStoreIds} />
+            <CatalogPicker kind="brand" value={brandId ?? null} guessed={guessedBrand}
+              onChange={setBrandChoice} />
+          </details>
           {(people.error || occurrences.error) && (
             <p role="alert">
               Some choices couldn’t load. You can save an unassigned idea.

@@ -14,9 +14,9 @@ from app.models.list_item import ListItem
 from app.models.occasion import Occasion
 from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person
-from app.models.store import GiftStore, Store
 from app.models.tag import Tag, gift_tags
 from app.repositories.base import BaseRepository
+from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
 from app.repositories.placement_status import (
     PHASE_BY_STATUS,
     STANDALONE_STATUS,
@@ -85,9 +85,20 @@ class GiftRepository(BaseRepository[Gift]):
             by_gift[item.gift_id].append((item, event, name))
         return by_gift
 
-    async def update(self, id: int, obj_in: dict) -> Gift | None:
+    async def lock_for_update(self, gift_id: int) -> Gift | None:
+        return await self.session.scalar(select(Gift).where(Gift.id == gift_id).with_for_update())
+
+    async def require_catalog(self, brand_id: int | None, store_ids: list[int] | None) -> None:
+        await require_brand(self.session, brand_id)
+        if store_ids:
+            await require_stores(self.session, store_ids)
+
+    async def commit(self) -> None:
+        await self.session.commit()
+
+    async def update(self, id: int, obj_in: dict, *, commit: bool = True) -> Gift | None:
         if "status" not in obj_in:
-            return await super().update(id, obj_in)
+            return await super().update(id, obj_in, commit=commit)
         gift = await self.session.scalar(
             select(Gift).where(Gift.id == id).with_for_update()
             .execution_options(populate_existing=True)
@@ -116,7 +127,7 @@ class GiftRepository(BaseRepository[Gift]):
                 "extra_data": {key: value for key, value in extra_data.items()
                                if key != STANDALONE_STATUS},
             }
-        return await super().update(id, obj_in)
+        return await super().update(id, obj_in, commit=commit)
 
     async def search_by_name(self, query: str, limit: int = 20) -> list[Gift]:
         """
@@ -253,7 +264,9 @@ class GiftRepository(BaseRepository[Gift]):
             .where(self.model.id == gift_id)
         )
         result = await self.session.execute(
-            stmt.execution_options(gift_write_receipt=write_receipt)
+            stmt.execution_options(
+                gift_write_receipt=write_receipt, populate_existing=write_receipt
+            )
         )
         return result.scalar_one_or_none()
 
@@ -614,7 +627,7 @@ class GiftRepository(BaseRepository[Gift]):
         await self.session.commit()
         return result.rowcount > 0
 
-    async def set_people(self, gift_id: int, person_ids: list[int]) -> None:
+    async def set_people(self, gift_id: int, person_ids: list[int], *, commit: bool = True) -> None:
         """
         Replace all linked people with new list.
 
@@ -642,40 +655,11 @@ class GiftRepository(BaseRepository[Gift]):
             link = GiftPerson(gift_id=gift_id, person_id=person_id)
             self.session.add(link)
 
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
 
-    async def set_stores(self, gift_id: int, store_ids: list[int]) -> Gift | None:
-        """
-        Replace all linked stores for a gift.
-
-        Args:
-            gift_id: Gift ID to update stores for
-            store_ids: New list of store IDs to link
-
-        Returns:
-            Updated Gift with stores relationship loaded, or None if not found
-
-        Note:
-            Uses direct association table updates to avoid lazy loading in async context.
-        """
-        gift = await self.get(gift_id)
-        if gift is None:
-            return None
-
-        # Remove all existing links
-        await self.session.execute(
-            delete(GiftStore).where(GiftStore.gift_id == gift_id)
-        )
-
-        if store_ids:
-            stmt = select(Store.id).where(Store.id.in_(store_ids))
-            result = await self.session.execute(stmt)
-            existing_store_ids = [row[0] for row in result.all()]
-            for store_id in existing_store_ids:
-                self.session.add(GiftStore(gift_id=gift_id, store_id=store_id))
-
-        await self.session.commit()
-        return await self.get_with_relations(gift_id)
+    async def set_stores(self, gift_id: int, store_ids: list[int]) -> None:
+        await replace_gift_stores(self.session, gift_id, store_ids)
 
     async def get_by_linked_person(self, person_id: int) -> list[Gift]:
         """

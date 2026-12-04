@@ -42,8 +42,8 @@ export default function NewGiftPage() {
         </TabsContent>
 
         <TabsContent value="manual">
-          <Card>
-            <CardContent className="p-6">
+          <Card padding="none">
+            <CardContent className="p-3 sm:p-6">
               <ManualGiftForm />
             </CardContent>
           </Card>

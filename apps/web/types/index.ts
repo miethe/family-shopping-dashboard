@@ -324,9 +324,14 @@ export type GiftStatus = 'idea' | 'selected' | 'purchased' | 'received';
 /**
  * Minimal store information included in gift responses
  */
-export interface StoreMinimal {
+export interface CatalogEntry {
   id: number;
   name: string;
+  domain?: string | null;
+  mark_url?: string | null;
+}
+
+export interface StoreMinimal extends CatalogEntry {
   url: string | null;
 }
 
@@ -378,6 +383,8 @@ export interface Gift extends TimestampFields {
   purchase_date: string | null; // ISO date string
   additional_urls: { label: string; url: string }[];
   stores: StoreMinimal[];
+  brand_id?: number | null;
+  brand?: CatalogEntry | null;
   person_ids: number[];
   // Additional fields
   extra_data: Record<string, unknown> | null;
@@ -406,6 +413,7 @@ export interface GiftCreate {
   purchase_date?: string | null; // ISO date string
   additional_urls?: { label: string; url: string }[];
   store_ids?: number[];
+  brand_id?: number | null;
   person_ids?: number[];
   from_santa?: boolean;
 }
@@ -428,6 +436,7 @@ export interface GiftUpdate {
   purchase_date?: string | null; // ISO date string
   additional_urls?: { label: string; url: string }[];
   store_ids?: number[];
+  brand_id?: number | null;
   person_ids?: number[];
   extra_data?: Record<string, unknown>;
   from_santa?: boolean;

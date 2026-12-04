@@ -19,6 +19,8 @@ import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/use-toast';
 import { UrlListInput } from '@/components/common/UrlListInput';
+import { CatalogPicker } from '@/components/gifts/CatalogPicker';
+import { useBrandGuess } from '@/hooks/useCatalog';
 import { StoreMultiSelect } from '@/components/gifts/StoreMultiSelect';
 import { PeopleMultiSelect } from '@/components/common/PeopleMultiSelect';
 import { PersonDropdown } from '@/components/common/PersonDropdown';
@@ -66,9 +68,13 @@ export function GiftForm({ gift, onSuccess, onCancel }: GiftFormProps) {
     sale_price: gift?.sale_price || undefined,
     purchase_date: gift?.purchase_date || undefined,
     additional_urls: gift?.additional_urls || [],
+    brand_id: gift ? gift.brand_id ?? null : undefined,
     store_ids: gift?.stores?.map(s => s.id) || [],
     person_ids: gift?.person_ids || [],
   });
+
+  const guessedBrand = useBrandGuess(formData.name);
+  const brandId = formData.brand_id === undefined ? guessedBrand?.id : formData.brand_id;
 
   // NEW: Recipient and purchaser state
   const [recipientIds, setRecipientIds] = useState<number[]>(gift?.person_ids || []);
@@ -175,6 +181,7 @@ export function GiftForm({ gift, onSuccess, onCancel }: GiftFormProps) {
       for (const recipientId of recipientIds) {
         const giftData: GiftCreate = {
           ...formData,
+          brand_id: brandId,
           person_ids: [recipientId],
         };
 
@@ -207,7 +214,7 @@ export function GiftForm({ gift, onSuccess, onCancel }: GiftFormProps) {
     setPendingSubmit(true);
 
     try {
-      const result = await createMutation.mutateAsync(formData);
+      const result = await createMutation.mutateAsync({ ...formData, brand_id: brandId });
 
       toast({
         title: 'Gift created',
@@ -255,6 +262,7 @@ export function GiftForm({ gift, onSuccess, onCancel }: GiftFormProps) {
         if (JSON.stringify(formData.additional_urls) !== JSON.stringify(gift.additional_urls)) {
           updates.additional_urls = formData.additional_urls;
         }
+        if (brandId !== (gift.brand_id ?? null)) updates.brand_id = brandId;
         if (JSON.stringify(formData.store_ids) !== JSON.stringify(gift.stores?.map(s => s.id) || [])) {
           updates.store_ids = formData.store_ids;
         }
@@ -279,7 +287,7 @@ export function GiftForm({ gift, onSuccess, onCancel }: GiftFormProps) {
         }
 
         // Single recipient or no recipients: Create normally
-        result = await createMutation.mutateAsync(formData);
+        result = await createMutation.mutateAsync({ ...formData, brand_id: brandId });
 
         toast({
           title: 'Gift created',
@@ -587,12 +595,13 @@ export function GiftForm({ gift, onSuccess, onCancel }: GiftFormProps) {
 
         {/* Stores Multi-Select */}
         <StoreMultiSelect
-          label="Stores"
           value={formData.store_ids || []}
           onChange={(ids) => setFormData(prev => ({ ...prev, store_ids: ids }))}
           stores={gift?.stores}
-          helperText="Select stores where this gift can be purchased"
         />
+        <CatalogPicker kind="brand" value={brandId ?? null} guessed={guessedBrand}
+          initial={gift?.brand ? [gift.brand] : undefined}
+          onChange={(id) => setFormData(prev => ({ ...prev, brand_id: id }))} />
 
         {/* People Multi-Select (DEPRECATED - keeping for backward compatibility) */}
         <div>

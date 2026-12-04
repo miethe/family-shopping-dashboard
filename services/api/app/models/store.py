@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
@@ -38,6 +38,12 @@ class Store(BaseModel):
         Text,
         nullable=True,
     )
+
+    # Nullable to preserve historical stores, including any existing duplicates.
+    name_key: Mapped[str | None] = mapped_column(String(768))
+    __table_args__ = (Index("uq_stores_name_key", "name_key", unique=True),)
+    domain: Mapped[str | None] = mapped_column(String(255))
+    mark_ref: Mapped[str | None] = mapped_column(String(68))
 
     # Many-to-many relationship to Gift
     gifts: Mapped[list["Gift"]] = relationship(

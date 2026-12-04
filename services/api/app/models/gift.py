@@ -12,6 +12,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import BaseModel
 
 if TYPE_CHECKING:
+    from app.models.brand import Brand
     from app.models.gift_person import GiftPerson
     from app.models.list_item import ListItem
     from app.models.person import Person
@@ -175,6 +176,12 @@ class Gift(BaseModel):
     )
 
     # Many-to-many relationship to Store
+    brand_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brands.id", name="fk_gifts_brand_id", ondelete="SET NULL"), index=True
+    )
+
+    brand: Mapped["Brand | None"] = relationship(lazy="selectin")
+
     stores: Mapped[list["Store"]] = relationship(
         "Store",
         secondary="gift_stores",

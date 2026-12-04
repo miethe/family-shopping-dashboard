@@ -36,6 +36,8 @@ import { useToast } from '@/components/ui/use-toast';
 import { BudgetWarningCard } from '@/components/budget/BudgetWarningCard';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { UrlListInput } from '@/components/common/UrlListInput';
+import { CatalogPicker } from '@/components/gifts/CatalogPicker';
+import { useBrandGuess } from '@/hooks/useCatalog';
 import { StoreMultiSelect } from '@/components/gifts/StoreMultiSelect';
 import { PeopleMultiSelect } from '@/components/common/PeopleMultiSelect';
 import { ImagePicker } from '@/components/ui/image-picker';
@@ -64,6 +66,9 @@ export function ManualGiftForm({ defaultListId, onSuccess }: ManualGiftFormProps
   const [salePrice, setSalePrice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState('');
   const [additionalUrls, setAdditionalUrls] = useState<{ label: string; url: string }[]>([]);
+  const [brandChoice, setBrandChoice] = useState<number | null | undefined>(undefined);
+  const guessedBrand = useBrandGuess(name);
+  const brandId = brandChoice === undefined ? guessedBrand?.id : brandChoice;
   const [storeIds, setStoreIds] = useState<number[]>([]);
   const [personIds, setPersonIds] = useState<number[]>([]);
   const [selectedListIds, setSelectedListIds] = useState<number[]>(
@@ -147,6 +152,7 @@ export function ManualGiftForm({ defaultListId, onSuccess }: ManualGiftFormProps
       sale_price: salePrice ? parseFloat(salePrice) : undefined,
       purchase_date: purchaseDate || undefined,
       additional_urls: additionalUrls.length > 0 ? additionalUrls : undefined,
+      brand_id: brandId,
       store_ids: storeIds.length > 0 ? storeIds : undefined,
       person_ids: personIds.length > 0 ? personIds : undefined,
     };
@@ -406,15 +412,12 @@ export function ManualGiftForm({ defaultListId, onSuccess }: ManualGiftFormProps
               disabled={isPending}
             />
 
-            {/* Stores Multi-Select */}
-            <StoreMultiSelect
-              label="Stores"
-              value={storeIds}
-              onChange={(ids) => setStoreIds(ids)}
-              helperText="Select stores where this gift can be purchased"
-            />
           </CollapsibleContent>
         </Collapsible>
+
+        <StoreMultiSelect value={storeIds} onChange={setStoreIds} />
+        <CatalogPicker kind="brand" value={brandId ?? null} guessed={guessedBrand}
+          onChange={setBrandChoice} />
 
         {/* List Selection */}
         <div className="space-y-3">

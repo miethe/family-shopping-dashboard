@@ -39,21 +39,29 @@ kit_init() {
   HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 }
 
+valid_flag() {
+  case "$1" in FAMILY_RECORD_INTERESTS_ENABLED|CATALOG_MARKS_ENABLED) return 0 ;; esac
+  return 1
+}
+
 load_flags() {
   local line key value
   FAMILY_RECORD_INTERESTS_ENABLED="${FAMILY_RECORD_INTERESTS_ENABLED:-false}"
+  CATALOG_MARKS_ENABLED="${CATALOG_MARKS_ENABLED:-false}"
   if [ -f "$FLAGS_FILE" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       if [[ "$line" != *=* ]]; then echo "invalid flags file line" >&2; return 2; fi
       key="${line%%=*}"; value="${line#*=}"
-      if [ "$key" != FAMILY_RECORD_INTERESTS_ENABLED ] || { [ "$value" != true ] && [ "$value" != false ]; }; then
+      if ! valid_flag "$key" || { [ "$value" != true ] && [ "$value" != false ]; }; then
         echo "invalid flags file line" >&2; return 2
       fi
-      FAMILY_RECORD_INTERESTS_ENABLED="$value"
+      printf -v "$key" '%s' "$value"
     done < "$FLAGS_FILE"
   fi
-  case "$FAMILY_RECORD_INTERESTS_ENABLED" in true|false) ;; *) echo "invalid flag value" >&2; return 2 ;; esac
-  export FAMILY_RECORD_INTERESTS_ENABLED
+  for key in FAMILY_RECORD_INTERESTS_ENABLED CATALOG_MARKS_ENABLED; do
+    case "${!key}" in true|false) ;; *) echo "invalid flag value" >&2; return 2 ;; esac
+    export "$key"
+  done
 }
 
 load_flag_config() {
@@ -63,15 +71,22 @@ load_flag_config() {
 }
 
 do_flag_set() {
-  if [ "$#" -ne 2 ] || [ "$1" != FAMILY_RECORD_INTERESTS_ENABLED ] || { [ "$2" != true ] && [ "$2" != false ]; }; then
-    echo "usage: flag set FAMILY_RECORD_INTERESTS_ENABLED true|false" >&2; return 2
+  if [ "$#" -ne 2 ] || ! valid_flag "$1" || { [ "$2" != true ] && [ "$2" != false ]; }; then
+    echo "usage: flag set FAMILY_RECORD_INTERESTS_ENABLED|CATALOG_MARKS_ENABLED true|false" >&2; return 2
   fi
   # Refuse to overwrite an invalid file, preserving operator input for correction.
   load_flags || return
   mkdir -p "$CONF_DIR" || return
-  local tmp
+  local tmp line
   tmp="$(mktemp "$CONF_DIR/.flags.env.XXXXXXXX")" || return
-  if ! printf '%s=%s\n' "$1" "$2" > "$tmp" || ! chmod 0644 "$tmp" || ! mv -f "$tmp" "$FLAGS_FILE"; then
+  if ! {
+    if [ -f "$FLAGS_FILE" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        if [ "${line%%=*}" != "$1" ]; then printf '%s\n' "$line"; fi
+      done < "$FLAGS_FILE"
+    fi
+    printf '%s=%s\n' "$1" "$2"
+  } > "$tmp" || ! chmod 0644 "$tmp" || ! mv -f "$tmp" "$FLAGS_FILE"; then
     rm -f "$tmp"; return 1
   fi
 }
@@ -166,6 +181,8 @@ run_api() {
     -e "DATABASE_URL=postgresql+psycopg://gifting:${POSTGRES_PASSWORD}@postgres:5432/family_gifting" \
     -e "JWT_SECRET_KEY=${JWT_SECRET_KEY}" -e "CORS_ORIGINS=http://${LAN_BIND_IP}:${LAN_PORT}" \
     -e PUBLIC_API_URL= -e UPLOAD_DIR=/tmp/uploads \
+    -e CATALOG_MARKS_DIR=/tmp/uploads/catalog-marks \
+    -e "CATALOG_MARKS_ENABLED=${CATALOG_MARKS_ENABLED:-false}" \
     -e "FAMILY_RECORD_INTERESTS_ENABLED=${FAMILY_RECORD_INTERESTS_ENABLED:-false}" \
     -e "APPLE_HOUSEHOLD_EMAILS=${APPLE_HOUSEHOLD_EMAILS:-}" -e "HOUSEHOLD_EMAILS=${HOUSEHOLD_EMAILS:-}" \
     -e UVICORN_HOST=127.0.0.1 -e FORWARDED_ALLOW_IPS=127.0.0.1 \
@@ -564,8 +581,8 @@ kit_main() {
   set -euo pipefail
   kit_init
   case "${1:-}" in
-  flags) load_flag_config; printf 'FAMILY_RECORD_INTERESTS_ENABLED=%s\n' "$FAMILY_RECORD_INTERESTS_ENABLED" ;;
-  flag) shift; [ "${1:-}" = set ] || { echo "usage: flag set FAMILY_RECORD_INTERESTS_ENABLED true|false" >&2; return 2; }; shift; do_flag_set "$@" ;;
+  flags) load_flag_config; printf 'FAMILY_RECORD_INTERESTS_ENABLED=%s\nCATALOG_MARKS_ENABLED=%s\n' "$FAMILY_RECORD_INTERESTS_ENABLED" "$CATALOG_MARKS_ENABLED" ;;
+  flag) shift; [ "${1:-}" = set ] || { echo "usage: flag set FAMILY_RECORD_INTERESTS_ENABLED|CATALOG_MARKS_ENABLED true|false" >&2; return 2; }; shift; do_flag_set "$@" ;;
   _spawn-probe) shift; [ "$#" -eq 2 ] || exit 2; spawn_podman run -d --pull=never --name "$1" --memory 32m "$2" sleep 90 ;;
   init-secrets) do_init_secrets ;;
   build) shift; do_build "$@" ;;

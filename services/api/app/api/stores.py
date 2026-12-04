@@ -1,6 +1,6 @@
 """Store API routes for CRUD operations and search."""
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, get_gift_db
@@ -20,6 +20,7 @@ router = APIRouter(prefix="/stores", tags=["stores"])
     description="Get paginated list of stores",
 )
 async def list_stores(
+    q: str = Query("", max_length=255),
     cursor: int | None = Query(None, description="Cursor for pagination (ID of last item)"),
     limit: int = Query(50, ge=1, le=100, description="Maximum items to return"),
     current_user_id: int = Depends(get_current_user),
@@ -62,7 +63,7 @@ async def list_stores(
         ```
     """
     service = StoreService(db)
-    stores, has_more, next_cursor = await service.list_stores(cursor=cursor, limit=limit)
+    stores, has_more, next_cursor = await service.list_stores(cursor=cursor, limit=limit, q=q)
 
     return PaginatedResponse(items=stores, has_more=has_more, next_cursor=next_cursor)
 
@@ -182,6 +183,17 @@ async def create_store(
     store = await service.create(data)
 
     return store
+
+
+@router.get("/recents", response_model=list[StoreResponse])
+async def recent_stores(
+    response: Response,
+    limit: int = Query(8, ge=1, le=50),
+    current_user_id: int = Depends(get_current_user),
+    db: AsyncSession = Depends(get_gift_db),
+) -> list[StoreResponse]:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await StoreService(db).recents(current_user_id, limit)
 
 
 @router.get(
