@@ -5,6 +5,7 @@ from typing import TypeVar
 from sqlalchemy import and_, func, inspect, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
+from tldextract import TLDExtract
 
 from app.core.exceptions import AppException
 from app.models.brand import Brand
@@ -16,8 +17,22 @@ from app.repositories.person_binding import recipient_ids_for
 
 Entry = TypeVar("Entry", Brand, Store)
 
+# Use the packaged public suffix list. Catalog lookup never fetches a remote list.
+domain_parts = TLDExtract(cache_dir=None, suffix_list_urls=(), include_psl_private_domains=True)
+
 
 class CatalogRepository(BaseRepository[Entry]):
+    async def store_for_host(self, host: str) -> Entry | None:
+        domain = domain_parts(host).top_domain_under_public_suffix
+        if not domain:
+            return None
+        return await self.session.scalar(
+            select(self.model)
+            .where(func.lower(self.model.domain) == domain.lower())
+            .order_by(self.model.id)
+            .limit(1)
+        )
+
     async def get_by_name(self, name: str) -> Entry | None:
         key = name.strip().casefold()
         entry = await self.session.scalar(select(self.model).where(self.model.name_key == key))

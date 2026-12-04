@@ -1,17 +1,19 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef, useState, type ClipboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useCreateGift } from '@/hooks/useGifts';
 import { useOccurrences } from '@/hooks/useGifting';
 import { StickerAvatar } from '@/components/ui/sticker-avatar';
 import { useBrandGuess, useCatalogDirectory } from '@/hooks/useCatalog';
+import { previewGiftLink, pulledPrice, type GiftLinkPreview } from '@/lib/api/gift-preview';
 import { giftingApi } from '@/lib/api/gifting';
 import { formatPrice } from '@/lib/utils';
 import type { Gift } from '@/types';
 import {
   GiftLook, GiftSheet, GiftStep, giftDraft, giftPrice, normalizedGiftLink, steps, useGiftRecipients,
 } from './GiftSheet';
+import { GiftLinkCard } from './GiftLinkCard';
 import styles from './gift-sheet.module.css';
 
 export interface AddGiftModalProps {
@@ -80,13 +82,62 @@ function AddGiftSheet({ onClose, onSuccess }: Omit<AddGiftModalProps, 'isOpen'>)
   const [saved, setSaved] = useState<Gift>();
   const [childBusy, setChildBusy] = useState(false);
   const [error, setError] = useState('');
+  const [linkResult, setLinkResult] = useState<GiftLinkPreview | 'loading' | 'shop_refused'>();
+  const linkRequest = useRef(0);
+  const nameInput = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
   const create = useCreateGift();
   const guessed = useBrandGuess(draft.name);
   const { data: brands } = useCatalogDirectory('brand');
-  const brand = draft.brandChoice === undefined ? guessed : brands?.find((entry) => entry.id === draft.brandChoice);
+  const brand = draft.brandChoice === undefined ? guessed
+    : brands?.find((entry) => entry.id === draft.brandChoice)
+      ?? (draft.pulledBrand?.id === draft.brandChoice ? draft.pulledBrand : undefined);
   const busy = childBusy || create.isPending;
   const canSave = Boolean(draft.name.trim()) && !busy;
+
+  function clearPreview() {
+    linkRequest.current += 1;
+    setLinkResult(undefined);
+  }
+
+  async function pasteLink(event: ClipboardEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const pasted = event.clipboardData.getData('text').trim();
+    if (!pasted) return;
+    event.preventDefault();
+    const value = (input.value.slice(0, input.selectionStart ?? 0) + pasted
+      + input.value.slice(input.selectionEnd ?? input.value.length)).slice(0, 2048);
+    const request = ++linkRequest.current;
+    setDraft((current) => ({ ...current, url: value }));
+    setLinkResult('loading');
+    try {
+      const url = normalizedGiftLink(value);
+      const result = url && await previewGiftLink(url);
+      if (request === linkRequest.current) {
+        setLinkResult(result && result.status === 'preview' ? result : 'shop_refused');
+      }
+    } catch {
+      if (request === linkRequest.current) setLinkResult('shop_refused');
+    }
+  }
+
+  function acceptLink(preview: GiftLinkPreview) {
+    const canUsePrice = preview.price !== null && !preview.price_unsure && preview.currency === 'USD';
+    setDraft((current) => ({
+      ...current,
+      name: current.name.trim() ? current.name : preview.title ?? current.name,
+      imageUrl: preview.image_url ?? current.imageUrl,
+      price: canUsePrice ? preview.price! : current.price,
+      pulledPrice: preview.price !== null && !canUsePrice && !current.price
+        ? pulledPrice(preview.price, preview.currency, preview.price_unsure) : undefined,
+      storeIds: preview.store ? [...new Set([...current.storeIds, preview.store.id])] : current.storeIds,
+      pulledStore: preview.store ?? current.pulledStore,
+      brandChoice: preview.brand_guess?.id ?? current.brandChoice,
+      pulledBrand: preview.brand_guess ?? current.pulledBrand,
+    }));
+    clearPreview();
+    nameInput.current?.focus();
+  }
 
   function goTo(index: number) {
     setError('');
@@ -122,6 +173,7 @@ function AddGiftSheet({ onClose, onSuccess }: Omit<AddGiftModalProps, 'isOpen'>)
     <button type="button" className={styles.soft} onClick={() => {
       setSaved(undefined);
       setDraft(giftDraft());
+      clearPreview();
       goTo(0);
     }}>Add another</button>
     <button type="button" className={styles.primary} onClick={onClose}>Done</button>
@@ -145,10 +197,23 @@ function AddGiftSheet({ onClose, onSuccess }: Omit<AddGiftModalProps, 'isOpen'>)
       </div>
     </>}>
     <GiftStep key={step} step={step} draft={draft} brand={brand} guessed={guessed}
-      onBusyChange={setChildBusy} onChange={(changes) => setDraft((current) => ({
-        ...current, ...changes,
-        ...(changes.personIds?.length === 0 ? { occurrenceId: undefined } : {}),
-      }))} />
+      nameRef={nameInput} onLinkPaste={pasteLink} linkFeedback={
+        linkResult === 'loading' ? <p className={styles.linkNotice} role="status">Checking the shop…</p>
+          : linkResult === 'shop_refused' ? <p className={styles.linkRefusal} role="status">
+            That shop would not share details. We kept the link.
+          </p> : linkResult && <GiftLinkCard preview={linkResult}
+            onAccept={() => acceptLink(linkResult)} onFix={() => {
+              clearPreview();
+              nameInput.current?.focus();
+            }} />
+      }
+      onBusyChange={setChildBusy} onChange={(changes) => {
+        if (changes.url !== undefined) clearPreview();
+        setDraft((current) => ({
+          ...current, ...changes,
+          ...(changes.personIds?.length === 0 ? { occurrenceId: undefined } : {}),
+        }));
+      }} />
   </GiftSheet>;
 }
 

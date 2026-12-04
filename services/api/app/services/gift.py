@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import re
 from datetime import date
-from decimal import Decimal, InvalidOperation
 
-import httpx
-from bs4 import BeautifulSoup
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
@@ -26,6 +22,8 @@ from app.schemas.gift import (
     StoreMinimal,
 )
 from app.services.catalog import catalog_entry
+from app.services.shop_page import ShopRefusedError
+from app.services.shop_preview import read_product
 
 
 class GiftService:
@@ -159,9 +157,9 @@ class GiftService:
 
         Note:
             - Best-effort parsing (not guaranteed to work for all sites)
-            - Timeout: 10 seconds
+            - Timeout: 8 seconds
             - Falls back gracefully on failure
-            - Extracts: og:title, og:image, common price patterns
+            - Uses the same reader as the link preview
         """
         # Parse URL for metadata
         metadata = await self._parse_url_metadata(url)
@@ -853,90 +851,15 @@ class GiftService:
         )
 
     async def _parse_url_metadata(self, url: str) -> dict:
-        """
-        Parse URL for gift metadata (best-effort).
-
-        Attempts to extract:
-        - name: From og:title, twitter:title, or <title> tag
-        - image_url: From og:image or twitter:image
-        - price: From common price patterns in HTML
-
-        Args:
-            url: URL to parse
-
-        Returns:
-            Dictionary with extracted metadata (name, image_url, price)
-            Falls back to minimal data on failure
-
-        Note:
-            - Timeout: 10 seconds
-            - Follows redirects
-            - Returns fallback data on any error (network, parsing, etc.)
-            - Price extraction uses regex patterns (not guaranteed)
-        """
+        """Adapt the shop reader for legacy URL imports."""
         try:
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                response = await client.get(url)
-                response.raise_for_status()
-
-                # Parse HTML
-                soup = BeautifulSoup(response.text, "html.parser")
-
-                # Extract title (try og:title, twitter:title, then <title>)
-                name = None
-                og_title = soup.find("meta", property="og:title")
-                if og_title and og_title.get("content"):
-                    name = og_title["content"]
-                else:
-                    twitter_title = soup.find("meta", attrs={"name": "twitter:title"})
-                    if twitter_title and twitter_title.get("content"):
-                        name = twitter_title["content"]
-                    else:
-                        title_tag = soup.find("title")
-                        if title_tag and title_tag.string:
-                            name = title_tag.string.strip()
-
-                # Extract image (try og:image, twitter:image)
-                image_url = None
-                og_image = soup.find("meta", property="og:image")
-                if og_image and og_image.get("content"):
-                    image_url = og_image["content"]
-                else:
-                    twitter_image = soup.find("meta", attrs={"name": "twitter:image"})
-                    if twitter_image and twitter_image.get("content"):
-                        image_url = twitter_image["content"]
-
-                # Extract price (best-effort using regex patterns)
-                price = None
-                price_patterns = [
-                    # $XX.XX or $XX
-                    r"\$\s*(\d+(?:\.\d{2})?)",
-                    # XX.XX USD or XX USD
-                    r"(\d+(?:\.\d{2})?)\s*(?:USD|usd)",
-                    # price: XX.XX
-                    r"price[\"']?\s*:\s*[\"']?(\d+(?:\.\d{2})?)",
-                ]
-
-                for pattern in price_patterns:
-                    match = re.search(pattern, response.text)
-                    if match:
-                        try:
-                            price = Decimal(match.group(1))
-                            break
-                        except (InvalidOperation, ValueError):
-                            continue
-
-                # Return extracted metadata
-                result = {}
-                if name:
-                    result["name"] = name
-                if image_url:
-                    result["image_url"] = image_url
-                if price:
-                    result["price"] = price
-
-                return result if result else {"name": url}
-
-        except Exception:
-            # On any error (network, parsing, etc.), fall back to URL as name
+            product = await read_product(url)
+        except ShopRefusedError:
             return {"name": url}
+
+        priced_in_dollars = not product.price_unsure and product.currency == "USD"
+        return {
+            "name": product.title or url,
+            "image_url": product.image_url,
+            "price": product.price if priced_in_dollars else None,
+        }
