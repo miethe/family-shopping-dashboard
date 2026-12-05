@@ -91,8 +91,8 @@ async def test_update_list(
 
 @pytest.mark.asyncio
 async def test_delete_list(
-    client: AsyncClient, auth_headers: dict[str, str], test_list: List
+    client: AsyncClient, buyer_headers: dict[str, str], test_list: List
 ) -> None:
     """Test deleting a list."""
-    response = await client.delete(f"/api/v1/lists/{test_list.id}", headers=auth_headers)
+    response = await client.delete(f"/api/v1/lists/{test_list.id}", headers=buyer_headers)
     assert response.status_code == 204

@@ -86,7 +86,7 @@ class GiftingService:
         views = []
         for occurrence, occasion in await self.repo.occurrences():
             envelopes = []
-            for envelope, person, own in envelope_rows:
+            for envelope, person, own, linked in envelope_rows:
                 if envelope.occurrence_id != occurrence.id:
                     continue
                 gifts = [
@@ -102,6 +102,9 @@ class GiftingService:
                     for item, gift in placements
                     if item.envelope_id == envelope.id
                 ]
+                if not (linked or gifts or envelope.planned or envelope.money_allowance is not None
+                        or envelope.count_allowance is not None):
+                    continue
                 totals = Totals()
                 for gift in gifts:
                     totals.phases[gift.phase] += gift.quantity
@@ -189,13 +192,13 @@ class GiftingService:
         occurrence, name = await self.repo.closet_event(identifier)
         gifts_by_envelope = await self.closet_gifts(identifier, user_id)
         shelves = []
-        for person, envelope_id, own, linked, money, count in await self.repo.closet_recipients(
+        for person, envelope_id, own, linked, money, count, planned in await self.repo.closet_recipients(
             occurrence, user_id
         ):
             gifts = gifts_by_envelope.get(envelope_id, [])
             # Capture can create a blank envelope as a side effect. An empty shelf
             # needs evidence of participation independent of that capture.
-            if not (own or linked or money is not None or count is not None or gifts):
+            if not (own or linked or planned or money is not None or count is not None or gifts):
                 continue
             shelves.append(
                 (
@@ -225,7 +228,7 @@ class GiftingService:
         people = {}
         children = set()
         participants = set()
-        for person, envelope, own, linked, money, count in sorted(
+        for person, envelope, own, linked, money, count, planned in sorted(
             await self.repo.closet_recipients(occurrence, user_id, include_candidates=True),
             key=lambda row: (row[0].display_name.casefold(), row[0].id),
         ):
@@ -242,7 +245,7 @@ class GiftingService:
                 money_target=None if own else money,
                 covered=None if own else is_covered(progress, count, money),
             )
-            if own or linked or money is not None or count is not None or gifts:
+            if own or linked or planned or money is not None or count is not None or gifts:
                 participants.add(person.id)
             if is_child(person.birthdate, occurrence.date):
                 children.add(person.id)
@@ -364,13 +367,13 @@ class GiftingService:
         for item, _ in await self.repo.placements(user_id, occurrence_id=occurrence.id):
             placements[item.envelope_id].append(item)
         people = []
-        for person, envelope_id, own, linked, money, count in await self.repo.closet_recipients(
+        for person, envelope_id, own, linked, money, count, planned in await self.repo.closet_recipients(
             occurrence, user_id
         ):
             items = placements[envelope_id]
             # Match the Closet's participation rule. A hidden capture can leave
             # an incidental envelope, which alone must never add a row.
-            if own or not (linked or money is not None or count is not None or items):
+            if own or not (planned or linked or money is not None or count is not None or items):
                 continue
             bought = sum(item.quantity for item in items if item.phase != "considering")
             ideas = sum(item.quantity for item in items if item.phase == "considering")
@@ -465,7 +468,7 @@ class GiftingService:
         return await self.occurrence(identifier, user_id)
 
     async def place(self, envelope_id, data, user_id):
-        item, gift = await self.repo.place(envelope_id, data)
+        item, gift = await self.repo.place(envelope_id, data, user_id)
         return GiftCard(
             id=gift.id,
             name=gift.name,

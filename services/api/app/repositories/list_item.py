@@ -2,12 +2,17 @@
 
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
+from app.models.list import List, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
+from app.models.user import User
 from app.repositories.base import BaseRepository
+from app.repositories.gift_visibility import gift_is_visible
+from app.repositories.person_binding import PersonBindingRepository
 
 
 class ListItemRepository(BaseRepository[ListItem]):
@@ -28,6 +33,26 @@ class ListItemRepository(BaseRepository[ListItem]):
             session: SQLAlchemy async session
         """
         super().__init__(session, ListItem)
+
+    async def can_view_event(
+        self, list_id: int, gift_id: int, user_id: int, person_id: int | None
+    ) -> bool:
+        if person_id is not None:
+            owner_exists = await self.session.scalar(
+                select(User.id).where(User.id == settings.HOUSEHOLD_OWNER_USER_ID)
+            )
+            if owner_exists is None:
+                return False
+            user_id = await PersonBindingRepository(self.session).preview_user(person_id)
+        visibility = await self.session.scalar(
+            select(List.id).where(
+                List.id == list_id,
+                or_(List.visibility != ListVisibility.private, List.user_id == user_id),
+            )
+        )
+        return visibility is not None and await gift_is_visible(
+            self.session, gift_id, user_id, person_id,
+        )
 
     async def get_by_list(self, list_id: int) -> list[ListItem]:
         """

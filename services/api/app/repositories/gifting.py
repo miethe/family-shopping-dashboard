@@ -61,16 +61,25 @@ class GiftingRepository:
         ).all()
 
     def own_person(self, user_id: int):
+        person_id = self.session.info.get("gift_viewer_person_id")
+        if person_id is not None:
+            return Person.id == person_id
         return exists().where(
-            PersonBinding.user_id == user_id, PersonBinding.person_id == Person.id
+            PersonBinding.user_id == user_id, PersonBinding.person_id == Person.id,
+            PersonBinding.verified.is_(True),
         )
 
     async def envelopes(self, user_id: int):
         return (
             await self.session.execute(
-                select(RecipientEnvelope, Person, self.own_person(user_id)).join(
-                    Person, Person.id == RecipientEnvelope.person_id
-                )
+                select(
+                    RecipientEnvelope, Person, self.own_person(user_id),
+                    exists().where(
+                        PersonOccasion.occasion_id == Occurrence.occasion_id,
+                        PersonOccasion.person_id == RecipientEnvelope.person_id,
+                    ),
+                ).join(Person, Person.id == RecipientEnvelope.person_id)
+                .join(Occurrence, Occurrence.id == RecipientEnvelope.occurrence_id)
             )
         ).all()
 
@@ -101,6 +110,7 @@ class GiftingRepository:
             linked,
             RecipientEnvelope.money_allowance,
             RecipientEnvelope.count_allowance,
+            RecipientEnvelope.planned,
         ).outerjoin(
             RecipientEnvelope,
             (RecipientEnvelope.person_id == Person.id)
@@ -166,7 +176,7 @@ class GiftingRepository:
 
     async def placements(
         self, user_id: int, *, occurrence_id: int | None = None,
-        placement_id: int | None = None, lock: bool = False,
+        placement_id: int | None = None, envelope_id: int | None = None, lock: bool = False,
     ):
         # Gift reads inherit the session's slice-1 ORM criteria.
         query = (
@@ -179,6 +189,8 @@ class GiftingRepository:
             query = query.join(
                 RecipientEnvelope, RecipientEnvelope.id == OccurrenceGift.envelope_id
             ).where(RecipientEnvelope.occurrence_id == occurrence_id)
+        if envelope_id is not None:
+            query = query.where(OccurrenceGift.envelope_id == envelope_id)
         if placement_id is not None:
             query = query.where(OccurrenceGift.id == placement_id)
         if lock:
@@ -228,6 +240,7 @@ class GiftingRepository:
         )
         if row is None:
             row = RecipientEnvelope(occurrence_id=occurrence_id, person_id=person_id)
+        row.planned = True
         if data.start_planning:
             if row.count_allowance is None and row.money_allowance is None:
                 row.count_allowance = 1
@@ -236,8 +249,23 @@ class GiftingRepository:
             row.count_allowance = data.count_allowance
         return await self.save(row)
 
-    async def place(self, envelope_id, data):
-        await self.require(RecipientEnvelope, envelope_id)
+    async def place(self, envelope_id, data, user_id):
+        envelope = await self.require(RecipientEnvelope, envelope_id)
+        independently_visible = (
+            envelope.planned or envelope.money_allowance is not None
+            or envelope.count_allowance is not None
+            or await self.session.scalar(
+                select(
+                    exists().where(
+                        PersonOccasion.person_id == envelope.person_id,
+                        PersonOccasion.occasion_id == Occurrence.occasion_id,
+                        Occurrence.id == envelope.occurrence_id,
+                    )
+                )
+            )
+        )
+        if not (independently_visible or await self.placements(user_id, envelope_id=envelope_id)):
+            raise NotFoundError(message="RecipientEnvelope not found")
         gift = await self.lock_gift(data.gift_id)
         return await self.save_placement(envelope_id, data, gift), gift
 

@@ -72,9 +72,6 @@ async def test_hidden_gift_matches_missing_even_with_premium_gate(
 ):
     search_client, read = search
     monkeypatch.setattr(settings, "LOOKUP_PREMIUM_REQUIRED", True)
-    assert (
-        await client.post(f"/api/v1/person-bindings/{test_person.id}", headers=auth_headers)
-    ).status_code == 204
     gift = Gift(name="Surprise puzzle")
     async_session.add(gift)
     await async_session.flush()

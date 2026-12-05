@@ -2,11 +2,16 @@
 
 from collections.abc import AsyncIterator
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import HTTPConnection
 
+from app.core.config import settings
 from app.core.database import get_db as _get_db
+from app.models.user import User
+from app.repositories.person_binding import PersonBindingRepository
 from app.services.auth import AuthService
 
 # Re-export get_db for convenience
@@ -17,37 +22,43 @@ oauth2_scheme = HTTPBearer()
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(oauth2_scheme),
+    session: AsyncSession = Depends(get_db),
 ) -> int:
-    """
-    FastAPI dependency that validates JWT token and returns current user ID.
+    """Resolve an ordinary bearer or a read-only, signed recipient preview."""
+    person_id = AuthService().decode_viewer_token(credentials.credentials)
+    if person_id is None:
+        user_id = _authenticated_user(credentials)
+        if not await session.scalar(select(User.id).where(User.id == user_id)):
+            raise HTTPException(401, "Invalid or expired authentication token")
+        return user_id
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        raise HTTPException(403, "Recipient preview is read-only")
+    if not await session.scalar(select(User.id).where(User.id == settings.HOUSEHOLD_OWNER_USER_ID)):
+        raise HTTPException(401, "Invalid or expired authentication token")
+    repo = PersonBindingRepository(session)
+    await repo.require_person(person_id)
+    viewer = await repo.preview_user(person_id)
+    request.state.preview_person_id = person_id
+    return viewer
 
-    Extracts the Bearer token from the Authorization header, validates it using
-    AuthService, and returns the authenticated user's ID.
 
-    Args:
-        credentials: Bearer credentials containing the JWT token
+async def require_household_owner(
+    request: Request, user_id: int = Depends(get_current_user)
+) -> int:
+    if (user_id != settings.HOUSEHOLD_OWNER_USER_ID
+            or getattr(request.state, "preview_person_id", None) is not None):
+        raise HTTPException(403, "Household owner required")
+    return user_id
 
-    Returns:
-        User ID extracted from valid JWT token
 
-    Raises:
-        HTTPException: 401 if token is missing, invalid, or expired
-
-    Example:
-        ```python
-        @router.get("/me")
-        async def get_profile(user_id: int = Depends(get_current_user)):
-            # user_id is validated and extracted from JWT
-            return {"user_id": user_id}
-        ```
-
-    Note:
-        This dependency should be used on all protected routes that require
-        authentication. It will automatically return a 401 error if the token
-        is invalid or missing.
-    """
-    return _authenticated_user(credentials)
+async def reject_preview_writes(request: HTTPConnection) -> None:
+    if request.scope.get("method", "GET") in {"GET", "HEAD", "OPTIONS"}:
+        return
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and AuthService().decode_viewer_token(token) is not None:
+        raise HTTPException(403, "Recipient preview is read-only")
 
 
 async def get_legacy_refresh_user(
@@ -76,14 +87,16 @@ __all__ = ["get_db", "get_current_user", "get_legacy_refresh_user", "oauth2_sche
 
 
 async def get_gift_db(
+    request: Request,
     user_id: int = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> AsyncIterator[AsyncSession]:
     """Apply the authenticated viewer to every gift-bearing ORM read."""
     from app.repositories.gift_visibility import scope_gift_reads
 
-    scope_gift_reads(session, user_id)
+    scope_gift_reads(session, user_id, getattr(request.state, "preview_person_id", None))
     try:
         yield session
     finally:
         session.info.pop("gift_viewer_id", None)
+        session.info.pop("gift_viewer_person_id", None)

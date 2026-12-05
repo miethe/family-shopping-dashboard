@@ -49,7 +49,7 @@ class FamilyRecordRepository:
                 id_map.c.person_id,
             )
             .select_from(recipients)
-            .outerjoin(bindings, bindings.c.person_id == recipients.c.id)
+            .outerjoin(bindings, and_(bindings.c.person_id == recipients.c.id, bindings.c.verified))
             .outerjoin(id_map, id_map.c.confetti_person_id == recipients.c.id)
             .order_by(recipients.c.id)
         )
@@ -78,7 +78,7 @@ class FamilyRecordRepository:
             return {}
         bound_viewer = (
             select(PersonBinding.person_id)
-            .where(PersonBinding.user_id == viewer_id)
+            .where(PersonBinding.user_id == viewer_id, PersonBinding.verified.is_(True))
             .scalar_subquery()
         )
         result = await self.session.execute(
@@ -126,7 +126,7 @@ class FamilyRecordRepository:
             if current.audience == "person_only":
                 bound_id = await self.session.scalar(
                     select(PersonBinding.person_id)
-                    .where(PersonBinding.user_id == viewer_id)
+                    .where(PersonBinding.user_id == viewer_id, PersonBinding.verified.is_(True))
                     .with_for_update(read=True)
                 )
                 if bound_id != confetti_person_id:

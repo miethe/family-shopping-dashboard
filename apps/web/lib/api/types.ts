@@ -18,7 +18,8 @@ export interface APIError {
  * Standard API error response envelope
  */
 export interface APIErrorResponse {
-  error: APIError;
+  error?: APIError;
+  detail?: string;
 }
 
 /**

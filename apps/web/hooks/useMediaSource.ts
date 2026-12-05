@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getToken } from '@/lib/auth/storage';
+import { getRecipientPreview, getToken } from '@/lib/auth/storage';
 
 const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8030/api/v1';
 
@@ -23,7 +23,7 @@ function uploadPath(source: string | null | undefined): string | undefined {
 
 export function useMediaSource(source: string | null | undefined): string | undefined {
   const path = uploadPath(source);
-  const token = path ? getToken() : null;
+  const token = path ? getRecipientPreview()?.accessToken ?? getToken() : null;
   const [loaded, setLoaded] = useState<{ path: string; token: string; url: string }>();
 
   useEffect(() => {

@@ -13,6 +13,7 @@ from PIL import Image
 from alembic import command
 from app import import_mark
 from app.core.config import settings
+from app.models.person import Person
 from app.models.person_binding import PersonBinding
 from app.models.store import Store
 from app.models.user import User
@@ -68,9 +69,12 @@ async def test_hidden_gift_never_contributes_to_recipient_recents(
     auth_service,
     auth_headers,
 ):
-    async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id))
+    async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id, verified=True))
     buyer = User(email="synthetic-buyer@example.test", password_hash="unused")
-    async_session.add(buyer)
+    buyer_person = Person(display_name="Synthetic buyer")
+    async_session.add_all([buyer, buyer_person])
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=buyer.id, person_id=buyer_person.id, verified=True))
     await async_session.commit()
     buyer_token = auth_service.create_access_token(user_id=buyer.id)
     buyer_headers = {"Authorization": f"Bearer {buyer_token}"}

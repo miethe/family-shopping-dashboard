@@ -155,7 +155,7 @@ async def test_matching_and_undo_are_scoped_to_the_event_idea_and_actor(
     await async_session.flush()
     async_session.add_all(
         [
-            PersonBinding(user_id=other.id, person_id=peer.id),
+            PersonBinding(user_id=other.id, person_id=peer.id, verified=True),
             GiftPerson(gift_id=hidden.id, person_id=own.id, role=GiftPersonRole.RECIPIENT),
         ]
     )

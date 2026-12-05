@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.deps import get_current_user, get_gift_db
+from app.core.deps import get_current_user, get_gift_db, require_household_owner
 from app.core.exceptions import NotFoundError
 from app.schemas.base import PaginatedResponse
 from app.schemas.gift import (
@@ -394,7 +394,7 @@ async def get_gift(
 
 
 @router.patch(
-    "/{gift_id}",
+    "/{gift_id:int}",
     response_model=GiftResponse,
     status_code=status.HTTP_200_OK,
     summary="Update a gift",
@@ -809,3 +809,15 @@ async def get_gifts_by_linked_person(
     """
     service = GiftService(db)
     return await service.list_by_linked_person(person_id)
+
+
+@router.post("/{gift_id}/reveal/{person_id}", status_code=204)
+async def reveal_for_recipient(
+    gift_id: int,
+    person_id: int,
+    actor_id: int = Depends(require_household_owner),
+    db: AsyncSession = Depends(get_gift_db),
+) -> None:
+    from app.repositories.gift_visibility import reveal_gift
+
+    await reveal_gift(db, gift_id, person_id, actor_id)

@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
+from app.models.gift_reveal import GiftReveal
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem
 from app.models.person import Person
@@ -28,6 +29,7 @@ async def test_visibility_recipient_multi_list_and_reveal(async_session, test_us
         GiftPerson(gift_id=direct.id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT),
         GiftPerson(gift_id=multi.id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT),
         GiftPerson(gift_id=multi.id, person_id=other.id, role=GiftPersonRole.RECIPIENT),
+        GiftReveal(gift_id=revealed.id, person_id=test_person.id),
         GiftPerson(gift_id=revealed.id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT),
         GiftPerson(gift_id=buyer_only.id, person_id=test_person.id, role=GiftPersonRole.PURCHASER),
     ])

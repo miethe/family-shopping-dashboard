@@ -24,6 +24,7 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env.lan}
       APPLE_HOUSEHOLD_EMAILS: ${APPLE_HOUSEHOLD_EMAILS:-}
       HOUSEHOLD_EMAILS: ${HOUSEHOLD_EMAILS:-}
+      HOUSEHOLD_OWNER_USER_ID: ${HOUSEHOLD_OWNER_USER_ID:-}
       CORS_ORIGINS: ${LAN_ORIGIN:?Set LAN_ORIGIN to the chosen phone URL}
       # Only the nginx peer below can supply Uvicorn's client address.
       FORWARDED_ALLOW_IPS: 172.31.255.242

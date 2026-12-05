@@ -1,11 +1,12 @@
 """WebSocket endpoint for real-time updates with JWT authentication."""
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
 import json
 
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
+
+from app.schemas.ws import WSClientMessage
 from app.services.auth import AuthService
 from app.services.ws_manager import manager
-from app.schemas.ws import WSClientMessage
 
 router = APIRouter(tags=["websocket"])
 
@@ -85,7 +86,7 @@ async def websocket_endpoint(
     auth = AuthService()
     user_id = auth.decode_token(token)
 
-    if user_id is None:
+    if user_id is None and auth.decode_viewer_token(token) is None:
         # Invalid or expired token - close connection with 4001 code (Unauthorized)
         await websocket.close(code=4001, reason="Unauthorized")
         return

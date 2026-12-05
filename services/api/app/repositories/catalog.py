@@ -104,7 +104,7 @@ class CatalogRepository(BaseRepository[Entry]):
         latest = (
             select(entry_id.label("entry_id"), func.max(used_at).label("last_used"))
             .select_from(source)
-            .where(entry_id.is_not(None), visible_gift_predicate(recipient_ids_for(user_id), gift))
+            .where(entry_id.is_not(None), visible_gift_predicate(recipient_ids_for(user_id, self.session.info.get("gift_viewer_person_id")), gift))
             .group_by(entry_id)
             .subquery()
         )

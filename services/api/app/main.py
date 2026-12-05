@@ -3,13 +3,14 @@
 import uuid
 from typing import Any
 
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import person_bindings
 from app.core.config import settings
+from app.core.deps import reject_preview_writes
 from app.core.exceptions import AppException
 from app.core.logging import configure_credential_logging
 from app.schemas.base import ErrorDetail, ErrorResponse
@@ -18,6 +19,7 @@ configure_credential_logging()
 
 # Create FastAPI application
 app = FastAPI(
+    dependencies=[Depends(reject_preview_writes)],
     title="Family Gifting Dashboard API",
     version="1.0.0",
     openapi_url="/openapi.json",
@@ -34,6 +36,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def prevent_private_response_caching(request: Request, call_next):
+    response = await call_next(request)
+    if request.headers.get("Authorization") or request.url.path.startswith("/uploads/"):
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 # Exception handlers
@@ -229,6 +239,7 @@ from app.api import occasions
 app.include_router(occasions.router, prefix=API_V1_PREFIX)
 
 from app.api import holidays
+
 app.include_router(holidays.router, prefix=API_V1_PREFIX)
 
 # User routes (profile management)

@@ -4,9 +4,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.exceptions import ForbiddenError
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem
+from app.models.person import Person
 from app.repositories.base import BaseRepository
+from app.repositories.person_binding import recipient_ids_for
 
 
 class ListRepository(BaseRepository[List]):
@@ -43,6 +46,19 @@ class ListRepository(BaseRepository[List]):
             session: SQLAlchemy async session
         """
         super().__init__(session, List)
+
+    async def require_recipient_removal_allowed(
+        self, list_id: int, user_id: int, replacement_id: int | None = None
+    ) -> None:
+        person_id = await self.session.scalar(
+            select(List.person_id).where(List.id == list_id).with_for_update()
+        )
+        if person_id is None or person_id == replacement_id:
+            return
+        if await self.session.scalar(
+            select(Person.id).where(Person.id == person_id, Person.id.in_(recipient_ids_for(user_id)))
+        ):
+            raise ForbiddenError(message="This account cannot remove the list's recipient link")
 
     async def get_multi(
         self,
@@ -229,8 +245,8 @@ class ListRepository(BaseRepository[List]):
             This uses selectinload to avoid N+1 query problems.
             All related list_items are loaded in a single additional query.
         """
-        from app.models.list_item import ListItem
         from app.models.gift import Gift
+        from app.models.list_item import ListItem
 
         stmt = (
             select(List)

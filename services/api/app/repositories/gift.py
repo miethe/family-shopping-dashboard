@@ -74,7 +74,10 @@ class GiftRepository(BaseRepository[Gift]):
             .join(Occasion, Occasion.id == Occurrence.occasion_id)
             .where(
                 OccurrenceGift.gift_id.in_(gift_ids),
-                catalog_placement_visible(self.session.info.get("gift_viewer_id")),
+                catalog_placement_visible(
+                    self.session.info.get("gift_viewer_id"),
+                    self.session.info.get("gift_viewer_person_id"),
+                ),
             )
             .order_by(Occurrence.date, Occurrence.id, OccurrenceGift.id)
         )
@@ -550,7 +553,9 @@ class GiftRepository(BaseRepository[Gift]):
 
         if statuses:
             viewer = self.session.info.get("gift_viewer_id")
-            filters.append(catalog_status(self.model, viewer).in_(statuses))
+            filters.append(catalog_status(
+                self.model, viewer, self.session.info.get("gift_viewer_person_id")
+            ).in_(statuses))
 
         # Filter by list ID - OR logic within group
         # Include orphaned gifts (no ListItem records) along with matching list_ids
