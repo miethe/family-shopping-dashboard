@@ -6,7 +6,8 @@
  * error handling across all API calls.
  */
 
-import { APIError, APIErrorResponse, RequestOptions } from './types';
+import { getRecipientPreview } from '@/lib/auth/storage';
+import { APIErrorResponse, RequestOptions } from './types';
 
 // Fallback uses external port (8030) for Docker dev environment
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8030/api/v1';
@@ -17,7 +18,7 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8030/api/v
  */
 function getAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('auth_token');
+  return getRecipientPreview()?.accessToken ?? localStorage.getItem('auth_token');
 }
 
 /**
@@ -114,6 +115,7 @@ export class ApiClient {
     const response = await fetch(url.toString(), {
       method,
       headers,
+      cache: 'no-store',
       body: options.body
         ? isFormData
           ? (options.body as FormData)
@@ -125,10 +127,10 @@ export class ApiClient {
     if (!response.ok) {
       const errorData = (await response.json()) as APIErrorResponse;
       throw new ApiError(
-        errorData.error.code,
-        errorData.error.message,
+        errorData.error?.code ?? 'REQUEST_FAILED',
+        errorData.error?.message ?? (typeof errorData.detail === 'string' ? errorData.detail : response.statusText),
         response.status,
-        errorData.error.trace_id
+        errorData.error?.trace_id
       );
     }
 

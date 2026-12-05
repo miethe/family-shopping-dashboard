@@ -26,7 +26,6 @@ from app.models.person import Person
 from app.models.user import User
 from app.services.auth import AuthService
 
-
 # Test database configuration (in-memory SQLite for fast tests)
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -423,6 +422,6 @@ async def buyer_headers(async_session: AsyncSession, test_user: User, auth_heade
     person = Person(display_name="Synthetic buyer")
     async_session.add(person)
     await async_session.flush()
-    async_session.add(PersonBinding(user_id=test_user.id, person_id=person.id))
+    async_session.add(PersonBinding(user_id=test_user.id, person_id=person.id, verified=True))
     await async_session.commit()
     return auth_headers

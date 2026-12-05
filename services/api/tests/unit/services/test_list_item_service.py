@@ -14,7 +14,6 @@ from app.repositories.list_item import ListItemRepository
 from app.schemas.list_item import ListItemCreate, ListItemResponse, ListItemUpdate
 from app.services.list_item import ListItemService
 
-
 _NOW = datetime(2025, 1, 1, tzinfo=timezone.utc)
 
 
@@ -29,7 +28,11 @@ def _item(**fields: Any) -> ListItem:
 @pytest.fixture
 def mock_list_item_repo() -> AsyncMock:
     """Create mock ListItemRepository."""
-    return AsyncMock(spec=ListItemRepository)
+    repo = AsyncMock(spec=ListItemRepository)
+    repo.lock_visible_gift.return_value = True
+    repo.has_visible_entry.return_value = False
+    repo.lock_masked_wish_item.return_value = None
+    return repo
 
 
 @pytest.fixture

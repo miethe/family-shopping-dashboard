@@ -20,7 +20,9 @@ from app.models.occurrence import (
 )
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
+from app.repositories.creator_wish import projected_field, remember_wish, remember_wish_item
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
+from app.repositories.gift_visibility import record_purchase_account, with_creator_wishes
 from app.repositories.placement_status import (
     STANDALONE_STATUS,
     STATUS_BY_PHASE,
@@ -61,16 +63,20 @@ class GiftingRepository:
         ).all()
 
     def own_person(self, user_id: int):
+        person_id = self.session.info.get("gift_viewer_person_id")
+        if person_id is not None:
+            return Person.id == person_id
         return exists().where(
-            PersonBinding.user_id == user_id, PersonBinding.person_id == Person.id
+            PersonBinding.user_id == user_id, PersonBinding.person_id == Person.id,
+            PersonBinding.verified.is_(True),
         )
 
     async def envelopes(self, user_id: int):
         return (
             await self.session.execute(
-                select(RecipientEnvelope, Person, self.own_person(user_id)).join(
-                    Person, Person.id == RecipientEnvelope.person_id
-                )
+                select(
+                    RecipientEnvelope, Person, self.own_person(user_id),
+                ).join(Person, Person.id == RecipientEnvelope.person_id)
             )
         ).all()
 
@@ -101,6 +107,7 @@ class GiftingRepository:
             linked,
             RecipientEnvelope.money_allowance,
             RecipientEnvelope.count_allowance,
+            RecipientEnvelope.planned,
         ).outerjoin(
             RecipientEnvelope,
             (RecipientEnvelope.person_id == Person.id)
@@ -166,7 +173,7 @@ class GiftingRepository:
 
     async def placements(
         self, user_id: int, *, occurrence_id: int | None = None,
-        placement_id: int | None = None, lock: bool = False,
+        placement_id: int | None = None, envelope_id: int | None = None, lock: bool = False,
     ):
         # Gift reads inherit the session's slice-1 ORM criteria.
         query = (
@@ -179,6 +186,8 @@ class GiftingRepository:
             query = query.join(
                 RecipientEnvelope, RecipientEnvelope.id == OccurrenceGift.envelope_id
             ).where(RecipientEnvelope.occurrence_id == occurrence_id)
+        if envelope_id is not None:
+            query = query.where(OccurrenceGift.envelope_id == envelope_id)
         if placement_id is not None:
             query = query.where(OccurrenceGift.id == placement_id)
         if lock:
@@ -228,6 +237,7 @@ class GiftingRepository:
         )
         if row is None:
             row = RecipientEnvelope(occurrence_id=occurrence_id, person_id=person_id)
+        row.planned = True
         if data.start_planning:
             if row.count_allowance is None and row.money_allowance is None:
                 row.count_allowance = 1
@@ -236,8 +246,14 @@ class GiftingRepository:
             row.count_allowance = data.count_allowance
         return await self.save(row)
 
-    async def place(self, envelope_id, data):
-        await self.require(RecipientEnvelope, envelope_id)
+    async def place(self, envelope_id, data, user_id):
+        envelope = await self.require(RecipientEnvelope, envelope_id)
+        independently_visible = (
+            envelope.planned or envelope.money_allowance is not None
+            or envelope.count_allowance is not None
+        )
+        if not (independently_visible or await self.placements(user_id, envelope_id=envelope_id)):
+            raise NotFoundError(message="RecipientEnvelope not found")
         gift = await self.lock_gift(data.gift_id)
         return await self.save_placement(envelope_id, data, gift), gift
 
@@ -324,6 +340,8 @@ class GiftingRepository:
         if not rows:
             raise NotFoundError()
         item, _ = rows[0]
+        if phase == "bought" and item.phase != "bought":
+            await record_purchase_account(self.session, gift.id, user_id)
         item.phase = phase
         await self._write_catalog_status(gift.id, STATUS_BY_PHASE[phase], synced_metadata(gift))
         return await self.save(item)
@@ -338,6 +356,7 @@ class GiftingRepository:
             )
         )
 
+    @with_creator_wishes
     async def person_lists(self, person_id, user_id):
         return (
             await self.session.execute(
@@ -353,14 +372,27 @@ class GiftingRepository:
             )
         ).all()
 
+    @with_creator_wishes
     async def floating_ideas(self, person_id=None):
-        query = select(Gift).where(~Gift.list_items.any())
+        items = ListItem.__table__
+        has_list_item = exists(select(1).where(items.c.gift_id == Gift.id).correlate(Gift))
+        has_wish_item = exists(select(1).where(
+            items.c.gift_id == Gift.id,
+            items.c.creator_wish["user_id"].as_integer() == Gift.creator_user_id,
+        ).correlate(Gift))
+        query = select(Gift).where(~projected_field(self.session, Gift, has_list_item, has_wish_item))
         if person_id is not None:
-            query = query.join(GiftPerson, GiftPerson.gift_id == Gift.id).where(
-                GiftPerson.person_id == person_id, GiftPerson.role == GiftPersonRole.RECIPIENT
-            )
+            linked = exists(select(1).where(
+                GiftPerson.gift_id == Gift.id, GiftPerson.person_id == person_id,
+                GiftPerson.role == GiftPersonRole.RECIPIENT,
+            ).correlate(Gift))
+            query = query.where(projected_field(
+                self.session, Gift, linked,
+                Gift.creator_wish["person_id"].as_integer() == person_id,
+            ))
         return (await self.session.scalars(query.order_by(Gift.id.desc()))).all()
 
+    @with_creator_wishes
     async def idea_cards(self, user_id):
         listed = (
             await self.session.scalars(
@@ -389,6 +421,7 @@ class GiftingRepository:
         await require_stores(self.session, data.store_ids)
         gift = Gift(
             name=data.name.strip(),
+            creator_user_id=user_id,
             url=str(data.url) if data.url else None,
             price=data.price,
             brand_id=data.brand_id,
@@ -397,6 +430,9 @@ class GiftingRepository:
         await self.session.flush()
         if data.store_ids:
             await replace_gift_stores(self.session, gift.id, data.store_ids)
+        await remember_wish(
+            self.session, gift, [data.person_id] if data.person_id is not None else [], data.store_ids
+        )
         if data.person_id is not None:
             self.session.add(
                 GiftPerson(gift_id=gift.id, person_id=data.person_id, role=GiftPersonRole.RECIPIENT)
@@ -414,6 +450,7 @@ class GiftingRepository:
             if gift_list is None:
                 gift_list = List(
                     name=data.kind.title(),
+                    generated_for_gift=True,
                     type=ListType(data.kind),
                     visibility=ListVisibility.family,
                     person_id=data.person_id,
@@ -421,14 +458,14 @@ class GiftingRepository:
                 )
                 self.session.add(gift_list)
                 await self.session.flush()
-            self.session.add(
-                ListItem(
-                    list_id=gift_list.id,
-                    gift_id=gift.id,
-                    status=ListItemStatus.idea,
-                    price=data.price,
-                )
+            item = ListItem(
+                list_id=gift_list.id, gift_id=gift.id, status=ListItemStatus.idea, price=data.price,
+                is_creator_wish=gift.creator_wish is not None,
             )
+            self.session.add(item)
+            if gift.creator_wish is not None:
+                await self.session.flush()
+                remember_wish_item(item, user_id)
         if data.occurrence_id is not None and data.person_id is not None:
             envelope = await self.session.scalar(
                 select(RecipientEnvelope).where(

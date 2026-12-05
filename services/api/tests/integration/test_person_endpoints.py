@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 
+from app.core.config import settings
 from app.models.person import Person
 
 
@@ -134,9 +135,10 @@ async def test_update_person_not_found(
 
 @pytest.mark.asyncio
 async def test_delete_person(
-    client: AsyncClient, auth_headers: dict[str, str], test_person: Person
+    client: AsyncClient, auth_headers: dict[str, str], test_person: Person, test_user, monkeypatch
 ) -> None:
     """Test deleting a person."""
+    monkeypatch.setattr(settings, "HOUSEHOLD_OWNER_USER_ID", test_user.id)
     # Act
     response = await client.delete(f"/api/v1/persons/{test_person.id}", headers=auth_headers)
 
@@ -146,9 +148,10 @@ async def test_delete_person(
 
 @pytest.mark.asyncio
 async def test_delete_person_not_found(
-    client: AsyncClient, auth_headers: dict[str, str]
+    client: AsyncClient, auth_headers: dict[str, str], test_user, monkeypatch
 ) -> None:
     """Test deleting non-existent person returns 404."""
+    monkeypatch.setattr(settings, "HOUSEHOLD_OWNER_USER_ID", test_user.id)
     # Act
     response = await client.delete("/api/v1/persons/99999", headers=auth_headers)
 

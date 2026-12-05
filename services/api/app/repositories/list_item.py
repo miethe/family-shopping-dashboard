@@ -1,13 +1,23 @@
 """ListItem repository - queries for list items, status tracking, and assignments."""
 
-from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
+from app.core.config import settings
+from app.models.gift import Gift
+from app.models.list import List, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
+from app.models.user import User
 from app.repositories.base import BaseRepository
+from app.repositories.gift_visibility import (
+    gift_is_visible,
+    masked_wish_predicate,
+    record_purchase_account,
+)
+from app.repositories.person_binding import PersonBindingRepository
 
 
 class ListItemRepository(BaseRepository[ListItem]):
@@ -29,6 +39,27 @@ class ListItemRepository(BaseRepository[ListItem]):
         """
         super().__init__(session, ListItem)
 
+    async def can_view_event(
+        self, list_id: int, gift_id: int, user_id: int, person_id: int | None
+    ) -> bool:
+        if person_id is not None:
+            owner_exists = await self.session.scalar(
+                select(User.id).where(User.id == settings.HOUSEHOLD_OWNER_USER_ID)
+            )
+            if owner_exists is None:
+                return False
+            user_id = await PersonBindingRepository(self.session).preview_user(person_id)
+        visibility = await self.session.scalar(
+            select(List.id).where(
+                List.id == list_id,
+                or_(List.visibility != ListVisibility.private, List.user_id == user_id),
+            )
+        )
+        # Live list-item events require full gift visibility.
+        return visibility is not None and await gift_is_visible(
+            self.session, gift_id, user_id, person_id,
+        )
+
     async def get_by_list(self, list_id: int) -> list[ListItem]:
         """
         Get all items in a specific list.
@@ -47,13 +78,16 @@ class ListItemRepository(BaseRepository[ListItem]):
             ```
         """
         stmt = (
-            select(ListItem)
+            select(ListItem, Gift)
+            .join(Gift, Gift.id == ListItem.gift_id)
             .where(ListItem.list_id == list_id)
-            .options(selectinload(ListItem.gift))
             .order_by(ListItem.created_at.desc())
         )
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        items = []
+        for item, gift in (await self.session.execute(stmt)).all():
+            set_committed_value(item, "gift", gift)
+            items.append(item)
+        return items
 
     async def get_by_status(self, status: ListItemStatus) -> list[ListItem]:
         """
@@ -249,6 +283,34 @@ class ListItemRepository(BaseRepository[ListItem]):
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def record_purchase(self, gift_id: int, user_id: int) -> None:
+        await record_purchase_account(self.session, gift_id, user_id)
+
+    async def lock_visible_gift(self, gift_id: int) -> bool:
+        return await self.session.scalar(
+            select(Gift.id).where(Gift.id == gift_id).with_for_update()
+        ) is not None
+
+    async def has_visible_entry(self, gift_id: int, list_id: int) -> bool:
+        return await self.session.scalar(
+            select(ListItem.id).where(ListItem.gift_id == gift_id, ListItem.list_id == list_id)
+            .limit(1)
+        ) is not None
+
+    async def lock_masked_wish_item(self, item_id: int) -> ListItem | None:
+        user_id = self.session.info.get("gift_viewer_id")
+        if user_id is None:
+            return None
+        person_id = self.session.info.get("gift_viewer_person_id")
+        return await self.session.scalar(
+            select(ListItem).join(Gift).where(
+                ListItem.id == item_id,
+                ListItem.creator_wish["user_id"].as_integer() == user_id,
+                masked_wish_predicate(user_id, person_id),
+            ).with_for_update(of=ListItem)
+            .execution_options(gift_write_receipt=True, populate_existing=True)
+        )
 
     async def update_status(
         self, list_item_id: int, status: ListItemStatus

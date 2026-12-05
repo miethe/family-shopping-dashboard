@@ -17,11 +17,17 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/family_gifting"
     APPLE_HOUSEHOLD_EMAILS: str = ""
     HOUSEHOLD_EMAILS: str = ""
+    HOUSEHOLD_OWNER_USER_ID: int | None = Field(default=None, ge=1)
     FAMILY_RECORD_INTERESTS_ENABLED: bool = False
     LOOKUP_PROVIDER: Literal["estate", "brave", "off"] = "off"
     LOOKUP_ESTATE_SEARCH_URL: str = ""
     LOOKUP_PREMIUM_REQUIRED: bool = False
     BRAVE_SEARCH_API_KEY: SecretStr = SecretStr("")
+
+    @field_validator("HOUSEHOLD_OWNER_USER_ID", mode="before")
+    @classmethod
+    def empty_owner_is_unconfigured(cls, value):
+        return None if value == "" else value
 
     @field_validator("LOOKUP_ESTATE_SEARCH_URL")
     @classmethod

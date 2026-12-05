@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.comment import CommentParentType, CommentVisibility
 from app.repositories.comment import CommentRepository
-from app.repositories.gift_visibility import gift_parent_is_visible
+from app.repositories.gift_visibility import gift_parent_is_visible, with_creator_wishes
 from app.schemas.comment import CommentCreate, CommentResponse, CommentUpdate
 
 
@@ -41,6 +41,7 @@ class CommentService:
         self.session = session
         self.repo = CommentRepository(session)
 
+    @with_creator_wishes
     async def create(self, author_id: int, data: CommentCreate) -> CommentResponse:
         """
         Create a new comment on a parent entity.

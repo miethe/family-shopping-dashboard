@@ -15,7 +15,6 @@ from app.services.gift import GiftService
 from app.services.shop_page import ShopRefusedError
 from app.services.shop_preview import ProductDetails
 
-
 _NOW = datetime(2025, 1, 1, tzinfo=timezone.utc)
 
 
@@ -38,6 +37,7 @@ def mock_gift_repo() -> AsyncMock:
     # object when it returns None; default to the fallback path.
     repo.get_with_relations.return_value = None
     repo.status_placements.return_value = {}
+    repo.lock_masked_wish.return_value = None
     return repo
 
 
@@ -45,6 +45,7 @@ def mock_gift_repo() -> AsyncMock:
 def gift_service(mock_gift_repo: AsyncMock) -> GiftService:
     """Create GiftService with mocked repository."""
     service = GiftService(session=AsyncMock(spec=AsyncSession))
+    service.session.info = {}
     service.repo = mock_gift_repo
     return service
 
@@ -185,7 +186,7 @@ class TestGiftService:
         existing = _gift(id=1, name="Old Name", price=Decimal("50.00"))
         updated = _gift(id=1, name="New Name", price=Decimal("59.99"))
 
-        mock_gift_repo.get.return_value = existing
+        mock_gift_repo.lock_for_update.return_value = existing
         mock_gift_repo.update.return_value = updated
 
         update_data = GiftUpdate(name="New Name", price=Decimal("59.99"))
@@ -204,7 +205,7 @@ class TestGiftService:
     ) -> None:
         """Test updating non-existent gift returns None."""
         # Arrange
-        mock_gift_repo.get.return_value = None
+        mock_gift_repo.lock_for_update.return_value = None
 
         update_data = GiftUpdate(name="New Name")
 

@@ -13,6 +13,7 @@ from PIL import Image
 from alembic import command
 from app import import_mark
 from app.core.config import settings
+from app.models.person import Person
 from app.models.person_binding import PersonBinding
 from app.models.store import Store
 from app.models.user import User
@@ -68,9 +69,12 @@ async def test_hidden_gift_never_contributes_to_recipient_recents(
     auth_service,
     auth_headers,
 ):
-    async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id))
+    async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id, verified=True))
     buyer = User(email="synthetic-buyer@example.test", password_hash="unused")
-    async_session.add(buyer)
+    buyer_person = Person(display_name="Synthetic buyer")
+    async_session.add_all([buyer, buyer_person])
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=buyer.id, person_id=buyer_person.id, verified=True))
     await async_session.commit()
     buyer_token = auth_service.create_access_token(user_id=buyer.id)
     buyer_headers = {"Authorization": f"Bearer {buyer_token}"}
@@ -276,3 +280,30 @@ def test_migration_preserves_gifts_and_does_not_duplicate_starters(tmp_path, mon
                 assert "brands" not in sa.inspect(connection).get_table_names()
     finally:
         engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("directory", ["brands", "stores"])
+async def test_entering_same_name_does_not_disclose_hidden_catalog_entry(
+    client, auth_headers, async_session, auth_service, directory
+):
+    from app.models.user import User
+
+    peer = User(email="catalog-peer@example.test", password_hash="unused")
+    async_session.add(peer)
+    await async_session.commit()
+    peer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(peer.id)}"}
+    path = f"{API}/{directory}"
+    data = {"name": "Private draft catalog entry"}
+    first = await client.post(path, headers=auth_headers, json=data)
+    assert first.status_code == 201, first.text
+    assert (await client.get(path, headers=peer_headers)).json()["items"] == []
+    if directory == "stores":
+        first_path = f"{path}/{first.json()['id']}"
+        assert (await client.get(first_path, headers=peer_headers)).status_code == 404
+
+    second = await client.post(path, headers=peer_headers, json=data)
+    assert second.status_code == 201, second.text
+    assert second.json()["id"] != first.json()["id"]
+    assert (await client.get(path, headers=peer_headers)).json()["items"][0]["id"] == second.json()["id"]
+    assert (await client.post(path, headers=peer_headers, json=data)).json()["id"] == second.json()["id"]

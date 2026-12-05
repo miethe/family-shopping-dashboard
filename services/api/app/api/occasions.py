@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_gift_db
+from app.core.deps import get_current_user, get_gift_db, require_household_owner
 from app.core.exceptions import NotFoundError
 from app.schemas.base import PaginatedResponse
 from app.schemas.occasion import OccasionCreate, OccasionResponse, OccasionUpdate
@@ -147,7 +147,7 @@ async def create_occasion(
 
 
 @router.get(
-    "/{occasion_id}",
+    "/{occasion_id:int}",
     response_model=OccasionResponse,
     status_code=status.HTTP_200_OK,
     summary="Get occasion by ID",
@@ -286,7 +286,7 @@ async def update_occasion(
 )
 async def delete_occasion(
     occasion_id: int,
-    user_id: int = Depends(get_current_user),
+    user_id: int = Depends(require_household_owner),
     session: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """

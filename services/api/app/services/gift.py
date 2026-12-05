@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
+from app.repositories.creator_wish import (
+    WISH_STATUSES,
+    remember_wish,
+    revise_wish,
+    save_wish_fields,
+    validate_wish_changes,
+)
 from app.repositories.gift import GiftRepository
+from app.repositories.gift_visibility import masked_wish_ids, with_creator_wishes
+from app.repositories.media import owns_upload, upload_key
 from app.repositories.placement_status import PHASE_ORDER, STANDALONE_STATUS, status_for_placement
 from app.schemas.gift import (
     AdditionalUrl,
@@ -24,6 +34,9 @@ from app.schemas.gift import (
 from app.services.catalog import catalog_entry
 from app.services.shop_page import ShopRefusedError
 from app.services.shop_preview import read_product
+
+if TYPE_CHECKING:
+    from app.models.gift import Gift
 
 
 class GiftService:
@@ -99,6 +112,7 @@ class GiftService:
         gift = await self.repo.create(
             {
                 "name": data.name,
+                "creator_user_id": self.session.info.get("gift_viewer_id"),
                 "brand_id": data.brand_id,
                 "url": data.url,
                 "price": data.price,
@@ -123,6 +137,7 @@ class GiftService:
             await self.repo.set_stores(gift.id, data.store_ids)
         if holiday is not None:
             await self.repo.place_new_holiday_gift(gift, holiday.id, data.person_ids)
+        await remember_wish(self.session, gift, data.person_ids, data.store_ids)
         await self.repo.commit()
 
         gift_with_relations = (
@@ -175,6 +190,7 @@ class GiftService:
 
         return await self.create(gift_data)
 
+    @with_creator_wishes
     async def get(self, gift_id: int) -> GiftResponse | None:
         """
         Get gift by ID.
@@ -200,6 +216,7 @@ class GiftService:
 
         return (await self._responses([gift]))[0]
 
+    @with_creator_wishes
     async def list(
         self,
         cursor: int | None = None,
@@ -290,6 +307,7 @@ class GiftService:
 
         return gift_dtos, has_more, next_cursor
 
+    @with_creator_wishes
     async def search(self, query: str, limit: int = 20) -> list[GiftResponse]:
         """
         Search gifts by name using case-insensitive pattern matching.
@@ -351,24 +369,35 @@ class GiftService:
             Only updates provided fields (partial update).
             Returns None if gift not found.
         """
-        # Check gift exists
-        existing_gift = (
-            await self.repo.lock_for_update(gift_id)
-            if data.store_ids is not None or data.occurrence_id is not None
-            else await self.repo.get(gift_id)
-        )
+        changes = data.model_dump(exclude_unset=True)
+        for field in ("name", "priority", "quantity", "additional_urls", "status"):
+            if changes.get(field) is None:
+                changes.pop(field, None)
+        wish = await self.repo.lock_masked_wish(gift_id)
+        if wish is not None:
+            return await self._update_wish(wish, changes)
+
+        # Serialize purchase attribution and creator draft edits with other changes.
+        records_purchase = data.status == GiftStatus.PURCHASED or data.purchase_date is not None
+        existing_gift = await self.repo.lock_for_update(gift_id)
         if existing_gift is None:
             return None
+        is_creator_draft = (
+            existing_gift.creator_user_id == self.session.info.get("gift_viewer_id")
+            and existing_gift.creator_wish is not None
+            and existing_gift.creator_wish["person_id"] is None
+        )
 
         await self.repo.require_catalog(data.brand_id, data.store_ids)
         if data.purchaser_id is not None:
             await self.repo.require_person(data.purchaser_id)
-        update_data = data.model_dump(
-            exclude_unset=True, exclude={"person_ids", "store_ids", "occurrence_id", "from_santa"}
-        )
-        for field in ("name", "priority", "quantity", "additional_urls", "status"):
-            if update_data.get(field) is None:
-                update_data.pop(field, None)
+        update_data = {
+            field: value for field, value in changes.items()
+            if field not in {"person_ids", "store_ids", "occurrence_id", "from_santa"}
+        }
+        if records_purchase:
+            await self.repo.record_purchase(gift_id)
+
         # Update gift if there are changes
         if update_data:
             updated_gift = await self.repo.update(gift_id, update_data, commit=False)
@@ -390,9 +419,27 @@ class GiftService:
             if recipients is None:
                 recipients = await self.repo.recipient_ids(gift_id)
             await self.repo.set_gift_holiday(gift, data.occurrence_id, recipients)
+        if is_creator_draft:
+            if changes.get("status") not in WISH_STATUSES:
+                changes.pop("status", None)
+            await revise_wish(self.session, gift, changes)
         await self.repo.commit()
         refreshed = await self.repo.get_with_relations(gift_id, write_receipt=True)
         return (await self._responses([refreshed or gift]))[0]
+
+    @with_creator_wishes
+    async def _update_wish(self, gift: Gift, changes: dict) -> GiftResponse:
+        validate_wish_changes(gift, changes)
+        image = changes.get("image_url")
+        if image and image != gift.creator_wish["image_url"]:
+            key = upload_key(image)
+            if key and not await owns_upload(self.session, key, self.session.info["gift_viewer_id"]):
+                raise ValidationError(message="Choose an image uploaded by your account")
+        await revise_wish(self.session, gift, changes)
+        refreshed = await self.repo.get_with_relations(gift.id)
+        response = self._wish_response(refreshed)
+        await self.repo.commit()
+        return response
 
     async def delete(self, gift_id: int) -> bool:
         """
@@ -413,7 +460,13 @@ class GiftService:
                 print("Gift not found")
             ```
         """
-        return await self.repo.delete(gift_id)
+        wish = await self.repo.lock_masked_wish(gift_id)
+        if wish is None:
+            return await self.repo.delete(gift_id)
+        # Keep the recipient anchor and shared gift while removing the creator's projection.
+        await save_wish_fields(self.session, wish, {"deleted": True})
+        await self.repo.commit()
+        return True
 
     async def _require_visible(self, gift_id: int) -> None:
         scoped = self.session.info.get("gift_viewer_id") is not None
@@ -481,6 +534,7 @@ class GiftService:
         await self._require_visible(gift_id)
         return await self.repo.detach_person(gift_id, person_id)
 
+    @with_creator_wishes
     async def list_by_linked_person(self, person_id: int) -> list[GiftResponse]:
         """
         Get all gifts directly linked to a specific person via gift_people table.
@@ -510,6 +564,7 @@ class GiftService:
         gifts = await self.repo.get_by_linked_person(person_id)
         return await self._responses(gifts)
 
+    @with_creator_wishes
     async def list_by_linked_persons(self, person_ids: list[int]) -> list[GiftResponse]:
         """
         Get all gifts directly linked to any of the specified persons via gift_people table.
@@ -537,7 +592,7 @@ class GiftService:
         """
         Mark a gift as purchased/partial purchased, stamping purchase date and quantity purchased metadata.
         """
-        gift = await self.repo.get(gift_id)
+        gift = await self.repo.lock_for_update(gift_id)
         if gift is None:
             return None
 
@@ -560,6 +615,7 @@ class GiftService:
         if data.sale_price is not None:
             update_payload["sale_price"] = data.sale_price
 
+        await self.repo.record_purchase(gift_id)
         updated = await self.repo.update(gift_id, update_payload)
         refreshed = await self.repo.get_with_relations(gift_id)
         return (await self._responses([refreshed or updated or gift]))[0]
@@ -740,8 +796,9 @@ class GiftService:
                         raise ValueError("person_id required for assign_purchaser")
                     await self.assign_purchaser(gift_id, person_id)
                 elif action == "mark_purchased":
-                    gift = await self.repo.get(gift_id)
+                    gift = await self.repo.lock_for_update(gift_id)
                     if gift:
+                        await self.repo.record_purchase(gift_id)
                         await self.repo.update(gift_id, {"purchase_date": date.today()})
                     else:
                         raise ValueError(f"Gift {gift_id} not found")
@@ -761,8 +818,34 @@ class GiftService:
         }
 
     async def _responses(self, gifts: list["Gift"]) -> list[GiftResponse]:
-        by_gift = await self.repo.status_placements([gift.id for gift in gifts])
-        return [self._to_response(gift, by_gift.get(gift.id, [])) for gift in gifts]
+        masked = await masked_wish_ids(self.session, [gift.id for gift in gifts])
+        by_gift = await self.repo.status_placements([gift.id for gift in gifts if gift.id not in masked])
+        return [
+            self._wish_response(gift) if gift.id in masked
+            else self._to_response(gift, by_gift.get(gift.id, []))
+            for gift in gifts
+        ]
+
+    def _wish_response(self, gift: "Gift") -> GiftResponse:
+        wish = gift.creator_wish
+        return GiftResponse(
+            **wish,
+            id=gift.id,
+            gift_people=[
+                GiftPersonLink(person_id=person_id, role="recipient")
+                for person_id in wish["person_ids"]
+            ],
+            list_items=[
+                GiftListItemInfo(
+                    id=item.id, list_id=item.list_id, list_name=item.list.name,
+                    status=item.creator_wish["status"],
+                )
+                for item in gift.list_items
+                if item.creator_wish and item.creator_wish["user_id"] == gift.creator_user_id
+                and item.list is not None
+            ],
+            created_at=gift.created_at,
+        )
 
     def _to_response(self, gift: "Gift", placements=()) -> GiftResponse:
         """

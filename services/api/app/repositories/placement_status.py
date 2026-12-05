@@ -52,7 +52,7 @@ def placement_source_visible(user_id):
     return ~private_source.where(lists.c.user_id != user_id).correlate(OccurrenceGift).exists()
 
 
-def catalog_placement_visible(user_id: int | None):
+def catalog_placement_visible(user_id: int | None, person_id: int | None = None):
     if user_id is None:
         return True
     envelopes = RecipientEnvelope.__table__
@@ -60,7 +60,7 @@ def catalog_placement_visible(user_id: int | None):
         select(1)
         .where(
             envelopes.c.id == OccurrenceGift.envelope_id,
-            envelopes.c.person_id.in_(recipient_ids_for(user_id)),
+            envelopes.c.person_id.in_(recipient_ids_for(user_id, person_id)),
         )
         .correlate(OccurrenceGift)
         .exists()
@@ -68,7 +68,7 @@ def catalog_placement_visible(user_id: int | None):
     return and_(placement_source_visible(user_id), ~surprise)
 
 
-def catalog_status(gift, user_id):
+def catalog_status(gift, user_id, person_id=None):
     phase = (
         select(
             case(
@@ -86,7 +86,7 @@ def catalog_status(gift, user_id):
                 ),
             )
         )
-        .where(OccurrenceGift.gift_id == gift.id, catalog_placement_visible(user_id))
+        .where(OccurrenceGift.gift_id == gift.id, catalog_placement_visible(user_id, person_id))
         .order_by(
             case({phase: rank for rank, phase in enumerate(PHASE_ORDER)}, value=OccurrenceGift.phase)
             .desc()

@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, Index, String, Text, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
@@ -27,6 +27,11 @@ class Store(BaseModel):
     """
 
     __tablename__ = "stores"
+
+    creator_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="fk_stores_creator_user_id_users", ondelete="SET NULL")
+    )
+    shared: Mapped[bool] = mapped_column(Boolean, server_default=true())
 
     name: Mapped[str] = mapped_column(
         String(255),
