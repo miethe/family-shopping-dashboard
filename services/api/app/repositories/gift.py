@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from sqlalchemy import asc, delete, desc, distinct, func, or_, select, union
+from sqlalchemy import asc, delete, desc, distinct, exists, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -16,6 +16,7 @@ from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person
 from app.models.tag import gift_tags
 from app.repositories.base import BaseRepository
+from app.repositories.creator_wish import projected_field
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
 from app.repositories.gift_visibility import record_purchase_account
 from app.repositories.placement_status import (
@@ -236,6 +237,9 @@ class GiftRepository(BaseRepository[Gift]):
             - Case-insensitive (LEGO = lego = Lego)
             - Returns empty list if no matches found
         """
+        name = projected_field(
+            self.session, self.model, self.model.name, self.model.creator_wish["name"].as_string()
+        )
         stmt = (
             select(self.model)
             .options(
@@ -246,8 +250,8 @@ class GiftRepository(BaseRepository[Gift]):
                 selectinload(self.model.tags),
                 selectinload(self.model.purchaser),
             )
-            .where(self.model.name.ilike(f"%{query}%"))
-            .order_by(self.model.name)
+            .where(name.ilike(f"%{query}%"))
+            .order_by(name)
             .limit(limit)
         )
 
@@ -432,6 +436,18 @@ class GiftRepository(BaseRepository[Gift]):
 
         return items, has_more, next_cursor
 
+    def _matches_linked_people(self, person_ids: list[int], *, recipients_only: bool = False):
+        links = GiftPerson.__table__
+        matches = select(1).where(
+            links.c.gift_id == self.model.id, links.c.person_id.in_(person_ids),
+        ).correlate(self.model)
+        if recipients_only:
+            matches = matches.where(links.c.role == GiftPersonRole.RECIPIENT)
+        return projected_field(
+            self.session, self.model, exists(matches),
+            self.model.creator_wish["person_id"].as_integer().in_(person_ids),
+        )
+
     async def get_filtered(
         self,
         cursor: int | None = None,
@@ -515,14 +531,8 @@ class GiftRepository(BaseRepository[Gift]):
             )
 
             # Subquery 2: Gifts via direct GiftPerson linking
-            direct_gifts = (
-                select(distinct(self.model.id).label("gift_id"))
-                .select_from(self.model)
-                .join(GiftPerson, self.model.id == GiftPerson.gift_id)
-                .where(
-                    GiftPerson.person_id.in_(person_ids),
-                    GiftPerson.role == GiftPersonRole.RECIPIENT
-                )
+            direct_gifts = select(self.model.id.label("gift_id")).where(
+                self._matches_linked_people(person_ids, recipients_only=True)
             )
 
             # UNION both sources
@@ -553,12 +563,18 @@ class GiftRepository(BaseRepository[Gift]):
 
         # Search by name (case-insensitive)
         if search:
-            filters.append(func.lower(self.model.name).contains(func.lower(search)))
+            name = projected_field(
+                self.session, self.model, self.model.name, self.model.creator_wish["name"].as_string()
+            )
+            filters.append(func.lower(name).contains(func.lower(search)))
 
         if statuses:
-            viewer = self.session.info.get("gift_viewer_id")
-            filters.append(catalog_status(
-                self.model, viewer, self.session.info.get("gift_viewer_person_id")
+            status = catalog_status(
+                self.model, self.session.info.get("gift_viewer_id"),
+                self.session.info.get("gift_viewer_person_id"),
+            )
+            filters.append(projected_field(
+                self.session, self.model, status, self.model.creator_wish["status"].as_string()
             ).in_(statuses))
 
         # Filter by list ID - OR logic within group
@@ -609,12 +625,14 @@ class GiftRepository(BaseRepository[Gift]):
             else:  # recent (default)
                 stmt = stmt.where(self.model.id > cursor)
 
-        # Apply sorting
+        price = projected_field(
+            self.session, self.model, self.model.price, self.model.creator_wish["price"].as_float()
+        )
         if sort_by == "price_asc":
-            stmt = stmt.order_by(self.model.price.asc().nulls_last(), self.model.id.asc())
+            stmt = stmt.order_by(price.asc().nulls_last(), self.model.id.asc())
         elif sort_by == "price_desc":
-            stmt = stmt.order_by(self.model.price.desc().nulls_last(), self.model.id.asc())
-        else:  # recent (default - newest first)
+            stmt = stmt.order_by(price.desc().nulls_last(), self.model.id.asc())
+        else:
             stmt = stmt.order_by(self.model.id.desc())
 
         # Fetch limit + 1 to determine if there are more results
@@ -783,8 +801,7 @@ class GiftRepository(BaseRepository[Gift]):
                 selectinload(self.model.tags),
                 selectinload(self.model.purchaser),
             )
-            .join(GiftPerson, self.model.id == GiftPerson.gift_id)
-            .where(GiftPerson.person_id == person_id)
+            .where(self._matches_linked_people([person_id]))
             .order_by(self.model.id.desc())
         )
 
@@ -832,9 +849,7 @@ class GiftRepository(BaseRepository[Gift]):
                 selectinload(self.model.tags),
                 selectinload(self.model.purchaser),
             )
-            .join(GiftPerson, self.model.id == GiftPerson.gift_id)
-            .where(GiftPerson.person_id.in_(person_ids))
-            .distinct()
+            .where(self._matches_linked_people(person_ids))
             .order_by(self.model.id.desc())
         )
 

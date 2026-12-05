@@ -274,6 +274,11 @@ class GiftResponse(TimestampSchema):
         return float(sale_price) if sale_price is not None else None
 
 
+class LegacyRevealCandidate(BaseModel):
+    gift_id: int
+    person_id: int
+
+
 class GiftSummary(BaseModel):
     """Lightweight gift summary."""
 

@@ -20,8 +20,9 @@ from app.models.occurrence import (
 )
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
+from app.repositories.creator_wish import projected_field, remember_wish, remember_wish_item
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
-from app.repositories.gift_visibility import record_purchase_account
+from app.repositories.gift_visibility import record_purchase_account, with_creator_wishes
 from app.repositories.placement_status import (
     STANDALONE_STATUS,
     STATUS_BY_PHASE,
@@ -355,6 +356,7 @@ class GiftingRepository:
             )
         )
 
+    @with_creator_wishes
     async def person_lists(self, person_id, user_id):
         return (
             await self.session.execute(
@@ -370,14 +372,27 @@ class GiftingRepository:
             )
         ).all()
 
+    @with_creator_wishes
     async def floating_ideas(self, person_id=None):
-        query = select(Gift).where(~Gift.list_items.any())
+        items = ListItem.__table__
+        has_list_item = exists(select(1).where(items.c.gift_id == Gift.id).correlate(Gift))
+        has_wish_item = exists(select(1).where(
+            items.c.gift_id == Gift.id,
+            items.c.creator_wish["user_id"].as_integer() == Gift.creator_user_id,
+        ).correlate(Gift))
+        query = select(Gift).where(~projected_field(self.session, Gift, has_list_item, has_wish_item))
         if person_id is not None:
-            query = query.join(GiftPerson, GiftPerson.gift_id == Gift.id).where(
-                GiftPerson.person_id == person_id, GiftPerson.role == GiftPersonRole.RECIPIENT
-            )
+            linked = exists(select(1).where(
+                GiftPerson.gift_id == Gift.id, GiftPerson.person_id == person_id,
+                GiftPerson.role == GiftPersonRole.RECIPIENT,
+            ).correlate(Gift))
+            query = query.where(projected_field(
+                self.session, Gift, linked,
+                Gift.creator_wish["person_id"].as_integer() == person_id,
+            ))
         return (await self.session.scalars(query.order_by(Gift.id.desc()))).all()
 
+    @with_creator_wishes
     async def idea_cards(self, user_id):
         listed = (
             await self.session.scalars(
@@ -416,6 +431,7 @@ class GiftingRepository:
         if data.store_ids:
             await replace_gift_stores(self.session, gift.id, data.store_ids)
         if data.person_id is not None:
+            await remember_wish(self.session, gift, [data.person_id], data.store_ids)
             self.session.add(
                 GiftPerson(gift_id=gift.id, person_id=data.person_id, role=GiftPersonRole.RECIPIENT)
             )
@@ -440,14 +456,13 @@ class GiftingRepository:
                 )
                 self.session.add(gift_list)
                 await self.session.flush()
-            self.session.add(
-                ListItem(
-                    list_id=gift_list.id,
-                    gift_id=gift.id,
-                    status=ListItemStatus.idea,
-                    price=data.price,
-                )
+            item = ListItem(
+                list_id=gift_list.id, gift_id=gift.id, status=ListItemStatus.idea, price=data.price
             )
+            self.session.add(item)
+            if gift.creator_wish is not None:
+                await self.session.flush()
+                remember_wish_item(item, user_id)
         if data.occurrence_id is not None and data.person_id is not None:
             envelope = await self.session.scalar(
                 select(RecipientEnvelope).where(

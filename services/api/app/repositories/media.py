@@ -10,7 +10,7 @@ from sqlalchemy.orm import aliased
 from app.models.gift import Gift
 from app.models.media_upload import MediaUpload
 from app.models.person import Person
-from app.repositories.gift_visibility import viewer_gift_predicate
+from app.repositories.gift_visibility import creator_wish_visible, viewer_gift_predicate
 
 
 def upload_key(image_url: str) -> str | None:
@@ -32,13 +32,19 @@ async def can_read_upload(session: AsyncSession, filename: str, user_id: int) ->
     # Adding a second reference cannot make the bytes of a hidden gift readable.
     gift = aliased(Gift)
     person_id = session.info.get("gift_viewer_person_id")
-    hidden_urls = await session.scalars(
-        select(gift.image_url).where(
-            gift.image_url.is_not(None), ~viewer_gift_predicate(user_id, person_id, gift)
-        )
+    wish_image = gift.creator_wish["image_url"].as_string()
+    hidden = await session.execute(
+        select(gift.image_url, wish_image, creator_wish_visible(user_id, person_id, gift))
+        .where(~viewer_gift_predicate(user_id, person_id, gift))
     )
-    if any(upload_key(url) == filename for url in hidden_urls):
-        return False
+    known_wish_image = False
+    for live_url, wish_url, own_wish in hidden:
+        known_url = own_wish and wish_url and upload_key(wish_url) == filename
+        if live_url and upload_key(live_url) == filename and not known_url:
+            return False
+        known_wish_image |= bool(known_url)
+    if known_wish_image:
+        return True
 
     upload_owner = await session.scalar(select(MediaUpload.user_id).where(MediaUpload.key == filename))
     if upload_owner == user_id:

@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.deps import get_current_user, get_gift_db
+from app.core.deps import get_current_user, get_gift_db, require_household_owner
 from app.core.exceptions import NotFoundError
+from app.repositories.gift_visibility import legacy_reveal_candidates
 from app.schemas.base import PaginatedResponse
 from app.schemas.gift import (
     BulkGiftAction,
@@ -14,6 +15,7 @@ from app.schemas.gift import (
     GiftPeopleLink,
     GiftResponse,
     GiftUpdate,
+    LegacyRevealCandidate,
     MarkPurchasedRequest,
 )
 from app.schemas.gift_lookup import (
@@ -43,6 +45,17 @@ async def preview_link(
     db: AsyncSession = Depends(get_gift_db),
 ) -> GiftLinkPreview | ShopRefusal:
     return await preview_gift_link(data.url, db)
+
+
+@router.get("/legacy-reveal-candidates", response_model=list[LegacyRevealCandidate])
+async def list_legacy_reveal_candidates(
+    _owner_id: int = Depends(require_household_owner),
+    db: AsyncSession = Depends(get_gift_db),
+) -> list[LegacyRevealCandidate]:
+    return [
+        LegacyRevealCandidate(gift_id=gift_id, person_id=person_id)
+        for gift_id, person_id in await legacy_reveal_candidates(db)
+    ]
 
 
 @router.get("/lookup", response_model=GiftLookupAvailability)

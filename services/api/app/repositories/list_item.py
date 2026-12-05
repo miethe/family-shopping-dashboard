@@ -4,8 +4,10 @@
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.config import settings
+from app.models.gift import Gift
 from app.models.list import List, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
 from app.models.user import User
@@ -49,6 +51,7 @@ class ListItemRepository(BaseRepository[ListItem]):
                 or_(List.visibility != ListVisibility.private, List.user_id == user_id),
             )
         )
+        # Live list-item events require full gift visibility.
         return visibility is not None and await gift_is_visible(
             self.session, gift_id, user_id, person_id,
         )
@@ -71,13 +74,16 @@ class ListItemRepository(BaseRepository[ListItem]):
             ```
         """
         stmt = (
-            select(ListItem)
+            select(ListItem, Gift)
+            .join(Gift, Gift.id == ListItem.gift_id)
             .where(ListItem.list_id == list_id)
-            .options(selectinload(ListItem.gift))
             .order_by(ListItem.created_at.desc())
         )
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        items = []
+        for item, gift in (await self.session.execute(stmt)).all():
+            set_committed_value(item, "gift", gift)
+            items.append(item)
+        return items
 
     async def get_by_status(self, status: ListItemStatus) -> list[ListItem]:
         """

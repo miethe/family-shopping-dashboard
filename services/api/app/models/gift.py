@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import JSON, Boolean, Date, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import JSON, Boolean, Date, ForeignKey, Integer, Numeric, String, Text, false
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -70,6 +70,9 @@ class Gift(BaseModel):
     creator_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", name="fk_gifts_creator_user_id_users", ondelete="SET NULL")
     )
+
+    creator_wish: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    legacy_reveal_candidate: Mapped[bool] = mapped_column(server_default=false())
 
     name: Mapped[str] = mapped_column(
         String(255),

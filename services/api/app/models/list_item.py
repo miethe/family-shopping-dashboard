@@ -2,12 +2,18 @@
 
 from decimal import Decimal
 from enum import Enum
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Enum as SQLEnum, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, Index, Integer, Numeric, Text, UniqueConstraint
+from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
+
+if TYPE_CHECKING:
+    from app.models.gift import Gift
+    from app.models.list import List
+    from app.models.user import User
 
 
 class ListItemStatus(str, Enum):
@@ -58,6 +64,8 @@ class ListItem(BaseModel):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+
+    creator_wish: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
     # Status and metadata
     status: Mapped[ListItemStatus] = mapped_column(

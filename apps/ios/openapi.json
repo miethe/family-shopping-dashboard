@@ -4081,6 +4081,24 @@
         "title": "JewelrySizes",
         "type": "object"
       },
+      "LegacyRevealCandidate": {
+        "properties": {
+          "gift_id": {
+            "title": "Gift Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gift_id",
+          "person_id"
+        ],
+        "title": "LegacyRevealCandidate",
+        "type": "object"
+      },
       "ListCreate": {
         "properties": {
           "name": {
@@ -10607,6 +10625,36 @@
           }
         ],
         "summary": "Bulk update gifts",
+        "tags": [
+          "gifts"
+        ]
+      }
+    },
+    "/api/v1/gifts/legacy-reveal-candidates": {
+      "get": {
+        "operationId": "list_legacy_reveal_candidates_api_v1_gifts_legacy_reveal_candidates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LegacyRevealCandidate"
+                  },
+                  "title": "Response List Legacy Reveal Candidates Api V1 Gifts Legacy Reveal Candidates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Legacy Reveal Candidates",
         "tags": [
           "gifts"
         ]

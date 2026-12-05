@@ -151,13 +151,19 @@ def test_visibility_rollout_backfills_only_delivered_pairs_and_keeps_existing_re
         command.upgrade(config, "cf09_visibility_rollout")
         with engine.connect() as connection:
             assert set(connection.execute(text("SELECT * FROM gift_reveals"))) == {
-                (1, 1, 1), (2, 1, 0), (2, 2, 1), (4, 1, 0)
+                (1, 1, 1), (2, 1, 0), (4, 1, 0)
             }
+            assert connection.execute(text(
+                "SELECT id FROM gifts WHERE legacy_reveal_candidate"
+            )).scalars().all() == [2]
             assert set(connection.execute(text("SELECT id, shared FROM brands"))) == {(1, 0), (2, 1)}
         command.downgrade(config, "cf08_verified_viewers")
         with engine.connect() as connection:
             assert set(connection.execute(text("SELECT * FROM gift_reveals"))) == {(2, 1), (4, 1)}
             assert not inspect(connection).has_table("gift_recipient_holds")
-            assert "creator_user_id" not in {c["name"] for c in inspect(connection).get_columns("gifts")}
+            assert {"creator_user_id", "creator_wish", "legacy_reveal_candidate"}.isdisjoint(
+                c["name"] for c in inspect(connection).get_columns("gifts")
+            )
+            assert "creator_wish" not in {c["name"] for c in inspect(connection).get_columns("list_items")}
     finally:
         engine.dispose()

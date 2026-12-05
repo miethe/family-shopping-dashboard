@@ -20,6 +20,11 @@ def add_account_reference(batch, table: str, field: str) -> None:
 def upgrade() -> None:
     with op.batch_alter_table("gifts") as batch:
         add_account_reference(batch, "gifts", "creator_user_id")
+        batch.add_column(sa.Column("creator_wish", sa.JSON()))
+        batch.add_column(sa.Column(
+            "legacy_reveal_candidate", sa.Boolean(), nullable=False, server_default=sa.false()
+        ))
+    op.add_column("list_items", sa.Column("creator_wish", sa.JSON()))
     for table, usage in (
         ("brands", "SELECT 1 FROM gifts WHERE gifts.brand_id = brands.id"),
         ("stores", "SELECT 1 FROM gift_stores WHERE gift_stores.store_id = stores.id"),
@@ -57,7 +62,8 @@ def upgrade() -> None:
         "gift_reveals",
         sa.Column("legacy_backfill", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
-    gifts = sa.table("gifts", sa.column("extra_data", sa.JSON()), sa.column("status"), sa.column("id"))
+    gifts = sa.table("gifts", sa.column("extra_data", sa.JSON()), sa.column("status"),
+                     sa.column("id"), sa.column("legacy_reveal_candidate", sa.Boolean()))
     placements = sa.table("occurrence_gifts", sa.column("gift_id"))
     standalone = sa.select(gifts.c.id).where(
         sa.func.coalesce(
@@ -66,31 +72,18 @@ def upgrade() -> None:
         ) == "received",
         ~sa.select(1).where(placements.c.gift_id == gifts.c.id).exists(),
     )
-    # Catalog status can mirror in_hand or wrapped. Placed gifts need a per-person given record.
-    standalone_sql = standalone.compile(
-        dialect=op.get_context().dialect, compile_kwargs={"literal_binds": True}
-    )
-    op.execute(sa.text(f"""
-        WITH standalone AS ({standalone_sql}), delivered AS (
-            SELECT p.gift_id, e.person_id FROM occurrence_gifts p
-            JOIN recipient_envelopes e ON e.id = p.envelope_id
-            WHERE p.phase = 'given'
-            UNION
-            SELECT p.gift_id, p.person_id FROM gift_people p
-            JOIN standalone g ON g.id = p.gift_id
-            WHERE p.role = 'recipient'
-            UNION
-            SELECT i.gift_id, l.person_id FROM list_items i
-            JOIN lists l ON l.id = i.list_id
-            JOIN standalone g ON g.id = i.gift_id
-            WHERE l.person_id IS NOT NULL
-        )
+    # Received can also mean in hand. Keep these rows for owner review.
+    op.execute(sa.update(gifts).where(gifts.c.id.in_(standalone)).values(
+        legacy_reveal_candidate=True
+    ))
+    op.execute("""
         INSERT INTO gift_reveals (gift_id, person_id, legacy_backfill)
-        SELECT gift_id, person_id, true FROM delivered d
-        WHERE NOT EXISTS (
-            SELECT 1 FROM gift_reveals r WHERE r.gift_id = d.gift_id AND r.person_id = d.person_id
+        SELECT DISTINCT p.gift_id, e.person_id, true FROM occurrence_gifts p
+        JOIN recipient_envelopes e ON e.id = p.envelope_id
+        WHERE p.phase = 'given' AND NOT EXISTS (
+            SELECT 1 FROM gift_reveals r WHERE r.gift_id = p.gift_id AND r.person_id = e.person_id
         )
-    """))
+    """)
 
 
 def downgrade() -> None:
@@ -99,6 +92,7 @@ def downgrade() -> None:
     op.drop_table("gift_recipient_holds")
     op.drop_table("gift_purchase_accounts")
     op.drop_column("lists", "generated_for_gift")
+    op.drop_column("list_items", "creator_wish")
     for table, fields in (
         ("stores", ("creator_user_id",)),
         ("brands", ("creator_user_id",)),
@@ -108,5 +102,8 @@ def downgrade() -> None:
             for field in fields:
                 batch.drop_constraint(f"fk_{table}_{field}_users", type_="foreignkey")
                 batch.drop_column(field)
-            if table != "gifts":
+            if table == "gifts":
+                batch.drop_column("creator_wish")
+                batch.drop_column("legacy_reveal_candidate")
+            else:
                 batch.drop_column("shared")

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.repositories.gift_visibility import with_creator_wishes
 from app.repositories.list import ListRepository
-from app.schemas.gift import GiftSummary
 from app.schemas.list import ListCreate, ListResponse, ListUpdate, ListWithItems
-from app.schemas.list_item import ListItemWithGift
-from app.services.catalog import catalog_entry
+from app.services.list_item import ListItemService
 
 
 class ListService:
@@ -89,6 +88,7 @@ class ListService:
             updated_at=list_obj.updated_at,
         )
 
+    @with_creator_wishes
     async def get(self, list_id: int) -> ListResponse | None:
         """
         Get a list by ID.
@@ -113,7 +113,8 @@ class ListService:
             return None
 
         # Count items for this list
-        from sqlalchemy import select, func
+        from sqlalchemy import func, select
+
         from app.models.list_item import ListItem
 
         stmt = select(func.count(ListItem.id)).where(ListItem.list_id == list_id)
@@ -133,6 +134,7 @@ class ListService:
             updated_at=list_obj.updated_at,
         )
 
+    @with_creator_wishes
     async def list(
         self,
         cursor: int | None = None,
@@ -277,6 +279,7 @@ class ListService:
 
         return list_responses, has_more, next_cursor
 
+    @with_creator_wishes
     async def filter_by_person(self, person_id: int) -> list[ListResponse]:
         """
         Get all lists associated with a specific person.
@@ -313,6 +316,7 @@ class ListService:
             for obj, item_count in list_results
         ]
 
+    @with_creator_wishes
     async def filter_by_occasion(self, occasion_id: int) -> list[ListResponse]:
         """
         Get all lists associated with a specific occasion.
@@ -349,65 +353,13 @@ class ListService:
             for obj, item_count in list_results
         ]
 
+    @with_creator_wishes
     async def get_with_items(self, list_id: int) -> ListWithItems | None:
-        """
-        Get a list with all list items and gift details eager loaded.
-
-        This performs a single query with joins to load:
-        - The list itself
-        - All list items (gifts in the list)
-        - Gift details for each list item
-        - User, person, and occasion relationships
-
-        Args:
-            list_id: ID of the list to retrieve
-
-        Returns:
-            ListWithItems DTO with items loaded, or None if not found
-
-        Example:
-            ```python
-            list_obj = await service.get_with_items(list_id=42)
-            if list_obj:
-                print(f"List '{list_obj.name}' has {len(list_obj.items)} items")
-                for item in list_obj.items:
-                    print(f"  - {item.gift.name}: ${item.gift.price}")
-            ```
-
-        Note:
-            Uses eager loading to avoid N+1 query problems.
-            All related data is loaded efficiently.
-        """
-        list_obj = await self.repo.get_with_gifts(list_id)
+        """Get a list and its viewer-scoped items."""
+        list_obj = await self.repo.get(list_id)
         if list_obj is None:
             return None
-
-        # Convert list items with gift details to DTOs
-        items: list[ListItemWithGift] = []
-        for list_item in list_obj.list_items:
-            items.append(
-                ListItemWithGift(
-                    id=list_item.id,
-                    gift_id=list_item.gift_id,
-                    list_id=list_item.list_id,
-                    status=list_item.status,
-                    assigned_to=list_item.assigned_to,
-                    notes=list_item.notes,
-                    price=list_item.price,
-                    discount_price=list_item.discount_price,
-                    quantity=list_item.quantity,
-                    created_at=list_item.created_at,
-                    updated_at=list_item.updated_at,
-                    gift=GiftSummary(
-                        id=list_item.gift.id,
-                        name=list_item.gift.name,
-                        price=list_item.gift.price,
-                        image_url=list_item.gift.image_url,
-                        status=list_item.gift.status,
-                        brand=catalog_entry(list_item.gift.brand) if list_item.gift.brand is not None else None,
-                    ),
-                )
-            )
+        items = await ListItemService(self.session).get_for_list(list_id)
 
         return ListWithItems(
             id=list_obj.id,
@@ -479,7 +431,8 @@ class ListService:
             list_obj = existing
 
         # Count items for this list
-        from sqlalchemy import select, func
+        from sqlalchemy import func, select
+
         from app.models.list_item import ListItem
 
         stmt = select(func.count(ListItem.id)).where(ListItem.list_id == list_id)

@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
+from app.repositories.creator_wish import remember_wish
 from app.repositories.gift import GiftRepository
+from app.repositories.gift_visibility import masked_wish_ids, with_creator_wishes
 from app.repositories.placement_status import PHASE_ORDER, STANDALONE_STATUS, status_for_placement
 from app.schemas.gift import (
     AdditionalUrl,
@@ -128,6 +130,7 @@ class GiftService:
             await self.repo.set_stores(gift.id, data.store_ids)
         if holiday is not None:
             await self.repo.place_new_holiday_gift(gift, holiday.id, data.person_ids)
+        await remember_wish(self.session, gift, data.person_ids, data.store_ids)
         await self.repo.commit()
 
         gift_with_relations = (
@@ -180,6 +183,7 @@ class GiftService:
 
         return await self.create(gift_data)
 
+    @with_creator_wishes
     async def get(self, gift_id: int) -> GiftResponse | None:
         """
         Get gift by ID.
@@ -205,6 +209,7 @@ class GiftService:
 
         return (await self._responses([gift]))[0]
 
+    @with_creator_wishes
     async def list(
         self,
         cursor: int | None = None,
@@ -295,6 +300,7 @@ class GiftService:
 
         return gift_dtos, has_more, next_cursor
 
+    @with_creator_wishes
     async def search(self, query: str, limit: int = 20) -> list[GiftResponse]:
         """
         Search gifts by name using case-insensitive pattern matching.
@@ -490,6 +496,7 @@ class GiftService:
         await self._require_visible(gift_id)
         return await self.repo.detach_person(gift_id, person_id)
 
+    @with_creator_wishes
     async def list_by_linked_person(self, person_id: int) -> list[GiftResponse]:
         """
         Get all gifts directly linked to a specific person via gift_people table.
@@ -519,6 +526,7 @@ class GiftService:
         gifts = await self.repo.get_by_linked_person(person_id)
         return await self._responses(gifts)
 
+    @with_creator_wishes
     async def list_by_linked_persons(self, person_ids: list[int]) -> list[GiftResponse]:
         """
         Get all gifts directly linked to any of the specified persons via gift_people table.
@@ -772,8 +780,34 @@ class GiftService:
         }
 
     async def _responses(self, gifts: list["Gift"]) -> list[GiftResponse]:
-        by_gift = await self.repo.status_placements([gift.id for gift in gifts])
-        return [self._to_response(gift, by_gift.get(gift.id, [])) for gift in gifts]
+        masked = await masked_wish_ids(self.session, [gift.id for gift in gifts])
+        by_gift = await self.repo.status_placements([gift.id for gift in gifts if gift.id not in masked])
+        return [
+            self._wish_response(gift) if gift.id in masked
+            else self._to_response(gift, by_gift.get(gift.id, []))
+            for gift in gifts
+        ]
+
+    def _wish_response(self, gift: "Gift") -> GiftResponse:
+        wish = gift.creator_wish
+        return GiftResponse(
+            **wish,
+            id=gift.id,
+            gift_people=[
+                GiftPersonLink(person_id=person_id, role="recipient")
+                for person_id in wish["person_ids"]
+            ],
+            list_items=[
+                GiftListItemInfo(
+                    id=item.id, list_id=item.list_id, list_name=item.list.name,
+                    status=item.creator_wish["status"],
+                )
+                for item in gift.list_items
+                if item.creator_wish and item.creator_wish["user_id"] == gift.creator_user_id
+                and item.list is not None
+            ],
+            created_at=gift.created_at,
+        )
 
     def _to_response(self, gift: "Gift", placements=()) -> GiftResponse:
         """

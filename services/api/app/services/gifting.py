@@ -11,6 +11,7 @@ from app.family_record.repository import FamilyRecordRepository
 from app.models.gift import GiftStatus
 from app.models.occurrence import Occurrence
 from app.models.person import Person
+from app.repositories.gift_visibility import masked_wish_ids
 from app.repositories.gifting import GiftingRepository
 from app.repositories.placement_status import STANDALONE_STATUS
 from app.schemas.gifting import (
@@ -77,6 +78,7 @@ def match_undo_token(item, occurrence_id: int, user_id: int) -> str:
 
 class GiftingService:
     def __init__(self, session):
+        self.session = session
         self.repo = GiftingRepository(session)
         self.family = FamilyRecordRepository(session)
 
@@ -491,11 +493,17 @@ class GiftingService:
         row = await self.repo.capture(data, user_id)
         return GiftCard(id=row.id, name=row.name, url=row.url, price=row.price)
 
+    @staticmethod
+    def idea_card(gift, masked):
+        if gift.id in masked:
+            wish = gift.creator_wish
+            return GiftCard(id=gift.id, name=wish["name"], url=wish["url"], price=wish["price"])
+        return GiftCard(id=gift.id, name=gift.name, url=gift.url, price=gift.price)
+
     async def ideas(self, user_id):
-        return [
-            GiftCard(id=g.id, name=g.name, url=g.url, price=g.price)
-            for g in await self.repo.idea_cards(user_id)
-        ]
+        gifts = await self.repo.idea_cards(user_id)
+        masked = await masked_wish_ids(self.session, [gift.id for gift in gifts])
+        return [self.idea_card(gift, masked) for gift in gifts]
 
     async def person(self, identifier, user_id):
         person = await self.repo.require(Person, identifier)
@@ -504,14 +512,15 @@ class GiftingService:
         else:
             interests = person.interests
         groups = {"ideas": {}, "wishlist": {}}
-        for gift, kind in await self.repo.person_lists(identifier, user_id):
-            groups[kind.value][gift.id] = GiftCard(
-                id=gift.id, name=gift.name, url=gift.url, price=gift.price
-            )
-        for gift in await self.repo.floating_ideas(identifier):
-            groups["ideas"][gift.id] = GiftCard(
-                id=gift.id, name=gift.name, url=gift.url, price=gift.price
-            )
+        listed = await self.repo.person_lists(identifier, user_id)
+        floating = await self.repo.floating_ideas(identifier)
+        masked = await masked_wish_ids(
+            self.session, [gift.id for gift, _ in listed] + [gift.id for gift in floating]
+        )
+        for gift, kind in listed:
+            groups[kind.value][gift.id] = self.idea_card(gift, masked)
+        for gift in floating:
+            groups["ideas"][gift.id] = self.idea_card(gift, masked)
         occurrences = [
             o
             for o in await self.occurrences(user_id)

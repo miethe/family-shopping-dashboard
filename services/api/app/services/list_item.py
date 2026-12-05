@@ -6,7 +6,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.list_item import ListItem, ListItemStatus
-from app.repositories.gift_visibility import gift_parent_is_visible
+from app.repositories.creator_wish import owns_wish_item, remember_wish_item
+from app.repositories.gift_visibility import (
+    gift_parent_is_visible,
+    masked_wish_ids,
+    with_creator_wishes,
+)
 from app.repositories.list_item import ListItemRepository
 from app.schemas.gift import GiftSummary
 from app.schemas.list_item import (
@@ -26,6 +31,36 @@ VALID_TRANSITIONS: dict[ListItemStatus, set[ListItemStatus]] = {
     ListItemStatus.purchased: {ListItemStatus.idea, ListItemStatus.selected, ListItemStatus.received},
     ListItemStatus.received: {ListItemStatus.idea, ListItemStatus.selected, ListItemStatus.purchased},
 }
+
+
+def list_item_response(item: ListItem, *, masked: bool = False) -> ListItemResponse:
+    return ListItemResponse(
+        id=item.id, gift_id=item.gift_id, list_id=item.list_id, created_at=item.created_at,
+        **(
+            {**item.creator_wish, "assigned_to": None, "discount_price": None}
+            if masked else {
+                "status": item.status,
+                "assigned_to": item.assigned_to,
+                "notes": item.notes,
+                "price": item.price,
+                "discount_price": item.discount_price,
+                "quantity": item.quantity,
+                "updated_at": item.updated_at,
+            }
+        ),
+    )
+
+
+def list_item_with_gift(item: ListItem, *, masked: bool = False) -> ListItemWithGift:
+    gift = item.gift
+    if masked:
+        summary = GiftSummary(id=gift.id, **gift.creator_wish)
+    else:
+        summary = GiftSummary(
+            id=gift.id, name=gift.name, price=gift.price, image_url=gift.image_url,
+            status=gift.status, brand=catalog_entry(gift.brand) if gift.brand is not None else None,
+        )
+    return ListItemWithGift(**list_item_response(item, masked=masked).model_dump(), gift=summary)
 
 
 class ListItemService:
@@ -61,19 +96,7 @@ class ListItemService:
         """
         Convert ORM ListItem to API response with pricing fields included.
         """
-        return ListItemResponse(
-            id=list_item.id,
-            gift_id=list_item.gift_id,
-            list_id=list_item.list_id,
-            status=list_item.status,
-            assigned_to=list_item.assigned_to,
-            notes=list_item.notes,
-            price=list_item.price,
-            discount_price=list_item.discount_price,
-            quantity=list_item.quantity,
-            created_at=list_item.created_at,
-            updated_at=list_item.updated_at,
-        )
+        return list_item_response(list_item)
 
     async def _broadcast_event(
         self,
@@ -164,19 +187,31 @@ class ListItemService:
             Gift can only appear once per list (enforced by database).
             Broadcasts ADDED event after successful creation.
         """
-        if not await gift_parent_is_visible(self.session, "gift", data.gift_id):
+        own_wish = await owns_wish_item(self.session, data.gift_id, data.list_id, user_id)
+        if not own_wish and not await gift_parent_is_visible(self.session, "gift", data.gift_id):
             from app.core.exceptions import NotFoundError
 
             raise NotFoundError()
 
         # Convert DTO to dict for repository
         create_data = data.model_dump()
+        if own_wish:
+            create_data.update(
+                status=data.status if data.status in (ListItemStatus.idea, ListItemStatus.selected)
+                else ListItemStatus.idea,
+                assigned_to=None,
+                discount_price=None,
+            )
 
         # Create in database
         try:
-            if data.status == ListItemStatus.purchased:
+            if create_data["status"] == ListItemStatus.purchased:
                 await self.repo.record_purchase(data.gift_id, user_id)
-            list_item = await self.repo.create(create_data)
+            list_item = await self.repo.create(create_data, commit=not own_wish)
+            if own_wish:
+                remember_wish_item(list_item, user_id)
+                await self.session.commit()
+                await self.session.refresh(list_item)
         except IntegrityError as e:
             await self.session.rollback()
             # Check if it's the duplicate constraint
@@ -198,6 +233,7 @@ class ListItemService:
 
         return response
 
+    @with_creator_wishes
     async def get(self, item_id: int) -> ListItemResponse | None:
         """
         Get a list item by ID.
@@ -221,8 +257,10 @@ class ListItemService:
         if list_item is None:
             return None
 
-        return self._to_response(list_item)
+        masked = await masked_wish_ids(self.session, [list_item.gift_id])
+        return list_item_response(list_item, masked=list_item.gift_id in masked)
 
+    @with_creator_wishes
     async def get_for_list(self, list_id: int) -> list[ListItemWithGift]:
         """
         Get all items in a specific list with gift details.
@@ -246,31 +284,8 @@ class ListItemService:
         """
         list_items = await self.repo.get_by_list(list_id)
 
-        # Convert ORM models to DTOs with gift details
-        return [
-            ListItemWithGift(
-                id=item.id,
-                gift_id=item.gift_id,
-                list_id=item.list_id,
-                status=item.status,
-                assigned_to=item.assigned_to,
-                notes=item.notes,
-                price=item.price,
-                discount_price=item.discount_price,
-                quantity=item.quantity,
-                created_at=item.created_at,
-                updated_at=item.updated_at,
-                gift=GiftSummary(
-                    id=item.gift.id,
-                    name=item.gift.name,
-                    price=item.gift.price,
-                    image_url=item.gift.image_url,
-                    status=item.gift.status,
-                    brand=catalog_entry(item.gift.brand) if item.gift.brand is not None else None,
-                ),
-            )
-            for item in list_items
-        ]
+        masked = await masked_wish_ids(self.session, [item.gift_id for item in list_items])
+        return [list_item_with_gift(item, masked=item.gift_id in masked) for item in list_items]
 
     async def update_status(
         self, item_id: int, status: ListItemStatus, user_id: int
