@@ -64,34 +64,41 @@ struct GiftSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(title)
-                        .font(ConfettiFont.display)
-                        .accessibilityAddTraits(.isHeader)
-                    if let saved {
-                        savedCard(saved)
-                            .task(id: saved.id) { await loadSavedShelf(for: saved) }
-                        lookupButton("Find pictures and prices for this")
-                    } else if let step {
-                        fields(step)
-                    } else if page == .details {
-                        GiftMoreDetails(model: model, draft: $details, busy: $childBusy, notesOnly: notesOnly)
-                    } else {
-                        editRows
-                        lookupButton("Find pictures and prices")
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        Text(title)
+                            .font(ConfettiFont.display)
+                            .accessibilityAddTraits(.isHeader)
+                        if let saved {
+                            savedCard(saved)
+                                .task(id: saved.id) { await loadSavedShelf(for: saved) }
+                            lookupButton("Find pictures and prices for this")
+                        } else if let step {
+                            fields(step)
+                        } else if page == .details {
+                            GiftMoreDetails(model: model, draft: $details, busy: $childBusy, notesOnly: notesOnly)
+                        } else {
+                            editRows
+                            lookupButton("Find pictures and prices")
+                        }
+                        if let error { ErrorNotice(message: error) }
                     }
-                    if let error { ErrorNotice(message: error) }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: 560)
+                    .frame(maxWidth: .infinity)
+                    .disabled(busy)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
-                .disabled(busy)
+                .id(title)
+                .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(.top)
+                .onChange(of: linkReview) { _, review in
+                    if review == .offered && step == .recipient {
+                        withAnimation { proxy.scrollTo("link-review", anchor: .bottom) }
+                    }
+                }
             }
-            .id(title)
-            .scrollDismissesKeyboard(.interactively)
-            .defaultScrollAnchor(.top)
             if saved != nil || gift == nil || page != nil {
                 Divider()
                 footer
@@ -196,6 +203,8 @@ struct GiftSheet: View {
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
         .background(ConfettiColor.surface)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("gift-footer")
     }
 
     private func saveButton(_ title: String, primary: Bool, enabled: Bool) -> some View {
@@ -277,7 +286,7 @@ struct GiftSheet: View {
                     .onSubmit { linkFocus = nil }
             }
             .task(id: linkToPreview) { await loadLinkPreview() }
-            linkReviewCard
+            linkReviewCard.id("link-review")
             if !draft.validLink && draft.url != (gift?.url ?? "") {
                 Text("Enter a valid shop link.").font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
             }
