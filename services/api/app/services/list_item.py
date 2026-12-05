@@ -174,6 +174,8 @@ class ListItemService:
 
         # Create in database
         try:
+            if data.status == ListItemStatus.purchased:
+                await self.repo.record_purchase(data.gift_id, user_id)
             list_item = await self.repo.create(create_data)
         except IntegrityError as e:
             await self.session.rollback()
@@ -333,6 +335,9 @@ class ListItemService:
                     f"{', '.join(s.value for s in valid_next_statuses)}"
                 )
 
+        if status == ListItemStatus.purchased and status != current_status:
+            await self.repo.record_purchase(current_item.gift_id, user_id)
+
         # Update status in database
         updated_item = await self.repo.update_status(item_id, status)
         if updated_item is None:
@@ -485,6 +490,9 @@ class ListItemService:
 
         if data.quantity is not None:
             update_data["quantity"] = data.quantity
+
+        if status_changed and data.status == ListItemStatus.purchased:
+            await self.repo.record_purchase(existing_item.gift_id, user_id)
 
         # Update item if there are changes
         if update_data:

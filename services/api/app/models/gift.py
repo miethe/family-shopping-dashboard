@@ -67,6 +67,10 @@ class Gift(BaseModel):
 
     __tablename__ = "gifts"
 
+    creator_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="fk_gifts_creator_user_id_users", ondelete="SET NULL")
+    )
+
     name: Mapped[str] = mapped_column(
         String(255),
         nullable=False,

@@ -21,6 +21,7 @@ from app.models.occurrence import (
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
+from app.repositories.gift_visibility import record_purchase_account
 from app.repositories.placement_status import (
     STANDALONE_STATUS,
     STATUS_BY_PHASE,
@@ -74,12 +75,7 @@ class GiftingRepository:
             await self.session.execute(
                 select(
                     RecipientEnvelope, Person, self.own_person(user_id),
-                    exists().where(
-                        PersonOccasion.occasion_id == Occurrence.occasion_id,
-                        PersonOccasion.person_id == RecipientEnvelope.person_id,
-                    ),
                 ).join(Person, Person.id == RecipientEnvelope.person_id)
-                .join(Occurrence, Occurrence.id == RecipientEnvelope.occurrence_id)
             )
         ).all()
 
@@ -254,15 +250,6 @@ class GiftingRepository:
         independently_visible = (
             envelope.planned or envelope.money_allowance is not None
             or envelope.count_allowance is not None
-            or await self.session.scalar(
-                select(
-                    exists().where(
-                        PersonOccasion.person_id == envelope.person_id,
-                        PersonOccasion.occasion_id == Occurrence.occasion_id,
-                        Occurrence.id == envelope.occurrence_id,
-                    )
-                )
-            )
         )
         if not (independently_visible or await self.placements(user_id, envelope_id=envelope_id)):
             raise NotFoundError(message="RecipientEnvelope not found")
@@ -352,6 +339,8 @@ class GiftingRepository:
         if not rows:
             raise NotFoundError()
         item, _ = rows[0]
+        if phase == "bought" and item.phase != "bought":
+            await record_purchase_account(self.session, gift.id, user_id)
         item.phase = phase
         await self._write_catalog_status(gift.id, STATUS_BY_PHASE[phase], synced_metadata(gift))
         return await self.save(item)
@@ -417,6 +406,7 @@ class GiftingRepository:
         await require_stores(self.session, data.store_ids)
         gift = Gift(
             name=data.name.strip(),
+            creator_user_id=user_id,
             url=str(data.url) if data.url else None,
             price=data.price,
             brand_id=data.brand_id,
@@ -442,6 +432,7 @@ class GiftingRepository:
             if gift_list is None:
                 gift_list = List(
                     name=data.kind.title(),
+                    generated_for_gift=True,
                     type=ListType(data.kind),
                     visibility=ListVisibility.family,
                     person_id=data.person_id,

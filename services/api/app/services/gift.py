@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +25,9 @@ from app.schemas.gift import (
 from app.services.catalog import catalog_entry
 from app.services.shop_page import ShopRefusedError
 from app.services.shop_preview import read_product
+
+if TYPE_CHECKING:
+    from app.models.gift import Gift
 
 
 class GiftService:
@@ -99,6 +103,7 @@ class GiftService:
         gift = await self.repo.create(
             {
                 "name": data.name,
+                "creator_user_id": self.session.info.get("gift_viewer_id"),
                 "brand_id": data.brand_id,
                 "url": data.url,
                 "price": data.price,
@@ -351,10 +356,11 @@ class GiftService:
             Only updates provided fields (partial update).
             Returns None if gift not found.
         """
-        # Check gift exists
+        # Serialize purchase attribution with other changes to the gift.
+        records_purchase = data.status == GiftStatus.PURCHASED or data.purchase_date is not None
         existing_gift = (
             await self.repo.lock_for_update(gift_id)
-            if data.store_ids is not None or data.occurrence_id is not None
+            if records_purchase or data.store_ids is not None or data.occurrence_id is not None
             else await self.repo.get(gift_id)
         )
         if existing_gift is None:
@@ -369,6 +375,9 @@ class GiftService:
         for field in ("name", "priority", "quantity", "additional_urls", "status"):
             if update_data.get(field) is None:
                 update_data.pop(field, None)
+        if records_purchase:
+            await self.repo.record_purchase(gift_id)
+
         # Update gift if there are changes
         if update_data:
             updated_gift = await self.repo.update(gift_id, update_data, commit=False)
@@ -537,7 +546,7 @@ class GiftService:
         """
         Mark a gift as purchased/partial purchased, stamping purchase date and quantity purchased metadata.
         """
-        gift = await self.repo.get(gift_id)
+        gift = await self.repo.lock_for_update(gift_id)
         if gift is None:
             return None
 
@@ -560,6 +569,7 @@ class GiftService:
         if data.sale_price is not None:
             update_payload["sale_price"] = data.sale_price
 
+        await self.repo.record_purchase(gift_id)
         updated = await self.repo.update(gift_id, update_payload)
         refreshed = await self.repo.get_with_relations(gift_id)
         return (await self._responses([refreshed or updated or gift]))[0]
@@ -740,8 +750,9 @@ class GiftService:
                         raise ValueError("person_id required for assign_purchaser")
                     await self.assign_purchaser(gift_id, person_id)
                 elif action == "mark_purchased":
-                    gift = await self.repo.get(gift_id)
+                    gift = await self.repo.lock_for_update(gift_id)
                     if gift:
+                        await self.repo.record_purchase(gift_id)
                         await self.repo.update(gift_id, {"purchase_date": date.today()})
                     else:
                         raise ValueError(f"Gift {gift_id} not found")

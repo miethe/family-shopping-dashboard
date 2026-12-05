@@ -9,7 +9,7 @@ from app.models.store import GiftStore, Store
 
 
 async def require_brand(session: AsyncSession, brand_id: int | None) -> None:
-    if brand_id is not None and await session.get(Brand, brand_id) is None:
+    if brand_id is not None and await session.scalar(select(Brand.id).where(Brand.id == brand_id)) is None:
         raise ValidationError(message="Unknown brand")
 
 

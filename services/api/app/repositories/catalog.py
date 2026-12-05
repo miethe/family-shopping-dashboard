@@ -1,5 +1,6 @@
 """Store and brand directory queries."""
 
+from hashlib import sha256
 from typing import TypeVar
 
 from sqlalchemy import and_, func, inspect, or_, select
@@ -12,8 +13,7 @@ from app.models.brand import Brand
 from app.models.gift import Gift
 from app.models.store import GiftStore, Store
 from app.repositories.base import BaseRepository
-from app.repositories.gift_visibility import visible_gift_predicate
-from app.repositories.person_binding import recipient_ids_for
+from app.repositories.gift_visibility import viewer_gift_predicate
 
 Entry = TypeVar("Entry", Brand, Store)
 
@@ -33,31 +33,37 @@ class CatalogRepository(BaseRepository[Entry]):
             .limit(1)
         )
 
+    def name_key(self, name: str) -> str:
+        key = name.strip().casefold()
+        user_id = self.session.info.get("gift_viewer_id")
+        if user_id is None:
+            return key
+        # Two accounts may independently enter the same hidden brand or store.
+        # Each can create it without learning anything from global uniqueness.
+        return f"account:{user_id}:{sha256(key.encode()).hexdigest()}"
+
     async def get_by_name(self, name: str) -> Entry | None:
         key = name.strip().casefold()
-        entry = await self.session.scalar(select(self.model).where(self.model.name_key == key))
-        if entry is not None or self.model is Brand:
-            return entry
-        # Older stores retain their IDs and names, even when they already overlap.
-        legacy = await self.session.scalars(
-            select(self.model).where(self.model.name_key.is_(None)).order_by(self.model.id)
-        )
-        return next((row for row in legacy if row.name.strip().casefold() == key), None)
+        entries = await self.session.scalars(select(self.model).order_by(self.model.id))
+        return next((row for row in entries if row.name.strip().casefold() == key), None)
 
     async def get_or_create(self, name: str, **fields) -> tuple[Entry, bool]:
         name = name.strip()
         existing = await self.get_by_name(name)
         if existing is not None:
             return existing, False
+        user_id = self.session.info.get("gift_viewer_id")
+        if user_id is not None:
+            fields.update(creator_user_id=user_id, shared=False)
         try:
             async with self.session.begin_nested():
                 entry = await self.create(
-                    {"name": name, "name_key": name.casefold(), **fields}, commit=False
+                    {"name": name, "name_key": self.name_key(name), **fields}, commit=False
                 )
         except IntegrityError:
             existing = await self.get_by_name(name)
             if existing is None:
-                raise
+                raise AppException("CONFLICT", "That name is unavailable", 409) from None
             return existing, False
         await self.session.commit()
         return entry, True
@@ -67,7 +73,7 @@ class CatalogRepository(BaseRepository[Entry]):
             existing = await self.get_by_name(fields["name"])
             if existing is not None and existing.id != identifier:
                 raise AppException("CONFLICT", "That name already exists", 409)
-            fields = {**fields, "name_key": fields["name"].casefold()}
+            fields = {**fields, "name_key": self.name_key(fields["name"])}
         try:
             return await self.update(identifier, fields)
         except IntegrityError as exc:
@@ -101,10 +107,11 @@ class CatalogRepository(BaseRepository[Entry]):
         else:
             entry_id = gifts.c.brand_id
             used_at = gifts.c.updated_at
+        person_id = self.session.info.get("gift_viewer_person_id")
         latest = (
             select(entry_id.label("entry_id"), func.max(used_at).label("last_used"))
             .select_from(source)
-            .where(entry_id.is_not(None), visible_gift_predicate(recipient_ids_for(user_id, self.session.info.get("gift_viewer_person_id")), gift))
+            .where(entry_id.is_not(None), viewer_gift_predicate(user_id, person_id, gift))
             .group_by(entry_id)
             .subquery()
         )
@@ -117,11 +124,10 @@ class CatalogRepository(BaseRepository[Entry]):
         return list(await self.session.scalars(stmt))
 
     async def matching_brands(self, gift_name: str) -> list[Entry]:
-        stmt = select(self.model).order_by(
-            func.length(self.model.name_key).desc(), self.model.name_key, self.model.id
-        )
-        return [
-            row
-            for row in await self.session.scalars(stmt)
-            if row.name_key and row.name_key in gift_name
-        ]
+        rows = await self.session.scalars(select(self.model).order_by(self.model.id))
+        matches = {}
+        for row in rows:
+            name = row.name.strip().casefold()
+            if name and name in gift_name:
+                matches.setdefault(name, row)
+        return [matches[name] for name in sorted(matches, key=lambda name: (-len(name), name))]

@@ -1,6 +1,6 @@
 """List management API routes for gift lists."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, get_gift_db
@@ -308,10 +308,10 @@ async def update_list(
     """
     service = ListService(db)
 
-    if data.person_id is not None:
-        await ListRepository(db).require_recipient_removal_allowed(
-            list_id, current_user_id, data.person_id
-        )
+    await ListRepository(db).prepare_owner_change(
+        list_id, current_user_id,
+        remove_recipient=data.person_id is not None, replacement_id=data.person_id,
+    )
     try:
         updated_list = await service.update(list_id, data)
 
@@ -366,7 +366,7 @@ async def delete_list(
         - Operation is permanent and cannot be undone
     """
     service = ListService(db)
-    await ListRepository(db).require_recipient_removal_allowed(list_id, current_user_id)
+    await ListRepository(db).prepare_owner_change(list_id, current_user_id, remove_recipient=True)
     deleted = await service.delete(list_id)
 
     if not deleted:

@@ -86,7 +86,7 @@ class GiftingService:
         views = []
         for occurrence, occasion in await self.repo.occurrences():
             envelopes = []
-            for envelope, person, own, linked in envelope_rows:
+            for envelope, person, own in envelope_rows:
                 if envelope.occurrence_id != occurrence.id:
                     continue
                 gifts = [
@@ -102,7 +102,7 @@ class GiftingService:
                     for item, gift in placements
                     if item.envelope_id == envelope.id
                 ]
-                if not (linked or gifts or envelope.planned or envelope.money_allowance is not None
+                if not (gifts or envelope.planned or envelope.money_allowance is not None
                         or envelope.count_allowance is not None):
                     continue
                 totals = Totals()
@@ -192,13 +192,13 @@ class GiftingService:
         occurrence, name = await self.repo.closet_event(identifier)
         gifts_by_envelope = await self.closet_gifts(identifier, user_id)
         shelves = []
-        for person, envelope_id, own, linked, money, count, planned in await self.repo.closet_recipients(
+        for person, envelope_id, own, _linked, money, count, planned in await self.repo.closet_recipients(
             occurrence, user_id
         ):
             gifts = gifts_by_envelope.get(envelope_id, [])
             # Capture can create a blank envelope as a side effect. An empty shelf
             # needs evidence of participation independent of that capture.
-            if not (own or linked or planned or money is not None or count is not None or gifts):
+            if not (own or planned or money is not None or count is not None or gifts):
                 continue
             shelves.append(
                 (
@@ -367,13 +367,13 @@ class GiftingService:
         for item, _ in await self.repo.placements(user_id, occurrence_id=occurrence.id):
             placements[item.envelope_id].append(item)
         people = []
-        for person, envelope_id, own, linked, money, count, planned in await self.repo.closet_recipients(
+        for person, envelope_id, own, _linked, money, count, planned in await self.repo.closet_recipients(
             occurrence, user_id
         ):
             items = placements[envelope_id]
             # Match the Closet's participation rule. A hidden capture can leave
             # an incidental envelope, which alone must never add a row.
-            if own or not (planned or linked or money is not None or count is not None or items):
+            if own or not (planned or money is not None or count is not None or items):
                 continue
             bought = sum(item.quantity for item in items if item.phase != "considering")
             ideas = sum(item.quantity for item in items if item.phase == "considering")

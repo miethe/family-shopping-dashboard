@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError
 from app.schemas.base import PaginatedResponse
-from app.schemas.store import StoreCreate, StoreResponse, StoreUpdate
+from app.schemas.store import StoreCreate, StoreResponse, StoreUpdate, StoreWithGiftCount
 from app.services.store import StoreService
 
 router = APIRouter(prefix="/stores", tags=["stores"])
@@ -198,7 +198,7 @@ async def recent_stores(
 
 @router.get(
     "/{store_id}",
-    response_model=StoreResponse,
+    response_model=StoreWithGiftCount,
     status_code=status.HTTP_200_OK,
     summary="Get store by ID",
     description="Retrieve a specific store by its ID",
@@ -207,7 +207,7 @@ async def get_store(
     store_id: int,
     current_user_id: int = Depends(get_current_user),
     db: AsyncSession = Depends(get_gift_db),
-) -> StoreResponse:
+) -> StoreWithGiftCount:
     """
     Get a store by ID.
 
@@ -238,7 +238,7 @@ async def get_store(
         ```
     """
     service = StoreService(db)
-    store = await service.get(store_id)
+    store = await service.get_with_gift_count(store_id)
 
     if store is None:
         raise NotFoundError(

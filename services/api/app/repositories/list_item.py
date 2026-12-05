@@ -1,6 +1,5 @@
 """ListItem repository - queries for list items, status tracking, and assignments."""
 
-from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,7 +10,7 @@ from app.models.list import List, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
 from app.models.user import User
 from app.repositories.base import BaseRepository
-from app.repositories.gift_visibility import gift_is_visible
+from app.repositories.gift_visibility import gift_is_visible, record_purchase_account
 from app.repositories.person_binding import PersonBindingRepository
 
 
@@ -274,6 +273,9 @@ class ListItemRepository(BaseRepository[ListItem]):
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def record_purchase(self, gift_id: int, user_id: int) -> None:
+        await record_purchase_account(self.session, gift_id, user_id)
 
     async def update_status(
         self, list_item_id: int, status: ListItemStatus

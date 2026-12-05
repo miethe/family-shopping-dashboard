@@ -107,3 +107,57 @@ def test_verified_viewer_migration_upgrade_and_downgrade(tmp_path, monkeypatch):
             }
     finally:
         engine.dispose()
+
+
+def test_visibility_rollout_backfills_only_delivered_pairs_and_keeps_existing_reveals(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "visibility-rollout.db"
+    engine = create_engine(f"sqlite:///{database}")
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{database}")
+    config = Config(str(API_DIR / "alembic.ini"))
+    config.set_main_option("script_location", str(API_DIR / "alembic"))
+    try:
+        Base.metadata.create_all(engine)
+        command.stamp(config, "cf09_visibility_rollout")
+        command.downgrade(config, "cf08_verified_viewers")
+        with engine.begin() as connection:
+            statements = (
+                "INSERT INTO users (id, email, password_hash) VALUES (1, 'demo@example.test', 'unused')",
+                "INSERT INTO persons (id, display_name) VALUES (1, 'One'), (2, 'Two')",
+                "INSERT INTO brands (id, name, name_key) VALUES (1, 'Used', 'used'), (2, 'Seed', 'seed')",
+                """INSERT INTO gifts (id, name, status, brand_id, priority, quantity) VALUES
+                   (1, 'Given to one', 'received', 1, 'medium', 1),
+                   (2, 'Standalone', 'received', NULL, 'medium', 1),
+                   (3, 'Wrapped', 'received', NULL, 'medium', 1),
+                   (4, 'Idea', 'idea', NULL, 'medium', 1)""",
+                """INSERT INTO gift_people (gift_id, person_id, role) VALUES
+                   (1, 2, 'recipient'), (2, 1, 'recipient'), (2, 2, 'purchaser'),
+                   (3, 1, 'recipient'), (4, 1, 'recipient')""",
+                """INSERT INTO lists (id, name, type, visibility, user_id, person_id)
+                   VALUES (1, 'Wishlist', 'wishlist', 'family', 1, 2)""",
+                "INSERT INTO list_items (list_id, gift_id, status) VALUES (1, 2, 'received')",
+                "INSERT INTO occasions (id, name, type, date, is_active) VALUES (1, 'Celebration', 'holiday', '2020-12-25', true)",
+                "INSERT INTO occurrences (id, occasion_id, date) VALUES (1, 1, '2020-12-25')",
+                """INSERT INTO recipient_envelopes (id, occurrence_id, person_id)
+                   VALUES (1, 1, 1), (2, 1, 2)""",
+                """INSERT INTO occurrence_gifts (envelope_id, gift_id, phase)
+                   VALUES (1, 1, 'given'), (2, 1, 'wrapped'), (1, 3, 'wrapped')""",
+                "INSERT INTO gift_reveals (gift_id, person_id) VALUES (2, 1), (4, 1)",
+            )
+            for statement in statements:
+                connection.exec_driver_sql(statement)
+
+        command.upgrade(config, "cf09_visibility_rollout")
+        with engine.connect() as connection:
+            assert set(connection.execute(text("SELECT * FROM gift_reveals"))) == {
+                (1, 1, 1), (2, 1, 0), (2, 2, 1), (4, 1, 0)
+            }
+            assert set(connection.execute(text("SELECT id, shared FROM brands"))) == {(1, 0), (2, 1)}
+        command.downgrade(config, "cf08_verified_viewers")
+        with engine.connect() as connection:
+            assert set(connection.execute(text("SELECT * FROM gift_reveals"))) == {(2, 1), (4, 1)}
+            assert not inspect(connection).has_table("gift_recipient_holds")
+            assert "creator_user_id" not in {c["name"] for c in inspect(connection).get_columns("gifts")}
+    finally:
+        engine.dispose()

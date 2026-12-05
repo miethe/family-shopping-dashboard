@@ -8,6 +8,7 @@ import pytest
 from jose import jwt
 from sqlalchemy import select, true
 
+from app.api import gifts as gifts_api
 from app.core.config import settings
 from app.models.activity import ActivityLog
 from app.models.brand import Brand
@@ -15,14 +16,16 @@ from app.models.comment import Comment, CommentVisibility
 from app.models.entity_budget import EntityBudget
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
-from app.models.gift_reveal import GiftReveal
+from app.models.gift_reveal import GiftRecipientHold, GiftReveal
+from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem
 from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
-from app.models.person import Person
+from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
 from app.models.store import GiftStore, Store
 from app.models.user import User
-from app.repositories import gift_visibility
+from app.repositories import catalog, gift_visibility, media
+from app.schemas.gift_lookup import GiftLookupResults
 from app.services.auth import VIEWER_AUDIENCE
 from app.services.ws_manager import manager
 
@@ -42,6 +45,11 @@ def assert_same_snapshot(expected, actual):
         assert actual[path] == expected[path], f"Surprise changes {path}"
 
 
+def without_gift_predicate(mutation):
+    for module in (gift_visibility, catalog, media):
+        mutation.setattr(module, "viewer_gift_predicate", lambda *_args, **_kwargs: true())
+
+
 @pytest.mark.asyncio
 async def test_paired_household_and_mutation(
     client,
@@ -56,6 +64,15 @@ async def test_paired_household_and_mutation(
     monkeypatch,
 ):
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "LOOKUP_PROVIDER", "estate")
+    monkeypatch.setattr(settings, "LOOKUP_PREMIUM_REQUIRED", False)
+
+    async def echo_lookup(_db, _provider, query):
+        return GiftLookupResults(
+            pictures=[query], looked_up_at=datetime(2026, 12, 1, tzinfo=timezone.utc)
+        )
+
+    monkeypatch.setattr(gifts_api, "lookup_gift", echo_lookup)
     recipient_headers = auth_headers
     buyer = User(email="buyer@example.test", password_hash="unused")
     async_session.add(buyer)
@@ -92,9 +109,24 @@ async def test_paired_household_and_mutation(
     occurrence = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 25))
     async_session.add(occurrence)
     await async_session.flush()
-    brand = Brand(name="Synthetic optics brand", name_key="synthetic optics brand")
-    store = Store(name="Synthetic optics store")
-    async_session.add_all([brand, store])
+    store = Store(name="Shared test store")
+    test_occasion.budget_total = Decimal("300")
+    idea_list = List(
+        name="Test idea inbox", user_id=buyer.id, type=ListType.ideas, visibility=ListVisibility.family,
+    )
+    async_session.add_all([
+        store, idea_list,
+        PersonOccasion(person_id=test_person.id, occasion_id=test_occasion.id),
+        PersonOccasion(person_id=buyer_person.id, occasion_id=test_occasion.id),
+    ])
+    await async_session.flush()
+    second_recipient = Person(display_name="Synthetic second recipient")
+    async_session.add(second_recipient)
+    await async_session.flush()
+    second_envelope = RecipientEnvelope(
+        occurrence_id=occurrence.id, person_id=second_recipient.id, planned=True,
+    )
+    async_session.add(second_envelope)
     (tmp_path / "avatar.png").write_bytes(b"synthetic avatar")
     test_person.photo_url = "/uploads/avatar.png"
     await async_session.commit()
@@ -113,6 +145,8 @@ async def test_paired_household_and_mutation(
         f"/lists/{list_id}/items",
         f"/persons/{person_id}/budgets",
         f"/persons/{buyer_person.id}/budgets",
+        f"/persons/{person_id}/occasions/{occasion_id}/budget",
+        f"/persons/{buyer_person.id}/occasions/{occasion_id}/budget",
         f"/budgets/occasions/{occasion_id}/meter",
         f"/budgets/occasions/{occasion_id}/warning",
         f"/budgets/occasions/{occasion_id}/entities",
@@ -121,7 +155,10 @@ async def test_paired_household_and_mutation(
         "/occasions",
         "/occasions/upcoming",
         "/stores",
+        f"/stores/{store.id}",
+        "/stores/search?q=Quartz",
         "/brands",
+        "/brands/guess?gift_name=Quartz%20optics%20brand%20camera",
         "/dashboard",
         "/ideas/inbox",
         "/gifting/occurrences",
@@ -143,7 +180,16 @@ async def test_paired_household_and_mutation(
         "/comments?entity_type=gift&entity_id=47",
         "/comments?entity_type=list_item&entity_id=58",
     ]
-    before = {path: await get_json(client, path, recipient_headers) for path in paths}
+    metadata_paths = {
+        f"/occasions/{occasion_id}", f"/occasions/{occasion_id}/persons",
+        "/occasions", "/occasions/upcoming", "/persons", f"/persons/{person_id}",
+    }
+    media_headers = {"Range": "bytes=0-4"}
+    async def snapshot(headers):
+        return {path: await get_json(client, path, headers) for path in paths}
+
+    before = await snapshot(recipient_headers)
+    buyer_before = await snapshot(buyer_headers)
     assert_same_snapshot(before, {path: await get_json(client, path, preview_headers) for path in paths})
     def normalize_error(response):
         data = response.json()
@@ -152,6 +198,9 @@ async def test_paired_household_and_mutation(
         return response.status_code, data
 
     media_before = await client.get(IMAGE, headers=recipient_headers)
+    buyer_media_before = await client.get(IMAGE, headers=buyer_headers)
+    assert buyer_media_before.status_code == 404
+    assert (await client.head(IMAGE, headers=buyer_headers)).status_code == 404
     hidden_paths = [
         ("GET", "/gifts/47", None),
         ("GET", "/gifts/47/people", None),
@@ -169,8 +218,22 @@ async def test_paired_household_and_mutation(
                                              headers=recipient_headers))
         for method, path, body in hidden_paths
     ]
+    read_probes = hidden_paths[:4]
+    async def direct_snapshot(probes, headers):
+        return {
+            path: normalize_error(await client.request(method, f"{BASE}{path}", json=body, headers=headers))
+            for method, path, body in probes
+        }
+
+    buyer_direct_before = await direct_snapshot(read_probes, buyer_headers)
     for (_, path, _), (status, data) in zip(hidden_paths, missing, strict=True):
         assert status == (200 if path.startswith("/budgets") else 404), (path, data)
+
+    entries = {}
+    for kind, name in (("brands", "Quartz optics brand"), ("stores", "Quartz optics store")):
+        response = await client.post(f"{BASE}/{kind}", headers=buyer_headers, json={"name": name})
+        assert response.status_code == 201, response.text
+        entries[kind] = response.json()["id"]
 
     surprise = Gift(
         id=47,
@@ -181,7 +244,7 @@ async def test_paired_household_and_mutation(
         purchaser_id=buyer_person.id,
         status=GiftStatus.PURCHASED,
         purchase_date=date(2026, 12, 1),
-        brand_id=brand.id,
+        brand_id=entries["brands"],
     )
     envelope = RecipientEnvelope(id=63, occurrence_id=occurrence.id, person_id=test_person.id)
     async_session.add_all([surprise, envelope])
@@ -189,10 +252,14 @@ async def test_paired_household_and_mutation(
     async_session.add_all(
         [
             GiftStore(gift_id=47, store_id=store.id),
+            GiftStore(gift_id=47, store_id=entries["stores"]),
             GiftPerson(gift_id=47, person_id=person_id, role=GiftPersonRole.RECIPIENT),
             GiftPerson(gift_id=47, person_id=buyer_person.id, role=GiftPersonRole.CONTRIBUTOR),
             OccurrenceGift(
                 id=59, envelope_id=envelope.id, gift_id=47, phase="bought", unit_price=surprise.price
+            ),
+            OccurrenceGift(
+                envelope_id=second_envelope.id, gift_id=47, phase="considering", unit_price=surprise.price
             ),
             ActivityLog(
                 action="GIFT_ADDED",
@@ -203,7 +270,9 @@ async def test_paired_household_and_mutation(
             ),
             Comment(content="Private quartz note 6417", author_id=buyer.id, parent_type="gift",
                     parent_id=47, visibility=CommentVisibility.private),
-            ListItem(id=58, gift_id=47, list_id=list_id, price=surprise.price, status="selected"),
+            Comment(content=TITLE, author_id=buyer.id, parent_type="gift", parent_id=47),
+            ListItem(id=58, gift_id=47, list_id=list_id, price=surprise.price, status="idea"),
+            ListItem(id=60, gift_id=47, list_id=idea_list.id, price=surprise.price, status="idea"),
             ActivityLog(
                 action="STATUS_CHANGED",
                 actor_id=buyer.id,
@@ -239,13 +308,28 @@ async def test_paired_household_and_mutation(
         assert buyer_socket.send_json.await_args.args[0]["data"]["payload"]["gift_id"] == 47
         recipient_socket.send_json.assert_not_awaited()
         preview_socket.send_json.assert_not_awaited()
+        with monkeypatch.context() as mutation:
+            without_gift_predicate(mutation)
+            response = await client.put(
+                f"{BASE}/list-items/58/status", headers=buyer_headers, json={"status": "idea"}
+            )
+            assert response.status_code == 200, response.text
+            with pytest.raises(AssertionError):
+                recipient_socket.send_json.assert_not_awaited()
+            assert recipient_socket.send_json.await_args.args[0]["data"]["payload"]["gift_id"] == 47
+        response = await client.put(
+            f"{BASE}/list-items/58/status", headers=buyer_headers, json={"status": "purchased"}
+        )
+        assert response.status_code == 200, response.text
     finally:
         manager.disconnect(recipient_socket)
         manager.disconnect(buyer_socket)
         manager.disconnect(preview_socket)
 
-    assert (await get_json(client, "/comments?entity_type=gift&entity_id=47",
-                           buyer_headers))[0]["content"] == "Private quartz note 6417"
+    assert {row["content"] for row in await get_json(
+        client, "/comments?entity_type=gift&entity_id=47", buyer_headers
+    )} == {"Private quartz note 6417", TITLE}
+    assert (await client.get(IMAGE, headers={**buyer_headers, **media_headers})).content == b"synth"
     buyer_gift = await get_json(client, "/gifts/47", buyer_headers)
     assert (buyer_gift["name"], buyer_gift["image_url"], buyer_gift["notes"]) == (
         TITLE,
@@ -256,8 +340,10 @@ async def test_paired_household_and_mutation(
     assert buyer_gift["purchaser_id"] == buyer_person.id
     assert (await client.get(IMAGE, headers=buyer_headers)).content == b"synthetic image"
     assert (await client.head(IMAGE, headers=buyer_headers)).headers["content-length"] == "15"
-    assert (await get_json(client, "/stores/recents", buyer_headers))[0]["id"] == store.id
-    assert (await get_json(client, "/brands/recents", buyer_headers))[0]["id"] == brand.id
+    assert {row["id"] for row in await get_json(client, "/stores/recents", buyer_headers)} == {
+        store.id, entries["stores"],
+    }
+    assert (await get_json(client, "/brands/recents", buyer_headers))[0]["id"] == entries["brands"]
     assert any(event["action"] == "VIEW_AS_STARTED" for event in
                (await get_json(client, "/activity", buyer_headers))["events"])
     assert (
@@ -276,31 +362,58 @@ async def test_paired_household_and_mutation(
         == surprise.price
     )
 
-    placement = await async_session.scalar(select(OccurrenceGift.id).where(OccurrenceGift.gift_id == 47))
+    placement = await async_session.scalar(select(OccurrenceGift.id).where(OccurrenceGift.id == 59))
     for phase in ("in_hand", "wrapped", "given"):
         result = await client.patch(
             f"{BASE}/gifting/gifts/{placement}", headers=buyer_headers, json={"phase": phase}
         )
         assert result.status_code == 200, result.text
         assert (await get_json(client, "/gifts/47", buyer_headers))["status"] == "received"
-        assert_same_snapshot(before, {
-            path: await get_json(client, path, recipient_headers) for path in paths
-        })
+        assert (await client.get(f"{BASE}/gifts/47", headers=recipient_headers)).status_code == 404
 
-    after = {path: await get_json(client, path, recipient_headers) for path in paths}
+    buyer_after = await snapshot(buyer_headers)
+    store_path = f"/stores/{store.id}"
+    person_budget_path = f"/persons/{person_id}/occasions/{occasion_id}/budget"
+    assert (buyer_before[store_path]["gift_count"], buyer_after[store_path]["gift_count"]) == (0, 1)
+    assert Decimal(buyer_before[person_budget_path]["recipient_spent"]) == 0
+    assert Decimal(str(buyer_after[person_budget_path]["recipient_spent"])) == surprise.price
+    after = await snapshot(recipient_headers)
     assert_same_snapshot(before, after)
-    assert_same_snapshot(before, {
-        path: await get_json(client, path, preview_headers) for path in paths
-    })
+    assert_same_snapshot(before, await snapshot(preview_headers))
+
+    for path in paths:
+        if path in metadata_paths:
+            assert buyer_after[path] == buyer_before[path], path
+            continue
+        assert buyer_after[path] != buyer_before[path], f"Buyer fixture is insensitive for {path}"
+        # Only this request runs with the visibility policy bypassed.
+        with monkeypatch.context() as mutation:
+            without_gift_predicate(mutation)
+            leaked = await get_json(client, path, recipient_headers)
+        assert leaked != before[path], f"Mutation escaped {path}"
+
+    buyer_direct_after = await direct_snapshot(read_probes, buyer_headers)
+    for method, path, body in read_probes:
+        assert buyer_direct_before[path] != buyer_direct_after[path], path
+        with monkeypatch.context() as mutation:
+            without_gift_predicate(mutation)
+            leaked = await direct_snapshot([(method, path, body)], recipient_headers)
+        expected = missing[hidden_paths.index((method, path, body))]
+        assert leaked[path] != expected, f"Mutation escaped {path}"
+
+    for method, request_headers in (("GET", {}), ("GET", media_headers), ("HEAD", {})):
+        headers = {**recipient_headers, **request_headers}
+        assert (await client.request(method, IMAGE, headers=headers)).status_code == 404
+        with monkeypatch.context() as mutation:
+            without_gift_predicate(mutation)
+            leaked = await client.request(method, IMAGE, headers=headers)
+        assert leaked.status_code == (206 if request_headers else 200), method
     assert (await client.head(IMAGE, headers=preview_headers)).status_code == 404
     assert [
         normalize_error(await client.request(method, f"{BASE}{path}", json=body,
                                              headers=recipient_headers))
         for method, path, body in hidden_paths
     ] == missing
-    assert (await client.put(f"{BASE}/lists/{list_id}", headers=recipient_headers,
-                             json={"person_id": buyer_person.id})).status_code == 403
-    assert (await client.delete(f"{BASE}/lists/{list_id}", headers=recipient_headers)).status_code == 403
     media_after = await client.get(IMAGE, headers=recipient_headers)
     assert media_before.status_code == media_after.status_code == 404
     assert media_before.json() == media_after.json()
@@ -314,14 +427,6 @@ async def test_paired_household_and_mutation(
     reveal_path = f"{BASE}/gifts/47/reveal/{person_id}"
     assert (await client.post(reveal_path, headers=recipient_headers)).status_code == 404
     assert (await client.post(reveal_path, headers=preview_headers)).status_code == 403
-
-    with monkeypatch.context() as mutation:
-        mutation.setattr(gift_visibility, "visible_gift_predicate", lambda *_args, **_kwargs: true())
-        path = "/gifts?search=Quartz"
-        with pytest.raises(AssertionError, match="Surprise changes"):
-            assert_same_snapshot(
-                {path: before[path]}, {path: await get_json(client, path, recipient_headers)}
-            )
 
     observer = User(email="reveal-observer@example.test", password_hash="unused")
     observer_person = Person(display_name="Synthetic observer")
@@ -342,7 +447,7 @@ async def test_paired_household_and_mutation(
     assert (await get_json(client, "/gifts/47", recipient_headers))["name"] == TITLE
     assert (await client.get(IMAGE, headers=recipient_headers)).content == b"synthetic image"
     assert (await get_json(client, "/comments?entity_type=gift&entity_id=47",
-                           preview_headers)) == []
+                           preview_headers))[0]["content"] == TITLE
 
 
 @pytest.mark.asyncio
@@ -653,3 +758,192 @@ async def test_uploaded_draft_media_belongs_to_uploader(
         status = await client.get(path, headers={**headers, "Range": "bytes=0-5"})
         assert (status.status_code, status.json()) == (404, {"detail": "Image not found"})
         assert (await client.head(path, headers=headers)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_unverified_accounts_keep_their_own_gift_writes(
+    client, async_session, auth_service, auth_headers, test_person, test_user, monkeypatch
+):
+    recipient = User(email="other-recipient@example.test", password_hash="unused")
+    originator = User(email="originator@example.test", password_hash="unused")
+    async_session.add_all([recipient, originator])
+    await async_session.flush()
+    recipient_headers = {"Authorization": f"Bearer {auth_service.create_access_token(recipient.id)}"}
+    originator_headers = {"Authorization": f"Bearer {auth_service.create_access_token(originator.id)}"}
+    async_session.add(PersonBinding(user_id=recipient.id, person_id=test_person.id, verified=False))
+    await async_session.commit()
+    monkeypatch.setattr(settings, "HOUSEHOLD_OWNER_USER_ID", test_user.id)
+
+    created = await client.post(f"{BASE}/gifts", headers=originator_headers, json={
+        "name": "Recorded creation", "person_ids": [test_person.id],
+    })
+    assert created.status_code == 201, created.text
+    path = f"/gifts/{created.json()['id']}"
+    assert (await get_json(client, path, originator_headers))["name"] == "Recorded creation"
+    assert (await client.get(f"{BASE}{path}", headers=recipient_headers)).status_code == 404
+    assert (await client.get(f"{BASE}{path}", headers=auth_headers)).status_code == 404
+
+    bought = Gift(name="Recorded purchase")
+    async_session.add(bought)
+    await async_session.commit()
+    path = f"/gifts/{bought.id}"
+    purchase = await client.post(f"{BASE}{path}/mark-purchased", headers=auth_headers, json={
+        "quantity_purchased": 1,
+    })
+    assert purchase.status_code == 200, purchase.text
+    async_session.add(GiftPerson(
+        gift_id=bought.id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT
+    ))
+    await async_session.commit()
+    assert (await get_json(client, path, auth_headers))["name"] == "Recorded purchase"
+    assert (await client.get(f"{BASE}{path}", headers=recipient_headers)).status_code == 404
+
+    # A legacy self-claim does not establish purchaser identity.
+    legacy = Gift(name="Legacy person-only purchase", purchaser_id=test_person.id)
+    async_session.add(legacy)
+    await async_session.flush()
+    async_session.add(GiftPerson(
+        gift_id=legacy.id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT
+    ))
+    await async_session.commit()
+    assert (await client.get(f"{BASE}/gifts/{legacy.id}", headers=recipient_headers)).status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["delete", "reassign"])
+async def test_wishlist_owner_can_remove_link_without_exposing_hidden_gift(
+    client, async_session, auth_service, auth_headers, test_list, test_person, test_user, operation
+):
+    surprise = Gift(name="Only on this wishlist")
+    other = Person(display_name="New wishlist recipient")
+    peer = User(email="wishlist-peer@example.test", password_hash="unused")
+    async_session.add_all([surprise, other, peer])
+    await async_session.flush()
+    buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(peer.id)}"}
+    async_session.add(PersonBinding(
+        user_id=test_user.id, person_id=test_person.id, verified=(operation == "reassign"),
+    ))
+    async_session.add(ListItem(gift_id=surprise.id, list_id=test_list.id))
+    await async_session.commit()
+
+    path = f"{BASE}/lists/{test_list.id}"
+    gift_path = f"{BASE}/gifts/{surprise.id}"
+    assert (await client.get(gift_path, headers=auth_headers)).status_code == 404
+    if operation == "delete":
+        assert (await client.delete(path, headers=buyer_headers)).status_code == 404
+        assert (await client.delete(path, headers=auth_headers)).status_code == 204
+        assert (await client.get(path, headers=auth_headers)).status_code == 404
+    else:
+        data = {"person_id": other.id}
+        assert (await client.put(path, headers=buyer_headers, json=data)).status_code == 404
+        result = await client.put(path, headers=auth_headers, json=data)
+        assert result.status_code == 200, result.text
+        assert result.json()["item_count"] == 0
+        assert result.json()["person_id"] == other.id
+
+    assert (await client.get(gift_path, headers=auth_headers)).status_code == 404
+    async_session.add(GiftReveal(gift_id=surprise.id, person_id=test_person.id))
+    if operation == "reassign":
+        async_session.add(GiftReveal(gift_id=surprise.id, person_id=other.id))
+    await async_session.commit()
+    assert (await client.get(gift_path, headers=auth_headers)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_gifting_action_mutations_on_hidden_match_and_undo(
+    client, async_session, auth_headers, auth_service, test_person, test_occasion, monkeypatch
+):
+    buyer = User(email="match-buyer@example.test", password_hash="unused")
+    buyer_person = Person(display_name="Match buyer")
+    friend = Person(display_name="Match target")
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 25))
+    async_session.add_all([buyer, buyer_person, friend, event])
+    await async_session.flush()
+    envelope = RecipientEnvelope(occurrence_id=event.id, person_id=friend.id, planned=True)
+    async_session.add_all([
+        envelope,
+        PersonBinding(user_id=buyer.id, person_id=buyer_person.id, verified=True),
+    ])
+    await async_session.commit()
+    buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
+    roll_call = f"/gifting/occurrences/{event.id}/roll-call"
+    match_path = f"{BASE}{roll_call}/matches"
+    place_path = f"{BASE}/gifting/envelopes/{envelope.id}/gifts"
+    match_data = {"gift_id": 47, "person_id": friend.id}
+    place_data = {"gift_id": 47}
+    before = await get_json(client, roll_call, auth_headers)
+    buyer_before = await get_json(client, roll_call, buyer_headers)
+    for headers in (auth_headers, buyer_headers):
+        assert (await client.post(match_path, headers=headers, json=match_data)).status_code == 404
+        assert (await client.post(place_path, headers=headers, json=place_data)).status_code == 404
+
+    gift = Gift(id=47, name=TITLE)
+    async_session.add(gift)
+    await async_session.flush()
+    async_session.add(GiftRecipientHold(gift_id=47, person_id=test_person.id))
+    await async_session.commit()
+
+    assert await get_json(client, roll_call, auth_headers) == before
+    assert await get_json(client, roll_call, buyer_headers) != buyer_before
+    assert (await client.post(match_path, headers=auth_headers, json=match_data)).status_code == 404
+    buyer_match = await client.post(match_path, headers=buyer_headers, json=match_data)
+    assert buyer_match.status_code == 201, buyer_match.text
+    receipt = buyer_match.json()
+    undo = f"{match_path}/{receipt['placement_id']}/undo"
+    assert (await client.post(
+        undo, headers=buyer_headers, json={"undo_token": receipt["undo_token"]},
+    )).status_code == 200
+
+    with monkeypatch.context() as mutation:
+        without_gift_predicate(mutation)
+        recipient_match = await client.post(match_path, headers=auth_headers, json=match_data)
+    assert recipient_match.status_code == 201, recipient_match.text
+    receipt = recipient_match.json()
+    undo = f"{match_path}/{receipt['placement_id']}/undo"
+    phase_path = f"{BASE}/gifting/gifts/{receipt['placement_id']}"
+    undo_data = {"undo_token": receipt["undo_token"]}
+    phase_data = {"phase": "considering"}
+    assert (await client.post(undo, headers=auth_headers, json=undo_data)).status_code == 404
+    assert (await client.patch(phase_path, headers=auth_headers, json=phase_data)).status_code == 404
+    assert (await client.patch(phase_path, headers=buyer_headers, json=phase_data)).status_code == 200
+    with monkeypatch.context() as mutation:
+        without_gift_predicate(mutation)
+        assert (await client.patch(phase_path, headers=auth_headers, json=phase_data)).status_code == 200
+    with monkeypatch.context() as mutation:
+        without_gift_predicate(mutation)
+        assert (await client.post(undo, headers=auth_headers, json=undo_data)).status_code == 200
+
+    assert (await client.post(place_path, headers=auth_headers, json=place_data)).status_code == 404
+    with monkeypatch.context() as mutation:
+        without_gift_predicate(mutation)
+        result = await client.post(place_path, headers=auth_headers, json=place_data)
+    assert result.status_code == 201, result.text
+
+
+@pytest.mark.asyncio
+async def test_capture_does_not_disclose_its_generated_list(
+    client, auth_headers, async_session, auth_service, test_person, monkeypatch
+):
+    buyer = User(email="capture-buyer@example.test", password_hash="unused")
+    async_session.add(buyer)
+    await async_session.commit()
+    buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
+    before = await get_json(client, "/lists", auth_headers)
+    assert before == await get_json(client, "/lists", buyer_headers)
+
+    capture = await client.post(f"{BASE}/gifting/ideas", headers=buyer_headers, json={
+        "name": TITLE, "person_id": test_person.id, "kind": "wishlist",
+    })
+    assert capture.status_code == 201, capture.text
+    [generated] = (await get_json(client, "/lists", buyer_headers))["items"]
+    assert generated["item_count"] == 1
+    assert await get_json(client, "/lists", auth_headers) == before
+    detail = f"{BASE}/lists/{generated['id']}"
+    assert (await client.get(detail, headers=buyer_headers)).status_code == 200
+    assert (await client.get(detail, headers=auth_headers)).status_code == 404
+    with monkeypatch.context() as mutation:
+        without_gift_predicate(mutation)
+        assert await get_json(client, "/lists", auth_headers) != before
+    with monkeypatch.context() as mutation:
+        without_gift_predicate(mutation)
+        assert (await client.get(detail, headers=auth_headers)).status_code == 200

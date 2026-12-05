@@ -1,15 +1,16 @@
 """List repository with complex filters and eager loading."""
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, literal, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import ForbiddenError
+from app.core.exceptions import NotFoundError
+from app.models.gift_reveal import GiftRecipientHold, GiftReveal
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem
-from app.models.person import Person
 from app.repositories.base import BaseRepository
-from app.repositories.person_binding import recipient_ids_for
 
 
 class ListRepository(BaseRepository[List]):
@@ -47,18 +48,40 @@ class ListRepository(BaseRepository[List]):
         """
         super().__init__(session, List)
 
-    async def require_recipient_removal_allowed(
-        self, list_id: int, user_id: int, replacement_id: int | None = None
+    async def prepare_owner_change(
+        self, list_id: int, user_id: int, *, remove_recipient: bool, replacement_id: int | None = None
     ) -> None:
-        person_id = await self.session.scalar(
-            select(List.person_id).where(List.id == list_id).with_for_update()
-        )
-        if person_id is None or person_id == replacement_id:
+        row = (await self.session.execute(
+            select(List.person_id).where(List.id == list_id, List.user_id == user_id).with_for_update()
+        )).one_or_none()
+        if row is None:
+            raise NotFoundError(code="LIST_NOT_FOUND", message=f"List with ID {list_id} not found")
+        person_id = row.person_id
+        if not remove_recipient or person_id is None or person_id == replacement_id:
             return
-        if await self.session.scalar(
-            select(Person.id).where(Person.id == person_id, Person.id.in_(recipient_ids_for(user_id)))
-        ):
-            raise ForbiddenError(message="This account cannot remove the list's recipient link")
+
+        # Retain the privacy relationship independently of the mutable wishlist.
+        # This write is in the same transaction as the list change.
+        items = ListItem.__table__
+        reveals = GiftReveal.__table__
+        pairs = select(items.c.gift_id, literal(person_id)).where(
+            items.c.list_id == list_id,
+            ~select(1).where(
+                reveals.c.gift_id == items.c.gift_id, reveals.c.person_id == person_id,
+            ).exists(),
+        )
+        insert = sqlite_insert if self.session.get_bind().dialect.name == "sqlite" else pg_insert
+        await self.session.execute(
+            insert(GiftRecipientHold).from_select(["gift_id", "person_id"], pairs)
+            .on_conflict_do_nothing()
+        )
+
+    async def delete(self, id: int) -> bool:
+        # Relationship loaders hide some items during a request. Delete the list's
+        # children by key so the owner operation also removes those rows.
+        items = ListItem.__table__
+        await self.session.execute(delete(items).where(items.c.list_id == id))
+        return await super().delete(id)
 
     async def get_multi(
         self,
@@ -245,12 +268,12 @@ class ListRepository(BaseRepository[List]):
             This uses selectinload to avoid N+1 query problems.
             All related list_items are loaded in a single additional query.
         """
-        from app.models.gift import Gift
         from app.models.list_item import ListItem
 
         stmt = (
             select(List)
             .where(List.id == list_id)
+            .execution_options(populate_existing=True)
             .options(
                 selectinload(List.list_items).selectinload(ListItem.gift),  # Eager load list items with gifts
                 selectinload(List.user),  # Eager load owner

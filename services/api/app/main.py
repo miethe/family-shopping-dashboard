@@ -1,7 +1,7 @@
 """Family Gifting Dashboard API - FastAPI application entry point."""
 
+import logging
 import uuid
-from typing import Any
 
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +16,9 @@ from app.core.logging import configure_credential_logging
 from app.schemas.base import ErrorDetail, ErrorResponse
 
 configure_credential_logging()
+logging.getLogger("uvicorn.error").info(
+    "Confetti household owner account ID: %s", settings.HOUSEHOLD_OWNER_USER_ID
+)
 
 # Create FastAPI application
 app = FastAPI(

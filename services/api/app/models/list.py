@@ -1,11 +1,18 @@
 """List model for gift lists (wishlists, ideas, assigned lists)."""
 
 from enum import Enum
+from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Index, String
+from sqlalchemy import ForeignKey, Index, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
+
+if TYPE_CHECKING:
+    from app.models.list_item import ListItem
+    from app.models.occasion import Occasion
+    from app.models.person import Person
+    from app.models.user import User
 
 
 class ListType(str, Enum):
@@ -48,6 +55,8 @@ class List(BaseModel):
     """
 
     __tablename__ = "lists"
+
+    generated_for_gift: Mapped[bool] = mapped_column(server_default=false())
 
     # Core fields
     name: Mapped[str] = mapped_column(String(255), nullable=False)

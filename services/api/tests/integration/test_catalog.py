@@ -280,3 +280,30 @@ def test_migration_preserves_gifts_and_does_not_duplicate_starters(tmp_path, mon
                 assert "brands" not in sa.inspect(connection).get_table_names()
     finally:
         engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("directory", ["brands", "stores"])
+async def test_entering_same_name_does_not_disclose_hidden_catalog_entry(
+    client, auth_headers, async_session, auth_service, directory
+):
+    from app.models.user import User
+
+    peer = User(email="catalog-peer@example.test", password_hash="unused")
+    async_session.add(peer)
+    await async_session.commit()
+    peer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(peer.id)}"}
+    path = f"{API}/{directory}"
+    data = {"name": "Private draft catalog entry"}
+    first = await client.post(path, headers=auth_headers, json=data)
+    assert first.status_code == 201, first.text
+    assert (await client.get(path, headers=peer_headers)).json()["items"] == []
+    if directory == "stores":
+        first_path = f"{path}/{first.json()['id']}"
+        assert (await client.get(first_path, headers=peer_headers)).status_code == 404
+
+    second = await client.post(path, headers=peer_headers, json=data)
+    assert second.status_code == 201, second.text
+    assert second.json()["id"] != first.json()["id"]
+    assert (await client.get(path, headers=peer_headers)).json()["items"][0]["id"] == second.json()["id"]
+    assert (await client.post(path, headers=peer_headers, json=data)).json()["id"] == second.json()["id"]

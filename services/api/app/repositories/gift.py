@@ -14,9 +14,10 @@ from app.models.list_item import ListItem
 from app.models.occasion import Occasion
 from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person
-from app.models.tag import Tag, gift_tags
+from app.models.tag import gift_tags
 from app.repositories.base import BaseRepository
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
+from app.repositories.gift_visibility import record_purchase_account
 from app.repositories.placement_status import (
     PHASE_BY_STATUS,
     STANDALONE_STATUS,
@@ -90,6 +91,9 @@ class GiftRepository(BaseRepository[Gift]):
 
     async def lock_for_update(self, gift_id: int) -> Gift | None:
         return await self.session.scalar(select(Gift).where(Gift.id == gift_id).with_for_update())
+
+    async def record_purchase(self, gift_id: int) -> None:
+        await record_purchase_account(self.session, gift_id, self.session.info.get("gift_viewer_id"))
 
     async def require_catalog(self, brand_id: int | None, store_ids: list[int] | None) -> None:
         await require_brand(self.session, brand_id)
