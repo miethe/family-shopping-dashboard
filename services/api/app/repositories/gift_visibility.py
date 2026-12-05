@@ -8,7 +8,8 @@ from sqlalchemy.orm import ORMExecuteState, Session, aliased, with_loader_criter
 from sqlalchemy.sql import CompoundSelect, Select
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.exceptions import NotFoundError
+from app.core.config import settings
+from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.activity import ActivityLog
 from app.models.comment import Comment
 from app.models.entity_budget import EntityBudget
@@ -21,7 +22,7 @@ from app.models.occurrence import OccurrenceGift, RecipientEnvelope
 from app.models.person import Person
 from app.models.store import GiftStore
 from app.models.user import User
-from app.repositories.person_binding import recipient_ids_for
+from app.repositories.person_binding import recipient_ids_for, verified_person_ids
 
 
 def gift_recipients(gift=Gift):
@@ -77,6 +78,23 @@ async def reveal_gift(session: AsyncSession, gift_id: int, person_id: int, actor
         select(Gift.id).where(Gift.id == gift_id, person_id_in_gift(person_id))
     ):
         raise NotFoundError(message="Gift or recipient not found")
+    if actor_id != settings.HOUSEHOLD_OWNER_USER_ID:
+        actor_people = verified_person_ids(actor_id)
+        purchaser = await session.scalar(
+            select(Gift.id).where(
+                Gift.id == gift_id,
+                or_(
+                    Gift.purchaser_id.in_(actor_people),
+                    exists(select(GiftPerson.id).where(
+                        GiftPerson.gift_id == Gift.id,
+                        GiftPerson.person_id.in_(actor_people),
+                        GiftPerson.role == GiftPersonRole.PURCHASER,
+                    )),
+                ),
+            )
+        )
+        if purchaser is None:
+            raise ForbiddenError(message="Only the owner or a verified purchaser can reveal this gift")
     if await session.get(GiftReveal, (gift_id, person_id)) is None:
         session.add(GiftReveal(gift_id=gift_id, person_id=person_id))
         session.add(ActivityLog(

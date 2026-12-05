@@ -252,6 +252,8 @@ async def test_paired_household_and_mutation(
         IMAGE,
         surprise.notes,
     )
+    assert Decimal(str(buyer_gift["price"])) == surprise.price
+    assert buyer_gift["purchaser_id"] == buyer_person.id
     assert (await client.get(IMAGE, headers=buyer_headers)).content == b"synthetic image"
     assert (await client.head(IMAGE, headers=buyer_headers)).headers["content-length"] == "15"
     assert (await get_json(client, "/stores/recents", buyer_headers))[0]["id"] == store.id
@@ -303,20 +305,42 @@ async def test_paired_household_and_mutation(
     assert media_before.status_code == media_after.status_code == 404
     assert media_before.json() == media_after.json()
 
+    # An ordinary profile edit can attach a URL but cannot grant access to hidden bytes.
+    assert (await client.put(f"{BASE}/persons/{person_id}", headers=recipient_headers,
+                             json={"photo_url": IMAGE})).status_code == 200
+    assert (await client.get(IMAGE, headers=recipient_headers)).status_code == 404
+    assert (await client.head(IMAGE, headers=preview_headers)).status_code == 404
+
     reveal_path = f"{BASE}/gifts/47/reveal/{person_id}"
-    assert (await client.post(reveal_path, headers=recipient_headers)).status_code == 403
+    assert (await client.post(reveal_path, headers=recipient_headers)).status_code == 404
     assert (await client.post(reveal_path, headers=preview_headers)).status_code == 403
 
-    monkeypatch.setattr(gift_visibility, "visible_gift_predicate", lambda *_args, **_kwargs: true())
-    path = "/gifts?search=Quartz"
-    with pytest.raises(AssertionError, match="Surprise changes"):
-        assert_same_snapshot(
-            {path: before[path]}, {path: await get_json(client, path, recipient_headers)}
-        )
-    monkeypatch.undo()
-    monkeypatch.setattr(settings, "HOUSEHOLD_OWNER_USER_ID", buyer.id)
+    with monkeypatch.context() as mutation:
+        mutation.setattr(gift_visibility, "visible_gift_predicate", lambda *_args, **_kwargs: true())
+        path = "/gifts?search=Quartz"
+        with pytest.raises(AssertionError, match="Surprise changes"):
+            assert_same_snapshot(
+                {path: before[path]}, {path: await get_json(client, path, recipient_headers)}
+            )
+
+    observer = User(email="reveal-observer@example.test", password_hash="unused")
+    observer_person = Person(display_name="Synthetic observer")
+    async_session.add_all([observer, observer_person])
+    await async_session.flush()
+    async_session.add(
+        PersonBinding(user_id=observer.id, person_id=observer_person.id, verified=True)
+    )
+    await async_session.commit()
+    observer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(observer.id)}"}
+    assert (await client.post(reveal_path, headers=observer_headers)).status_code == 403
+
+    # Receiving a gift is independent of who administers the household.
+    monkeypatch.setattr(settings, "HOUSEHOLD_OWNER_USER_ID", test_user.id)
+    assert (await client.post(reveal_path, headers=recipient_headers)).status_code == 404
     assert (await client.post(reveal_path, headers=buyer_headers)).status_code == 204
+    monkeypatch.setattr(settings, "HOUSEHOLD_OWNER_USER_ID", buyer.id)
     assert (await get_json(client, "/gifts/47", recipient_headers))["name"] == TITLE
+    assert (await client.get(IMAGE, headers=recipient_headers)).content == b"synthetic image"
     assert (await get_json(client, "/comments?entity_type=gift&entity_id=47",
                            preview_headers)) == []
 
