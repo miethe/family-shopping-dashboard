@@ -430,8 +430,10 @@ class GiftingRepository:
         await self.session.flush()
         if data.store_ids:
             await replace_gift_stores(self.session, gift.id, data.store_ids)
+        await remember_wish(
+            self.session, gift, [data.person_id] if data.person_id is not None else [], data.store_ids
+        )
         if data.person_id is not None:
-            await remember_wish(self.session, gift, [data.person_id], data.store_ids)
             self.session.add(
                 GiftPerson(gift_id=gift.id, person_id=data.person_id, role=GiftPersonRole.RECIPIENT)
             )
@@ -457,7 +459,8 @@ class GiftingRepository:
                 self.session.add(gift_list)
                 await self.session.flush()
             item = ListItem(
-                list_id=gift_list.id, gift_id=gift.id, status=ListItemStatus.idea, price=data.price
+                list_id=gift_list.id, gift_id=gift.id, status=ListItemStatus.idea, price=data.price,
+                is_creator_wish=gift.creator_wish is not None,
             )
             self.session.add(item)
             if gift.creator_wish is not None:

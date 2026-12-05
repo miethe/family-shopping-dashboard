@@ -5,13 +5,10 @@ from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import NotFoundError
 from app.models.list_item import ListItem, ListItemStatus
-from app.repositories.creator_wish import owns_wish_item, remember_wish_item
-from app.repositories.gift_visibility import (
-    gift_parent_is_visible,
-    masked_wish_ids,
-    with_creator_wishes,
-)
+from app.repositories.creator_wish import prepare_wish_item, remember_wish_item, save_wish_fields
+from app.repositories.gift_visibility import masked_wish_ids, with_creator_wishes
 from app.repositories.list_item import ListItemRepository
 from app.schemas.gift import GiftSummary
 from app.schemas.list_item import (
@@ -184,19 +181,21 @@ class ListItemService:
 
         Note:
             Default status is 'idea' if not specified.
-            Gift can only appear once per list (enforced by database).
+            The creator's wish entry is independent of a hidden shared entry.
             Broadcasts ADDED event after successful creation.
         """
-        own_wish = await owns_wish_item(self.session, data.gift_id, data.list_id, user_id)
-        if not own_wish and not await gift_parent_is_visible(self.session, "gift", data.gift_id):
-            from app.core.exceptions import NotFoundError
-
-            raise NotFoundError()
+        own_wish = await prepare_wish_item(self.session, data.gift_id, data.list_id, user_id)
+        if not own_wish:
+            if not await self.repo.lock_visible_gift(data.gift_id):
+                raise NotFoundError()
+            if await self.repo.has_visible_entry(data.gift_id, data.list_id):
+                raise ValueError("This gift is already in the list")
 
         # Convert DTO to dict for repository
         create_data = data.model_dump()
         if own_wish:
             create_data.update(
+                is_creator_wish=True,
                 status=data.status if data.status in (ListItemStatus.idea, ListItemStatus.selected)
                 else ListItemStatus.idea,
                 assigned_to=None,
@@ -214,13 +213,15 @@ class ListItemService:
                 await self.session.refresh(list_item)
         except IntegrityError as e:
             await self.session.rollback()
-            # Check if it's the duplicate constraint
-            if "uq_list_items_gift_list" in str(e):
+            if "uq_list_items_gift_list_kind" in str(e) or (
+                "UNIQUE constraint failed: list_items.gift_id, list_items.list_id, "
+                "list_items.is_creator_wish" in str(e)
+            ):
                 raise ValueError("This gift is already in the list") from e
             raise  # Re-raise if it's a different constraint
 
         # Convert ORM model to DTO
-        response = self._to_response(list_item)
+        response = list_item_response(list_item, masked=own_wish)
 
         # Broadcast event to subscribed clients
         await self._broadcast_event(
@@ -334,6 +335,16 @@ class ListItemService:
             All status transitions are allowed for flexible Kanban workflow.
             Broadcasts STATUS_CHANGED event after successful update.
         """
+        wish_item = await self.repo.lock_masked_wish_item(item_id)
+        if wish_item is not None:
+            if status not in (ListItemStatus.idea, ListItemStatus.selected):
+                raise ValueError("Wish list status must be idea or selected")
+            if status != wish_item.creator_wish["status"]:
+                await save_wish_fields(self.session, wish_item, {"status": status})
+            response = list_item_response(wish_item, masked=True)
+            await self.session.commit()
+            return response
+
         # Get current item to check current status
         current_item = await self.repo.get(item_id)
         if current_item is None:

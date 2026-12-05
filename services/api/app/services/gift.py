@@ -8,9 +8,16 @@ from typing import TYPE_CHECKING
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ValidationError
-from app.repositories.creator_wish import remember_wish
+from app.repositories.creator_wish import (
+    WISH_STATUSES,
+    remember_wish,
+    revise_wish,
+    save_wish_fields,
+    validate_wish_changes,
+)
 from app.repositories.gift import GiftRepository
 from app.repositories.gift_visibility import masked_wish_ids, with_creator_wishes
+from app.repositories.media import owns_upload, upload_key
 from app.repositories.placement_status import PHASE_ORDER, STANDALONE_STATUS, status_for_placement
 from app.schemas.gift import (
     AdditionalUrl,
@@ -362,25 +369,32 @@ class GiftService:
             Only updates provided fields (partial update).
             Returns None if gift not found.
         """
-        # Serialize purchase attribution with other changes to the gift.
+        changes = data.model_dump(exclude_unset=True)
+        for field in ("name", "priority", "quantity", "additional_urls", "status"):
+            if changes.get(field) is None:
+                changes.pop(field, None)
+        wish = await self.repo.lock_masked_wish(gift_id)
+        if wish is not None:
+            return await self._update_wish(wish, changes)
+
+        # Serialize purchase attribution and creator draft edits with other changes.
         records_purchase = data.status == GiftStatus.PURCHASED or data.purchase_date is not None
-        existing_gift = (
-            await self.repo.lock_for_update(gift_id)
-            if records_purchase or data.store_ids is not None or data.occurrence_id is not None
-            else await self.repo.get(gift_id)
-        )
+        existing_gift = await self.repo.lock_for_update(gift_id)
         if existing_gift is None:
             return None
+        is_creator_draft = (
+            existing_gift.creator_user_id == self.session.info.get("gift_viewer_id")
+            and existing_gift.creator_wish is not None
+            and existing_gift.creator_wish["person_id"] is None
+        )
 
         await self.repo.require_catalog(data.brand_id, data.store_ids)
         if data.purchaser_id is not None:
             await self.repo.require_person(data.purchaser_id)
-        update_data = data.model_dump(
-            exclude_unset=True, exclude={"person_ids", "store_ids", "occurrence_id", "from_santa"}
-        )
-        for field in ("name", "priority", "quantity", "additional_urls", "status"):
-            if update_data.get(field) is None:
-                update_data.pop(field, None)
+        update_data = {
+            field: value for field, value in changes.items()
+            if field not in {"person_ids", "store_ids", "occurrence_id", "from_santa"}
+        }
         if records_purchase:
             await self.repo.record_purchase(gift_id)
 
@@ -405,9 +419,27 @@ class GiftService:
             if recipients is None:
                 recipients = await self.repo.recipient_ids(gift_id)
             await self.repo.set_gift_holiday(gift, data.occurrence_id, recipients)
+        if is_creator_draft:
+            if changes.get("status") not in WISH_STATUSES:
+                changes.pop("status", None)
+            await revise_wish(self.session, gift, changes)
         await self.repo.commit()
         refreshed = await self.repo.get_with_relations(gift_id, write_receipt=True)
         return (await self._responses([refreshed or gift]))[0]
+
+    @with_creator_wishes
+    async def _update_wish(self, gift: Gift, changes: dict) -> GiftResponse:
+        validate_wish_changes(gift, changes)
+        image = changes.get("image_url")
+        if image and image != gift.creator_wish["image_url"]:
+            key = upload_key(image)
+            if key and not await owns_upload(self.session, key, self.session.info["gift_viewer_id"]):
+                raise ValidationError(message="Choose an image uploaded by your account")
+        await revise_wish(self.session, gift, changes)
+        refreshed = await self.repo.get_with_relations(gift.id)
+        response = self._wish_response(refreshed)
+        await self.repo.commit()
+        return response
 
     async def delete(self, gift_id: int) -> bool:
         """
@@ -428,7 +460,13 @@ class GiftService:
                 print("Gift not found")
             ```
         """
-        return await self.repo.delete(gift_id)
+        wish = await self.repo.lock_masked_wish(gift_id)
+        if wish is None:
+            return await self.repo.delete(gift_id)
+        # Keep the recipient anchor and shared gift while removing the creator's projection.
+        await save_wish_fields(self.session, wish, {"deleted": True})
+        await self.repo.commit()
+        return True
 
     async def _require_visible(self, gift_id: int) -> None:
         scoped = self.session.info.get("gift_viewer_id") is not None

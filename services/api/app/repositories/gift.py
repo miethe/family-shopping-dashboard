@@ -18,7 +18,7 @@ from app.models.tag import gift_tags
 from app.repositories.base import BaseRepository
 from app.repositories.creator_wish import projected_field
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
-from app.repositories.gift_visibility import record_purchase_account
+from app.repositories.gift_visibility import masked_wish_predicate, record_purchase_account
 from app.repositories.placement_status import (
     PHASE_BY_STATUS,
     STANDALONE_STATUS,
@@ -92,6 +92,17 @@ class GiftRepository(BaseRepository[Gift]):
 
     async def lock_for_update(self, gift_id: int) -> Gift | None:
         return await self.session.scalar(select(Gift).where(Gift.id == gift_id).with_for_update())
+
+    async def lock_masked_wish(self, gift_id: int) -> Gift | None:
+        user_id = self.session.info.get("gift_viewer_id")
+        if user_id is None:
+            return None
+        person_id = self.session.info.get("gift_viewer_person_id")
+        return await self.session.scalar(
+            select(Gift).where(Gift.id == gift_id, masked_wish_predicate(user_id, person_id))
+            .with_for_update()
+            .execution_options(gift_write_receipt=True, populate_existing=True)
+        )
 
     async def record_purchase(self, gift_id: int) -> None:
         await record_purchase_account(self.session, gift_id, self.session.info.get("gift_viewer_id"))

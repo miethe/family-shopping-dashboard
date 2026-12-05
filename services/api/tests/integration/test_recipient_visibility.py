@@ -761,7 +761,7 @@ async def test_uploaded_draft_media_belongs_to_uploader(
 
 
 @pytest.mark.asyncio
-async def test_unverified_accounts_keep_their_own_gift_writes(
+async def test_unverified_provenance_requires_a_non_recipient_claim(
     client, async_session, auth_service, auth_headers, test_person, test_user, monkeypatch
 ):
     recipient = User(email="other-recipient@example.test", password_hash="unused")
@@ -795,8 +795,16 @@ async def test_unverified_accounts_keep_their_own_gift_writes(
         gift_id=bought.id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT
     ))
     await async_session.commit()
-    assert (await get_json(client, path, auth_headers))["name"] == "Recorded purchase"
+    assert (await client.get(f"{BASE}{path}", headers=auth_headers)).status_code == 404
     assert (await client.get(f"{BASE}{path}", headers=recipient_headers)).status_code == 404
+    buyer_person = Person(display_name="Synthetic claimed buyer")
+    async_session.add(buyer_person)
+    await async_session.flush()
+    async_session.add(PersonBinding(
+        user_id=test_user.id, person_id=buyer_person.id, verified=False,
+    ))
+    await async_session.commit()
+    assert (await get_json(client, path, auth_headers))["name"] == "Recorded purchase"
 
     # A legacy self-claim does not establish purchaser identity.
     legacy = Gift(name="Legacy person-only purchase", purchaser_id=test_person.id)
@@ -949,31 +957,32 @@ async def test_capture_does_not_disclose_its_generated_list(
         assert (await client.get(detail, headers=auth_headers)).status_code == 200
 
 
-async def bind_wish_household(async_session, auth_service, recipient, person):
+async def bind_wish_household(async_session, auth_service, recipient, person, *, linked=True):
     buyer = User(email="wish-buyer@example.test", password_hash="unused")
     buyer_person = Person(display_name="Synthetic wish buyer")
     async_session.add_all([buyer, buyer_person])
     await async_session.flush()
-    async_session.add_all([
-        PersonBinding(user_id=recipient.id, person_id=person.id, verified=True),
-        PersonBinding(user_id=buyer.id, person_id=buyer_person.id, verified=True),
-    ])
+    async_session.add(PersonBinding(user_id=buyer.id, person_id=buyer_person.id, verified=True))
+    if linked:
+        async_session.add(PersonBinding(user_id=recipient.id, person_id=person.id, verified=True))
     await async_session.commit()
     token = auth_service.create_access_token(buyer.id)
     return buyer, buyer_person, {"Authorization": f"Bearer {token}"}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("entry_point", ["catalog", "capture"])
+@pytest.mark.parametrize(
+    ("entry_point", "linked"), [("catalog", True), ("capture", True), ("catalog", False)]
+)
 async def test_creator_wish_snapshot_survives_buyer_purchase_and_placement(
     client, async_session, auth_service, auth_headers, test_person, test_user, test_list,
-    test_occasion, monkeypatch, tmp_path, entry_point,
+    test_occasion, monkeypatch, tmp_path, entry_point, linked,
 ):
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
     original_image = "/uploads/" + "a" * 32 + ".png"
     (tmp_path / original_image.rsplit("/", 1)[1]).write_bytes(b"creator wish image")
     buyer, buyer_person, buyer_headers = await bind_wish_household(
-        async_session, auth_service, test_user, test_person
+        async_session, auth_service, test_user, test_person, linked=linked
     )
     event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 25))
     buyer_list = List(
@@ -1045,8 +1054,7 @@ async def test_creator_wish_snapshot_survives_buyer_purchase_and_placement(
     assert before[gift_path]["status"] == original_status
     assert before[gift_path]["notes"] == ("My original wish note" if entry_point == "catalog" else None)
     assert before[f"/lists/{list_id}/items"][0]["status"] == original_status
-    own_shelf = next(shelf for shelf in before[closet_path]["shelves"] if shelf["is_own"])
-    assert not own_shelf["gifts"]
+    assert all(not shelf["gifts"] for shelf in before[closet_path]["shelves"])
 
     recipient_socket, buyer_socket = AsyncMock(), AsyncMock()
     for socket, headers in ((recipient_socket, auth_headers), (buyer_socket, buyer_headers)):
@@ -1125,14 +1133,21 @@ async def test_creator_wish_snapshot_survives_buyer_purchase_and_placement(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provenance", ["patch", "mark-purchased", "purchaser", "creator"])
+@pytest.mark.parametrize(
+    ("provenance", "linked"),
+    [
+        ("patch", True), ("mark-purchased", True), ("purchaser", True), ("creator", True),
+        ("patch", False), ("mark-purchased", False), ("purchaser", False), ("creator", False),
+    ],
+)
 async def test_targeting_an_unlinked_idea_conceals_it_from_the_recipient(
-    client, async_session, auth_service, auth_headers, test_person, test_user, provenance, monkeypatch,
+    client, async_session, auth_service, auth_headers, test_person, test_user, provenance, linked,
+    monkeypatch,
 ):
     _, _, buyer_headers = await bind_wish_household(
-        async_session, auth_service, test_user, test_person
+        async_session, auth_service, test_user, test_person, linked=linked
     )
-    if provenance == "mark-purchased":
+    if provenance == "mark-purchased" and linked:
         binding = await async_session.get(PersonBinding, test_user.id)
         binding.verified = False
         await async_session.commit()
@@ -1162,6 +1177,243 @@ async def test_targeting_an_unlinked_idea_conceals_it_from_the_recipient(
     with monkeypatch.context() as mutation:
         without_gift_predicate(mutation)
         assert (await get_json(client, path, auth_headers))["name"] == "Unlinked idea"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["edit", "status", "delete"])
+async def test_own_wish_writes_are_independent_of_buyer_state(
+    client, async_session, auth_service, auth_headers, test_person, test_user, test_list,
+    test_occasion, monkeypatch, operation,
+):
+    buyer, buyer_person, buyer_headers = await bind_wish_household(
+        async_session, auth_service, test_user, test_person
+    )
+    created = await client.post(f"{BASE}/gifts", headers=auth_headers, json={
+        "name": "My wish", "person_ids": [test_person.id], "notes": "My notes",
+    })
+    assert created.status_code == 201, created.text
+    gift_id = created.json()["id"]
+    list_path = f"/lists/{test_list.id}/items"
+    added = await client.post(f"{BASE}{list_path}", headers=auth_headers, json={
+        "gift_id": gift_id, "notes": "My list notes",
+    })
+    assert added.status_code == 201, added.text
+    item_id = added.json()["id"]
+    gift_path = f"/gifts/{gift_id}"
+    item_path = f"/list-items/{item_id}"
+    comment_path = f"/comments?entity_type=gift&entity_id={gift_id}"
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 25))
+    async_session.add(event)
+    await async_session.flush()
+    envelope = RecipientEnvelope(occurrence_id=event.id, person_id=test_person.id, planned=True)
+    async_session.add(envelope)
+    await async_session.commit()
+
+    async def invalid_writes(headers):
+        patch = await client.patch(f"{BASE}{gift_path}", headers=headers, json={
+            "status": "purchased", "occurrence_id": event.id,
+        })
+        status = await client.put(f"{BASE}{item_path}/status", headers=headers, json={
+            "status": "purchased",
+        })
+        errors = []
+        for response in (patch, status):
+            body = response.json()
+            assert body["error"].pop("trace_id")
+            errors.append((response.status_code, body))
+        return errors
+
+    errors_before = await invalid_writes(auth_headers)
+    assert [code for code, _ in errors_before] == [400, 400]
+    if operation == "delete":
+        # Delete a pristine projection, then exercise the same operation on the bought wish.
+        pristine = await client.post(f"{BASE}/gifts", headers=auth_headers, json={
+            "name": "Pristine wish", "person_ids": [test_person.id],
+        })
+        pristine_path = f"{BASE}/gifts/{pristine.json()['id']}"
+        removed = await client.delete(pristine_path, headers=auth_headers)
+        assert (removed.status_code, removed.content) == (204, b"")
+        assert (await client.get(pristine_path, headers=auth_headers)).status_code == 404
+
+    bought = await client.patch(f"{BASE}{gift_path}", headers=buyer_headers, json={
+        "status": "purchased", "sale_price": 17, "purchase_date": "2026-12-04",
+        "purchaser_id": buyer_person.id, "notes": "Buyer notes",
+    })
+    assert bought.status_code == 200, bought.text
+    status = await client.put(f"{BASE}{item_path}/status", headers=buyer_headers, json={
+        "status": "purchased",
+    })
+    assert status.status_code == 200, status.text
+    assigned = await client.put(f"{BASE}{item_path}/assign", headers=buyer_headers, json={
+        "assigned_to_id": buyer.id,
+    })
+    assert assigned.status_code == 200, assigned.text
+    placed = await client.post(
+        f"{BASE}/gifting/envelopes/{envelope.id}/gifts", headers=buyer_headers,
+        json={"gift_id": gift_id},
+    )
+    assert placed.status_code == 201, placed.text
+    comment = await client.post(f"{BASE}/comments", headers=buyer_headers, json={
+        "entity_type": "gift", "entity_id": gift_id, "content": "Buyer comment",
+    })
+    assert comment.status_code == 201, comment.text
+    assert await invalid_writes(auth_headers) == errors_before
+
+    paths = [gift_path, list_path, comment_path, f"/gifting/occurrences/{event.id}/closet"]
+    buyer_before = {path: await get_json(client, path, buyer_headers) for path in paths}
+    if operation == "edit":
+        edited = await client.patch(f"{BASE}{gift_path}", headers=auth_headers, json={
+            "name": "Corrected wish", "url": "https://example.test/wish", "notes": "My revised notes",
+        })
+        assert edited.status_code == 200, edited.text
+        view = edited.json()
+        assert view == await get_json(client, gift_path, auth_headers)
+        assert (view["name"], view["url"], view["notes"]) == (
+            "Corrected wish", "https://example.test/wish", "My revised notes",
+        )
+        assert view["status"] == view["list_items"][0]["status"] == "idea"
+        assert view["purchase_date"] is view["sale_price"] is view["purchaser_id"] is None
+        assert view["holiday_placement_ids"] == []
+    elif operation == "status":
+        result = await client.put(f"{BASE}{item_path}/status", headers=auth_headers, json={
+            "status": "selected",
+        })
+        assert result.status_code == 200, result.text
+        [listed] = await get_json(client, list_path, auth_headers)
+        assert result.json() == {field: listed[field] for field in result.json()}
+        assert result.json()["status"] == "selected"
+        assert result.json()["assigned_to"] is None
+        assert result.json()["notes"] == "My list notes"
+        assert (await get_json(client, gift_path, auth_headers))["list_items"][0]["status"] == "selected"
+    else:
+        removed = await client.delete(f"{BASE}{gift_path}", headers=auth_headers)
+        assert (removed.status_code, removed.content) == (204, b"")
+        assert (await client.get(f"{BASE}{gift_path}", headers=auth_headers)).status_code == 404
+        assert (await client.delete(f"{BASE}{gift_path}", headers=auth_headers)).status_code == 404
+        assert await get_json(client, list_path, auth_headers) == []
+
+    assert buyer_before == {path: await get_json(client, path, buyer_headers) for path in paths}
+    with monkeypatch.context() as mutation:
+        without_gift_predicate(mutation)
+        if operation == "edit":
+            receipt = await client.patch(f"{BASE}{gift_path}", headers=auth_headers, json={})
+            assert receipt.json()["notes"] == "Buyer notes"
+            assert receipt.json()["purchaser_id"] == buyer_person.id
+        elif operation == "status":
+            receipt = await client.put(f"{BASE}{item_path}/status", headers=auth_headers, json={
+                "status": "selected",
+            })
+            assert receipt.json()["assigned_to"] == buyer.id
+        else:
+            assert (await client.delete(f"{BASE}{gift_path}", headers=auth_headers)).status_code == 204
+            assert (await client.get(f"{BASE}{gift_path}", headers=buyer_headers)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_editing_wish_image_cannot_authorize_a_buyer_upload(
+    client, async_session, auth_service, auth_headers, test_person, test_user, monkeypatch, tmp_path,
+):
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    _, _, buyer_headers = await bind_wish_household(
+        async_session, auth_service, test_user, test_person,
+    )
+    created = await client.post(f"{BASE}/gifts", headers=auth_headers, json={
+        "name": "Wish with a photo", "person_ids": [test_person.id],
+    })
+    assert created.status_code == 201, created.text
+    path = f"{BASE}/gifts/{created.json()['id']}"
+    uploaded = await client.post(f"{BASE}/upload/image", headers=buyer_headers, files={
+        "file": ("buyer.png", b"hidden buyer photo", "image/png"),
+    })
+    assert uploaded.status_code == 200, uploaded.text
+    buyer_image = uploaded.json()["image_url"]
+    for image in ("/uploads/missing.png", buyer_image):
+        rejected = await client.patch(path, headers=auth_headers, json={"image_url": image})
+        assert rejected.status_code == 400, rejected.text
+        assert rejected.json()["error"]["message"] == "Choose an image uploaded by your account"
+
+    attached = await client.patch(path, headers=buyer_headers, json={"image_url": buyer_image})
+    assert attached.status_code == 200, attached.text
+    rejected = await client.patch(path, headers=auth_headers, json={"image_url": buyer_image})
+    assert rejected.status_code == 400, rejected.text
+    assert rejected.json()["error"]["message"] == "Choose an image uploaded by your account"
+    assert (await client.get(buyer_image, headers=auth_headers)).status_code == 404
+
+    uploaded = await client.post(f"{BASE}/upload/image", headers=auth_headers, files={
+        "file": ("creator.png", b"creator photo", "image/png"),
+    })
+    assert uploaded.status_code == 200, uploaded.text
+    creator_image = uploaded.json()["image_url"]
+    edited = await client.patch(path, headers=auth_headers, json={"image_url": creator_image})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["image_url"] == creator_image
+    assert (await client.get(creator_image, headers=auth_headers)).content == b"creator photo"
+    assert (await client.get(path, headers=buyer_headers)).json()["image_url"] == buyer_image
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("linked", [True, False])
+async def test_adding_plain_gift_to_own_wishlist_keeps_the_creator_view(
+    client, async_session, auth_service, auth_headers, test_person, test_user, test_list,
+    monkeypatch, linked,
+):
+    buyer, _, buyer_headers = await bind_wish_household(
+        async_session, auth_service, test_user, test_person, linked=linked,
+    )
+    person_id = test_person.id
+    created = await client.post(f"{BASE}/gifts", headers=auth_headers, json={
+        "name": "Plain gift", "notes": "Creator note",
+    })
+    assert created.status_code == 201, created.text
+    gift_id = created.json()["id"]
+    gift_path = f"/gifts/{gift_id}"
+    list_path = f"/lists/{test_list.id}/items"
+    changed = await client.patch(f"{BASE}{gift_path}", headers=buyer_headers, json={
+        "notes": "Buyer note", "status": "purchased", "sale_price": 17,
+    })
+    assert changed.status_code == 200, changed.text
+    if not linked:
+        hidden_entry = await client.post(f"{BASE}{list_path}", headers=buyer_headers, json={
+            "gift_id": gift_id, "status": "purchased", "assigned_to": buyer.id, "notes": "Buyer item",
+        })
+        assert hidden_entry.status_code == 201, hidden_entry.text
+        assert (await client.get(f"{BASE}{gift_path}", headers=auth_headers)).status_code == 404
+
+    added = await client.post(f"{BASE}{list_path}", headers=auth_headers, json={
+        "gift_id": gift_id, "notes": "Creator list note", "assigned_to": buyer.id,
+    })
+    assert added.status_code == 201, added.text
+    [listed] = await get_json(client, list_path, auth_headers)
+    assert added.json() == {field: listed[field] for field in added.json()}
+    assert listed["assigned_to"] is None
+    assert listed["notes"] == "Creator list note"
+    view = await get_json(client, gift_path, auth_headers)
+    assert view["name"] == "Plain gift"
+    assert view["notes"] == "Creator note"
+    assert view["status"] == "idea"
+    assert view["sale_price"] is None
+    assert view["list_items"][0]["id"] == added.json()["id"]
+    duplicate = await client.post(f"{BASE}{list_path}", headers=auth_headers, json={"gift_id": gift_id})
+    assert duplicate.status_code == 400, duplicate.text
+    assert duplicate.json()["error"]["message"] == "This gift is already in the list"
+    if not linked:
+        entries = await get_json(client, list_path, buyer_headers)
+        original = hidden_entry.json()
+        buyer_row = next(entry for entry in entries if entry["id"] == original["id"])
+        assert original == {field: buyer_row[field] for field in original}
+        assert buyer_row["id"] != listed["id"]
+    surprise = await client.post(f"{BASE}/gifts", headers=buyer_headers, json={
+        "name": "Separate surprise", "person_ids": [person_id],
+    })
+    assert surprise.status_code == 201, surprise.text
+    other_gift = {"gift_id": surprise.json()["id"]}
+    blocked = await client.post(f"{BASE}{list_path}", headers=auth_headers, json=other_gift)
+    assert blocked.status_code == 404, blocked.text
+    with monkeypatch.context() as mutation:
+        without_gift_predicate(mutation)
+        assert (await get_json(client, gift_path, auth_headers))["notes"] == "Buyer note"
+        allowed = await client.post(f"{BASE}{list_path}", headers=auth_headers, json=other_gift)
+        assert allowed.status_code == 201, allowed.text
 
 
 @pytest.mark.asyncio

@@ -80,11 +80,12 @@ def visible_gift_predicate(
         provenance = or_(
             is_creator, has_purchase_record(gift, user_id), is_verified_purchaser(gift, user_id),
         ).is_(True)
-        is_own_recipient = people.c.id.in_(account_person_ids(user_id, person_id))
+        account_people = account_person_ids(user_id, person_id)
+        is_own_recipient = people.c.id.in_(account_people)
         if person_id is None:
-            is_own_recipient |= is_creator & (
+            is_own_recipient |= ~exists(account_people) | (is_creator & (
                 people.c.id == gift.creator_wish["person_id"].as_integer()
-            )
+            ))
         protects_person = is_own_recipient | (protects_person & ~provenance)
     return ~exists(
         select(1)
@@ -137,7 +138,16 @@ def viewer_gift_predicate(user_id: int, person_id: int | None, gift=Gift):
 def creator_wish_visible(user_id: int, person_id: int | None, gift=Gift):
     recipient = gift.creator_wish["person_id"].as_integer()
     same_viewer = recipient.is_not(None) if person_id is None else recipient == person_id
-    return (gift.creator_user_id == user_id) & same_viewer
+    return (
+        (gift.creator_user_id == user_id) & same_viewer
+        & gift.creator_wish["deleted"].as_boolean().is_not(True)
+    )
+
+
+def masked_wish_predicate(user_id: int, person_id: int | None, gift=Gift):
+    return creator_wish_visible(user_id, person_id, gift) & ~viewer_gift_predicate(
+        user_id, person_id, gift
+    )
 
 
 def with_creator_wishes(read):
@@ -174,8 +184,7 @@ async def masked_wish_ids(session: AsyncSession, gift_ids: Collection[int]) -> s
     return set(await session.scalars(
         select(Gift.id).where(
             Gift.id.in_(gift_ids),
-            creator_wish_visible(user_id, person_id),
-            ~viewer_gift_predicate(user_id, person_id),
+            masked_wish_predicate(user_id, person_id),
         ).execution_options(gift_write_receipt=True)
     ))
 

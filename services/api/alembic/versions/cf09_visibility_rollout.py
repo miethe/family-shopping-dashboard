@@ -24,7 +24,15 @@ def upgrade() -> None:
         batch.add_column(sa.Column(
             "legacy_reveal_candidate", sa.Boolean(), nullable=False, server_default=sa.false()
         ))
-    op.add_column("list_items", sa.Column("creator_wish", sa.JSON()))
+    with op.batch_alter_table("list_items") as batch:
+        batch.add_column(sa.Column("creator_wish", sa.JSON()))
+        batch.add_column(sa.Column(
+            "is_creator_wish", sa.Boolean(), nullable=False, server_default=sa.false()
+        ))
+        batch.drop_constraint("uq_list_items_gift_list", type_="unique")
+        batch.create_unique_constraint(
+            "uq_list_items_gift_list_kind", ["gift_id", "list_id", "is_creator_wish"]
+        )
     for table, usage in (
         ("brands", "SELECT 1 FROM gifts WHERE gifts.brand_id = brands.id"),
         ("stores", "SELECT 1 FROM gift_stores WHERE gift_stores.store_id = stores.id"),
@@ -92,7 +100,19 @@ def downgrade() -> None:
     op.drop_table("gift_recipient_holds")
     op.drop_table("gift_purchase_accounts")
     op.drop_column("lists", "generated_for_gift")
-    op.drop_column("list_items", "creator_wish")
+    # The previous schema has one slot. Keep the shared entry when both slots exist.
+    op.execute("""
+        DELETE FROM list_items WHERE is_creator_wish = true AND EXISTS (
+            SELECT 1 FROM list_items AS shared
+            WHERE shared.is_creator_wish = false AND shared.gift_id = list_items.gift_id
+                  AND shared.list_id = list_items.list_id
+        )
+    """)
+    with op.batch_alter_table("list_items") as batch:
+        batch.drop_constraint("uq_list_items_gift_list_kind", type_="unique")
+        batch.create_unique_constraint("uq_list_items_gift_list", ["gift_id", "list_id"])
+        batch.drop_column("creator_wish")
+        batch.drop_column("is_creator_wish")
     for table, fields in (
         ("stores", ("creator_user_id",)),
         ("brands", ("creator_user_id",)),

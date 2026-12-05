@@ -4,7 +4,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import JSON, ForeignKey, Index, Integer, Numeric, Text, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, Index, Integer, Numeric, Text, UniqueConstraint, false
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,7 +33,7 @@ class ListItem(BaseModel):
     status (idea → selected → purchased → received) and optional assignment to
     a family member who will purchase it.
 
-    Key Constraint: A gift can only appear once per list (composite unique constraint).
+    Each list can hold a shared entry and a separate creator wish for the same gift.
 
     Attributes:
         id: Primary key (inherited from BaseModel)
@@ -66,6 +66,7 @@ class ListItem(BaseModel):
     )
 
     creator_wish: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    is_creator_wish: Mapped[bool] = mapped_column(server_default=false())
 
     # Status and metadata
     status: Mapped[ListItemStatus] = mapped_column(
@@ -122,8 +123,7 @@ class ListItem(BaseModel):
 
     # Table constraints and indexes
     __table_args__ = (
-        # Composite unique constraint: gift can only be in a list once
-        UniqueConstraint("gift_id", "list_id", name="uq_list_items_gift_list"),
+        UniqueConstraint("gift_id", "list_id", "is_creator_wish", name="uq_list_items_gift_list_kind"),
         # Indexes for common queries
         Index("ix_list_items_gift_id", "gift_id"),
         Index("ix_list_items_list_id", "list_id"),

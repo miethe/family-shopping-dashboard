@@ -157,6 +157,11 @@ def test_visibility_rollout_backfills_only_delivered_pairs_and_keeps_existing_re
                 "SELECT id FROM gifts WHERE legacy_reveal_candidate"
             )).scalars().all() == [2]
             assert set(connection.execute(text("SELECT id, shared FROM brands"))) == {(1, 0), (2, 1)}
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO list_items (list_id, gift_id, status, is_creator_wish) "
+                "VALUES (1, 2, 'idea', true), (1, 4, 'idea', true)"
+            )
         command.downgrade(config, "cf08_verified_viewers")
         with engine.connect() as connection:
             assert set(connection.execute(text("SELECT * FROM gift_reveals"))) == {(2, 1), (4, 1)}
@@ -164,6 +169,11 @@ def test_visibility_rollout_backfills_only_delivered_pairs_and_keeps_existing_re
             assert {"creator_user_id", "creator_wish", "legacy_reveal_candidate"}.isdisjoint(
                 c["name"] for c in inspect(connection).get_columns("gifts")
             )
-            assert "creator_wish" not in {c["name"] for c in inspect(connection).get_columns("list_items")}
+            assert {"creator_wish", "is_creator_wish"}.isdisjoint(
+                c["name"] for c in inspect(connection).get_columns("list_items")
+            )
+            assert set(connection.execute(text("SELECT gift_id, status FROM list_items"))) == {
+                (2, "received"), (4, "idea"),
+            }
     finally:
         engine.dispose()

@@ -11,13 +11,15 @@ Verify the account that represents each person, including the owner's own
 account. Review each retained legacy claim before approving it. Remove an
 incorrect claim and select the correct account.
 
-Before approval, a signed-in account can see its own recorded creations and
-purchases for other recipients, unassigned gifts, and gifts already disclosed to
-all their recipients. An account with a matching recipient claim sees only its
-own wish fields until the gift is disclosed. An unverified account is treated
-as a potential recipient for every person. Recipient-linked gifts without trusted account provenance or
-a matching disclosure can be absent from search, the closet, totals, and
+An account with no person link is treated as a potential recipient for everyone.
+It can see unassigned gifts, gifts already disclosed to all their recipients,
+and its own recorded wish fields. An account with a retained claim can also
+see its own recorded creations and purchases for other recipients. Its own
+recipient gifts show only its recorded wish fields until disclosure.
+Recipient-linked gifts can be absent from search, the closet, totals, and
 related media. Older gifts may lack creator or buyer account provenance.
+Removing a concealed wish removes it from its creator's view and preserves
+the shared gift record.
 Verify links in the same maintenance window. The owner can then use the
 read-only preview to check the recipient's closet, totals, lists and notes
 with that recipient's permissions.

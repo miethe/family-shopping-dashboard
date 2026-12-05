@@ -28,6 +28,11 @@ async def record_upload(session: AsyncSession, filename: str, user_id: int) -> N
     await session.commit()
 
 
+async def owns_upload(session: AsyncSession, filename: str, user_id: int) -> bool:
+    owner_id = await session.scalar(select(MediaUpload.user_id).where(MediaUpload.key == filename))
+    return owner_id == user_id
+
+
 async def can_read_upload(session: AsyncSession, filename: str, user_id: int) -> bool:
     # Adding a second reference cannot make the bytes of a hidden gift readable.
     gift = aliased(Gift)
@@ -46,8 +51,7 @@ async def can_read_upload(session: AsyncSession, filename: str, user_id: int) ->
     if known_wish_image:
         return True
 
-    upload_owner = await session.scalar(select(MediaUpload.user_id).where(MediaUpload.key == filename))
-    if upload_owner == user_id:
+    if await owns_upload(session, filename, user_id):
         return True
 
     # Gift references inherit the request's visibility criteria and are checked alongside

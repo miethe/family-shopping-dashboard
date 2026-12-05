@@ -95,14 +95,6 @@ async def update_item_status(
     """
     service = ListItemService(db)
 
-    # Get current item to verify existence
-    item = await service.get(item_id)
-    if item is None:
-        raise NotFoundError(
-            code="LIST_ITEM_NOT_FOUND",
-            message=f"List item with ID {item_id} not found",
-        )
-
     # Convert string status to enum
     try:
         status_enum = ListItemStatus(data.status)
@@ -116,7 +108,6 @@ async def update_item_status(
     try:
         updated = await service.update_status(item_id, status_enum, user_id=current_user_id)
         if updated is None:
-            # Should not happen since we checked existence, but handle gracefully
             raise NotFoundError(
                 code="LIST_ITEM_NOT_FOUND",
                 message=f"List item with ID {item_id} not found",

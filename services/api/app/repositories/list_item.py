@@ -12,7 +12,11 @@ from app.models.list import List, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
 from app.models.user import User
 from app.repositories.base import BaseRepository
-from app.repositories.gift_visibility import gift_is_visible, record_purchase_account
+from app.repositories.gift_visibility import (
+    gift_is_visible,
+    masked_wish_predicate,
+    record_purchase_account,
+)
 from app.repositories.person_binding import PersonBindingRepository
 
 
@@ -282,6 +286,31 @@ class ListItemRepository(BaseRepository[ListItem]):
 
     async def record_purchase(self, gift_id: int, user_id: int) -> None:
         await record_purchase_account(self.session, gift_id, user_id)
+
+    async def lock_visible_gift(self, gift_id: int) -> bool:
+        return await self.session.scalar(
+            select(Gift.id).where(Gift.id == gift_id).with_for_update()
+        ) is not None
+
+    async def has_visible_entry(self, gift_id: int, list_id: int) -> bool:
+        return await self.session.scalar(
+            select(ListItem.id).where(ListItem.gift_id == gift_id, ListItem.list_id == list_id)
+            .limit(1)
+        ) is not None
+
+    async def lock_masked_wish_item(self, item_id: int) -> ListItem | None:
+        user_id = self.session.info.get("gift_viewer_id")
+        if user_id is None:
+            return None
+        person_id = self.session.info.get("gift_viewer_person_id")
+        return await self.session.scalar(
+            select(ListItem).join(Gift).where(
+                ListItem.id == item_id,
+                ListItem.creator_wish["user_id"].as_integer() == user_id,
+                masked_wish_predicate(user_id, person_id),
+            ).with_for_update(of=ListItem)
+            .execution_options(gift_write_receipt=True, populate_existing=True)
+        )
 
     async def update_status(
         self, list_item_id: int, status: ListItemStatus
