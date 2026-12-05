@@ -9,7 +9,7 @@ final class GiftSheetUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1 of 5"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Wren Hartwell"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Sam Hartwell"].exists)
-        capture("build2-step1")
+        capture("step1-no-link")
 
         let name = app.textFields["gift-name"]
         name.tap()
@@ -106,7 +106,15 @@ final class GiftSheetUITests: XCTestCase {
         let confirm = app.buttons["Looks right"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Save idea"].isEnabled)
-        capture("U1-link-pulled")
+        let fix = app.buttons["Fix something"]
+        let footer = app.otherElements["gift-footer"]
+        XCTAssertTrue(footer.exists)
+        XCTAssertTrue(fix.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.isHittable)
+        XCTAssertTrue(fix.isHittable)
+        XCTAssertLessThanOrEqual(confirm.frame.maxY, footer.frame.minY)
+        XCTAssertLessThanOrEqual(fix.frame.maxY, footer.frame.minY)
+        capture("U1-after")
         confirm.tap()
         XCTAssertEqual(app.textFields["gift-name"].value as? String, "Rainbow building blocks")
         app.buttons["Next"].tap()
