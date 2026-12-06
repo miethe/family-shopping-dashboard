@@ -117,6 +117,7 @@ export interface RollCallPerson {
   person_name: string;
   photo_url: string | null;
   is_child: boolean;
+  linked?: boolean;
   group: string | null;
   bought: number;
   ideas: number;
@@ -133,9 +134,9 @@ export interface RollCallData {
   name: string;
   date: string;
   closed: boolean;
-  roster: "planned" | "suggested";
+  roster?: "planned" | "suggested";
   people: RollCallPerson[];
-  suggested_people: RollCallPerson[];
+  suggested_people?: RollCallPerson[];
   ideas: UnmatchedIdea[];
 }
 export interface MatchReceipt {

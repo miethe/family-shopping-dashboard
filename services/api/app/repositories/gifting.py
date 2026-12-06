@@ -77,6 +77,8 @@ class GiftingRepository:
                 select(
                     RecipientEnvelope, Person, self.own_person(user_id),
                 ).join(Person, Person.id == RecipientEnvelope.person_id)
+                # Envelope creation can come from a gift this viewer cannot see.
+                .order_by(Person.id)
             )
         ).all()
 
@@ -242,17 +244,23 @@ class GiftingRepository:
             self.session.add(row)
         return row
 
+    async def start_planning(self, occurrence_id, person_id):
+        row = await self.ensure_envelope(occurrence_id, person_id)
+        if not row.planned and row.money_allowance is None and row.count_allowance is None:
+            row.planned = True
+            row.count_allowance = 1
+        return row
+
     async def allowance(self, occurrence_id, person_id, data):
         occurrence = await self.lock_occurrence(occurrence_id)
         if data.start_planning and occurrence.closed:
             raise AppException("CONFLICT", "Reopen the event to add recipients", 409)
         await self.require(Person, person_id)
-        row = await self.ensure_envelope(occurrence_id, person_id)
-        row.planned = True
         if data.start_planning:
-            if row.count_allowance is None and row.money_allowance is None:
-                row.count_allowance = 1
+            row = await self.start_planning(occurrence_id, person_id)
         else:
+            row = await self.ensure_envelope(occurrence_id, person_id)
+            row.planned = True
             row.money_allowance = data.money_allowance
             row.count_allowance = data.count_allowance
         return await self.save(row)

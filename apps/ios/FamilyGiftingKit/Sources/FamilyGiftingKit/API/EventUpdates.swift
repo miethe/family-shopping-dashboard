@@ -134,6 +134,7 @@ public struct RollCallPerson: Decodable, Identifiable, Sendable {
     public let personId: Int
     public let personName: String
     public let photoUrl: String?
+    public let linked: Bool?
     public let bought: Int
     public let ideas: Int
     public let remaining: Int

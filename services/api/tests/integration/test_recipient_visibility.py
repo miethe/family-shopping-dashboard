@@ -52,6 +52,78 @@ def without_gift_predicate(mutation):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("joint", [False, True], ids=["own-surprise", "joint-surprise"])
+async def test_plan_everyone_cannot_disclose_an_incidental_envelope(
+    joint, client, async_session, auth_service, auth_headers, test_user, test_person
+):
+    buyer = User(email="fixture-buyer@example.test", password_hash="unused")
+    partner = Person(display_name="Synthetic joint recipient")
+    async_session.add_all([buyer, partner])
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id, verified=True))
+    await async_session.commit()
+    buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
+
+    def normalize(value):
+        if isinstance(value, dict):
+            return {
+                key: normalize(item)
+                for key, item in value.items()
+                if key not in {"id", "occurrence_id", "occasion_id", "created_at", "updated_at"}
+            }
+        if isinstance(value, list):
+            return [normalize(item) for item in value]
+        return value
+
+    async def run(with_surprise):
+        occasion = Occasion(
+            name="Synthetic birthday", type=OccasionType.RECURRING, date=date(2026, 12, 25)
+        )
+        async_session.add(occasion)
+        await async_session.flush()
+        event = Occurrence(occasion_id=occasion.id, date=occasion.date)
+        # The other household member is linked in both runs.
+        async_session.add_all([
+            event, PersonOccasion(occasion_id=occasion.id, person_id=partner.id),
+        ])
+        await async_session.commit()
+        path = f"/gifting/occurrences/{event.id}"
+        if with_surprise:
+            target = partner if joint else test_person
+            capture = await client.post(
+                f"{BASE}/gifting/ideas", headers=buyer_headers,
+                json={"name": TITLE, "person_id": target.id, "occurrence_id": event.id},
+            )
+            assert capture.status_code == 201, capture.text
+            gift_id = capture.json()["id"]
+            if joint:
+                async_session.add(GiftPerson(
+                    gift_id=gift_id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT,
+                ))
+                await async_session.commit()
+            hidden = await client.get(f"{BASE}/gifts/{gift_id}", headers=auth_headers)
+            assert hidden.status_code == 404
+
+        planned = await client.post(f"{BASE}{path}/roll-call/plan-everyone", headers=auth_headers)
+        assert planned.status_code == 200, planned.text
+        return {
+            "plan-everyone": normalize(planned.json()),
+            **{
+                surface: normalize(await get_json(client, path + suffix, auth_headers))
+                for surface, suffix in (
+                    ("occurrence", ""), ("budgets", "/budgets"), ("roll-call", "/roll-call"),
+                )
+            },
+        }
+
+    without_surprise = await run(False)
+    assert {row["person_id"] for row in without_surprise["occurrence"]["envelopes"]} == {
+        test_person.id, partner.id,
+    }
+    assert_same_snapshot(without_surprise, await run(True))
+
+
+@pytest.mark.asyncio
 async def test_paired_household_and_mutation(
     client,
     async_session,
@@ -209,11 +281,9 @@ async def test_paired_household_and_mutation(
         buyer_person.id, second_recipient.id, unplanned_recipient.id,
     }
     assert before[planned_path]["roster"] == "planned"
-    assert {row["person_id"] for row in before[planned_path]["people"]} == {
-        buyer_person.id, second_recipient.id,
-    }
+    assert [row["person_id"] for row in before[planned_path]["people"]] == [second_recipient.id]
     assert [row["person_id"] for row in before[planned_path]["suggested_people"]] == [
-        unplanned_recipient.id,
+        buyer_person.id, unplanned_recipient.id,
     ]
     assert_same_snapshot(before, {path: await get_json(client, path, preview_headers) for path in paths})
     def normalize_error(response):
