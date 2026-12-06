@@ -75,6 +75,11 @@ async def roll_call(identifier: int, svc=Depends(service), user=Depends(get_curr
     return await svc.roll_call(identifier, user)
 
 
+@router.post("/occurrences/{identifier}/roll-call/plan-everyone", response_model=RollCallView)
+async def plan_everyone(identifier: int, svc=Depends(service), user=Depends(get_current_user)):
+    return await svc.plan_everyone(identifier, user)
+
+
 @router.post(
     "/occurrences/{identifier}/roll-call/matches", response_model=MatchReceipt, status_code=201
 )

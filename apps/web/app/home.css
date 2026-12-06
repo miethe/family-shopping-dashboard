@@ -107,3 +107,6 @@
 .home-people-strip button:nth-child(4n+1) .sticker-avatar { background:rgb(var(--pink)); }
 .home-people-strip button:nth-child(4n+2) .sticker-avatar { background:rgb(var(--mint)); }
 .home-people-strip button:nth-child(4n+3) .sticker-avatar { background:rgb(var(--butter)); }
+
+.hero-event-links { position: relative; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.hero-event-links .home-white { padding: 8px 12px; font-size: .85rem; font-weight: 700; }

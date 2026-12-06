@@ -22,14 +22,14 @@ describe("Present Closet", () => {
     const user = userEvent.setup();
     render(<ClosetContents data={data} />);
     const ownShelf = within(screen.getByRole("region", { name: "Peregrine’s shelf" }));
-    expect(ownShelf.getByText("Surprises for you stay hidden.")).toBeVisible();
+    expect(ownShelf.getByText("not counting surprises for you")).toBeVisible();
     expect(ownShelf.queryByText(/\d gifts?|\$\d/)).toBeNull();
     const childShelf = within(screen.getByRole("region", { name: "Bluebird’s shelf" }));
     expect(childShelf.getByText("3 gifts · $54.90")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Photo grid" }));
     await user.selectOptions(screen.getByLabelText("People"), "8");
-    expect(screen.getByText("Surprises for you stay hidden.")).toBeVisible();
+    expect(screen.getByText("not counting surprises for you")).toBeVisible();
     expect(screen.queryByText(/\d gifts?|\$\d/)).toBeNull();
     expect(screen.queryByText(/Paint set|Wooden puzzle/)).toBeNull();
   });
@@ -47,7 +47,7 @@ describe("Present Closet", () => {
     await user.click(screen.getByRole("button", { name: "Wrapped" }));
     expect(screen.getByText("Wooden puzzle")).toBeVisible();
     expect(screen.queryByText(/Paint set|Received book/)).toBeNull();
-    expect(ownShelf.getByText("Surprises for you stay hidden.")).toBeVisible();
+    expect(ownShelf.getByText("not counting surprises for you")).toBeVisible();
   });
 
   it("filters the photo grid and opens the desktop present pane", async () => {

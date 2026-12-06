@@ -14,7 +14,8 @@ import type {
   ClosetGift, GroupPerson, GroupProgress, GroupShape, RecipientGroup,
   RecipientGroupInput, RecipientGroupsData,
 } from "@/lib/api/gifting";
-import { dateLabel, money, QueryState } from "./shared";
+import { money, QueryState } from "./shared";
+import { OccurrenceHeader } from "./OccurrenceHeader";
 import shell from "./roll-call.module.css";
 import styles from "./recipient-groups.module.css";
 
@@ -301,17 +302,10 @@ export function RecipientGroups({ id, view }: { id: number; view: "groups" | "bu
   const add = !data.closed && <Link className={styles.add} href={`${root}/groups/new`}>+ New group</Link>;
   return (
     <div className={`${shell.page} ${styles.page}`}>
-      <header className={shell.heading}>
-        <p className={shell.event}><strong>{data.name}</strong><time dateTime={data.date}>{dateLabel(data.date)}</time></p>
-        <div className={shell.stripe} aria-hidden="true" />
-        <nav className={shell.tabs} aria-label="Event views">
-          <Link href={root}>Plan</Link>
-          <Link href={`${root}/who`}>Who</Link>
-          <Link href={`${root}/closet`}>Closet</Link>
-          <Link href={`${root}/groups`} aria-current={view === "groups" ? "page" : undefined}>Groups</Link>
-        </nav>
+      <OccurrenceHeader id={id} name={data.name} date={data.date} view="groups" />
+      <div className={shell.heading}>
         <h1>{view === "new" ? "New group" : view === "budgets" ? "Budgets" : "Recipient groups"}</h1>
-      </header>
+      </div>
       {view === "new" ? <NewGroup data={data} id={id} /> : <>
         <HolidayBudget data={data} href={view === "groups" ? `${root}/budgets` : undefined} />
         {view === "groups"
