@@ -117,6 +117,7 @@ export interface RollCallPerson {
   person_name: string;
   photo_url: string | null;
   is_child: boolean;
+  group: string | null;
   bought: number;
   ideas: number;
   remaining: number;
@@ -132,6 +133,7 @@ export interface RollCallData {
   name: string;
   date: string;
   closed: boolean;
+  roster: "planned" | "suggested";
   people: RollCallPerson[];
   ideas: UnmatchedIdea[];
 }
@@ -197,6 +199,7 @@ export const giftingApi = {
   createRecipientGroup: (id: number, input: RecipientGroupInput) =>
     apiClient.post<RecipientGroupsData>(`${base}/occurrences/${id}/groups`, input),
   rollCall: (id: number) => apiClient.get<RollCallData>(rollCallPath(id)),
+  planEveryone: (id: number) => apiClient.post<RollCallData>(`${rollCallPath(id)}/plan-everyone`),
   match: (id: number, giftId: number, personId: number) =>
     apiClient.post<MatchReceipt>(`${rollCallPath(id)}/matches`, { gift_id: giftId, person_id: personId }),
   undoMatch: (id: number, receipt: MatchReceipt) =>

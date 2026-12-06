@@ -368,19 +368,23 @@ class GiftingService:
         placements = defaultdict(list)
         for item, _ in await self.repo.placements(user_id, occurrence_id=occurrence.id):
             placements[item.envelope_id].append(item)
+        recipients = await self.repo.closet_recipients(occurrence, user_id, include_candidates=True)
+        # A hidden capture can create an incidental envelope. Only independent
+        # participation or a visible placement may switch off suggestions.
+        planned = {
+            person.id for person, envelope, own, _, money, count, explicit in recipients
+            if not own and (explicit or money is not None or count is not None or placements[envelope])
+        }
+        suggested = not planned and not any(row[3] for row in recipients)
         people = []
-        for person, envelope_id, own, _linked, money, count, planned in await self.repo.closet_recipients(
-            occurrence, user_id
-        ):
-            items = placements[envelope_id]
-            # Match the Closet's participation rule. A hidden capture can leave
-            # an incidental envelope, which alone must never add a row.
-            if own or not (planned or money is not None or count is not None or items):
+        for person, envelope, own, _, _, count, _ in recipients:
+            if own or (not suggested and person.id not in planned):
                 continue
+            items = placements[envelope]
             bought = sum(item.quantity for item in items if item.phase != "considering")
             ideas = sum(item.quantity for item in items if item.phase == "considering")
             target = count if count is not None else 1
-            row = RollCallPerson(
+            people.append((envelope, RollCallPerson(
                 person_id=person.id,
                 person_name=person.display_name,
                 photo_url=person.photo_url,
@@ -389,26 +393,46 @@ class GiftingService:
                 ideas=ideas,
                 remaining=max(0, target - bought),
                 target=target,
-            )
-            people.append((envelope_id, row))
-        return sorted(
-            people,
-            key=lambda pair: (
-                -pair[1].remaining,
-                not pair[1].is_child,
-                pair[1].bought,
-                pair[1].person_name.casefold(),
-                pair[1].person_id,
-            ),
-        )
+            )))
+        people.sort(key=lambda pair: (
+            -pair[1].remaining,
+            not pair[1].is_child,
+            pair[1].bought,
+            pair[1].person_name.casefold(),
+            pair[1].person_id,
+        ))
+        return suggested, people
+
+    async def roll_call_groups(self, identifier, people):
+        configured = await self.repo.occurrence_groups(identifier)
+        overridden = {group.name_key for group, _ in configured}
+        members = defaultdict(dict)
+        for group, person_id in await self.repo.legacy_groups():
+            key = group.name.casefold()
+            if key not in overridden:
+                members[person_id][key] = group.name
+        for group, person_id in configured:
+            members[person_id][group.name_key] = group.name
+        priority = {"kids": 0, "us": 1, "extended family": 2}
+        for person in people:
+            groups = members[person.person_id]
+            if person.is_child and "kids" not in overridden:
+                groups.setdefault("kids", "Kids")
+            if groups:
+                key = min(groups, key=lambda key: (priority.get(key, 3), key))
+                person.group = groups[key]
 
     async def roll_call(self, identifier, user_id):
         occurrence, name = await self.repo.closet_event(identifier)
+        suggested, rows = await self.roll_call_people(occurrence, user_id)
+        people = [row for _, row in rows]
+        await self.roll_call_groups(identifier, people)
         return RollCallView(
             name=name,
             date=occurrence.date,
             closed=occurrence.closed,
-            people=[row for _, row in await self.roll_call_people(occurrence, user_id)],
+            roster="suggested" if suggested else "planned",
+            people=people,
             ideas=[
                 UnmatchedIdea(
                     id=gift.id,
@@ -420,15 +444,33 @@ class GiftingService:
             ],
         )
 
+    async def plan_everyone(self, identifier, user_id):
+        occurrence = await self.repo.lock_occurrence(identifier)
+        if occurrence.closed:
+            raise AppException("CONFLICT", "Reopen the event to add recipients", 409)
+        suggested, people = await self.roll_call_people(occurrence, user_id)
+        if suggested and people:
+            for _, person in people:
+                envelope = await self.repo.ensure_envelope(identifier, person.person_id)
+                envelope.planned = True
+                envelope.count_allowance = 1
+            await self.session.commit()
+        return await self.roll_call(identifier, user_id)
+
     async def match_idea(self, identifier, data, user_id):
-        occurrence, _ = await self.repo.closet_event(identifier)
+        occurrence = await self.repo.lock_occurrence(identifier)
         if occurrence.closed:
             raise AppException("CONFLICT", "Reopen the event to match ideas", 409)
         gift = await self.repo.lock_gift(data.gift_id)
         if not await self.repo.unmatched_ideas(user_id, gift_id=gift.id):
             raise NotFoundError(message="Unmatched idea not found")
-        for envelope, row in await self.roll_call_people(occurrence, user_id):
+        _, people = await self.roll_call_people(occurrence, user_id)
+        for envelope, row in people:
             if row.person_id == data.person_id and row.remaining > 0:
+                if envelope is None:
+                    new_envelope = await self.repo.ensure_envelope(identifier, row.person_id)
+                    await self.session.flush()
+                    envelope = new_envelope.id
                 item = await self.repo.save_placement(
                     envelope, PlacementCreate(gift_id=gift.id), gift
                 )
@@ -441,7 +483,8 @@ class GiftingService:
         occurrence, _ = await self.repo.closet_event(identifier)
         if occurrence.closed:
             raise AppException("CONFLICT", "Reopen the event to undo a match", 409)
-        recipients = {envelope for envelope, _ in await self.roll_call_people(occurrence, user_id)}
+        _, people = await self.roll_call_people(occurrence, user_id)
+        recipients = {envelope for envelope, _ in people}
         for item, gift in await self.repo.placements(user_id, occurrence_id=identifier):
             if (
                 item.id == placement_id

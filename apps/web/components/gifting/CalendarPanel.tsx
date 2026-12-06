@@ -17,7 +17,7 @@ const season = (date: string) => {
 function AgendaRow({ occurrence: o }: { occurrence: Occurrence }) {
   const date = new Date(`${o.date}T12:00:00`);
   const gifts = Object.values(o.phases).reduce((sum, count) => sum + count, 0);
-  return <Link href={`/events/${o.id}`} className={styles.agendaRow}>
+  return <Link href={`/events/${o.id}/who`} className={styles.agendaRow}>
     <time dateTime={o.date} className={styles.agendaDate}>
       <span>{date.toLocaleDateString("en-US", { month: "short" })}</span>
       <strong>{date.getDate()}</strong><span>{date.getFullYear()}</span>
