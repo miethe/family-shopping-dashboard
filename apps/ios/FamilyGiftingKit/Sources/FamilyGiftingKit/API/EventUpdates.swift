@@ -60,12 +60,9 @@ public struct EventPlan: Decodable, Identifiable, Sendable {
 
     public func peopleToPlanFor(_ candidates: [GroupCandidate], rollCall: GiftRollCall) -> [GroupCandidate] {
         guard !closed else { return [] }
-        let rollCallIDs = Set(rollCall.people.map(\.id))
-        if rollCall.roster == "suggested" {
-            return candidates.filter { rollCallIDs.contains($0.id) }
-        }
+        let planned = Set(rollCall.people.map(\.id))
         let own = Set(envelopes.filter { $0.isOwn == true }.map(\.personId))
-        return candidates.filter { !rollCallIDs.contains($0.id) && !own.contains($0.id) }
+        return candidates.filter { !planned.contains($0.id) && !own.contains($0.id) }
     }
 }
 
@@ -156,6 +153,7 @@ public struct GiftRollCall: Decodable, Sendable {
     public let closed: Bool
     public let roster: String?
     public let people: [RollCallPerson]
+    public let suggestedPeople: [RollCallPerson]?
     public let ideas: [UnmatchedIdea]
 }
 

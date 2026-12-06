@@ -5,11 +5,11 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { GiftImage } from "@/components/common/GiftImage";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { StickerAvatar } from "@/components/ui/sticker-avatar";
 import { giftingApi } from "@/lib/api/gifting";
 import type { ClosetData, ClosetGift, ClosetShelf, ClosetState } from "@/lib/api/gifting";
 import { money, QueryState, StoreLink } from "./shared";
 import { OccurrenceHeader } from "./OccurrenceHeader";
+import { RecipientAvatar } from "./RecipientAvatar";
 import { firstName, recipientColor } from "./recipients";
 import styles from "./closet.module.css";
 
@@ -62,7 +62,7 @@ function StateStrip({ state }: { state: ClosetState }) {
 
 function PersonTag({ person }: { person: ClosetShelf }) {
   return <div className={styles.personTag} style={recipientColor(person.person_id)}>
-    <StickerAvatar name={person.person_name} photo={person.photo_url ?? undefined} />
+    <RecipientAvatar person={person} />
     <span>{firstName(person.person_name)}</span>
   </div>;
 }
@@ -88,7 +88,7 @@ function GiftShelf({ person, selectedId, onSelect }: {
   return <section className={styles.shelf} style={recipientColor(person.person_id)} aria-label={`${person.person_name}’s shelf`}>
     <div className={styles.shelfHeader}>
       <div className={styles.shelfPerson}>
-        <StickerAvatar name={person.person_name} photo={person.photo_url ?? undefined} />
+        <RecipientAvatar person={person} />
         <h2>{firstName(person.person_name)}</h2>
       </div>
       <p>{person.is_own ? ownNote : totals(person.gifts)}</p>

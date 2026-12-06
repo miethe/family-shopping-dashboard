@@ -135,6 +135,7 @@ export interface RollCallData {
   closed: boolean;
   roster: "planned" | "suggested";
   people: RollCallPerson[];
+  suggested_people: RollCallPerson[];
   ideas: UnmatchedIdea[];
 }
 export interface MatchReceipt {
@@ -214,7 +215,7 @@ export const giftingApi = {
   allowance: (
     id: number,
     person: number,
-    data: { money_allowance: string | null; count_allowance: number | null },
+    data: { money_allowance: string | null; count_allowance: number | null } | { start_planning: true },
   ) =>
     apiClient.put<Occurrence>(
       `${base}/occurrences/${id}/people/${person}`,
