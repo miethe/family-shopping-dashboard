@@ -178,6 +178,7 @@ class RollCallView(BaseSchema):
     closed: bool
     roster: Literal["planned", "suggested"]
     people: list[RollCallPerson]
+    suggested_people: list[RollCallPerson]
     ideas: list[UnmatchedIdea]
 
 

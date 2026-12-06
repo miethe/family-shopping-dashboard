@@ -9,14 +9,17 @@ export function OccurrenceHeader({ id, name, date, view }: {
   date: string;
   view: "who" | "closet" | "groups";
 }) {
-  const sleeps = differenceInCalendarDays(parseISO(date), new Date());
+  const eventDate = parseISO(date);
+  const sleeps = differenceInCalendarDays(eventDate, new Date());
   const label = dateLabel(date);
+  const countdown = `${sleeps} ${sleeps === 1 ? "sleep" : "sleeps"} to go`;
+  const spokenDate = eventDate.toLocaleDateString("en-US", { month: "long", day: "numeric" });
 
   return <header className={styles.header}>
     <div className={styles.event}>
       <strong>{name}</strong>
-      <time dateTime={date} title={label} data-upcoming={sleeps > 0}>
-        {sleeps > 0 ? `${sleeps} ${sleeps === 1 ? "sleep" : "sleeps"} to go` : label}
+      <time dateTime={date} title={label} aria-label={sleeps > 0 ? `${countdown}, ${spokenDate}` : label} data-upcoming={sleeps > 0}>
+        {sleeps > 0 ? countdown : label}
       </time>
     </div>
     <div className={styles.stripe} aria-hidden="true" />

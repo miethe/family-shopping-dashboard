@@ -4,10 +4,11 @@ export function coverage({ bought, ideas, target }: Pick<RollCallPerson, "bought
   const filled = Math.min(bought, target);
   const remaining = target - filled;
   const chosen = Math.min(remaining, ideas);
-  const dots = Array.from({ length: target }, (_, index) =>
+  const visibleDots = Math.min(target, 8);
+  const dots = Array.from({ length: visibleDots }, (_, index) =>
     index < filled ? "bought" : index < filled + chosen ? "idea" : "needed");
   const label = remaining === 0 ? "Done" : bought || ideas ? `${remaining} to go` : "Nothing yet";
-  return { dots, label, remaining };
+  return { dots, overflow: target - visibleDots, label, remaining };
 }
 
 export function distinctIdeas(ideas: UnmatchedIdea[]) {
