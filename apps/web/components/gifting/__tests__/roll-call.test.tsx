@@ -105,6 +105,16 @@ describe("Who needs gifts", () => {
     expect(screen.getByText("10 to go")).toBeVisible();
   });
 
+  it("renders planned rows and allows matching with an older API payload", async () => {
+    const { name, date, closed, people, ideas } = rollCall;
+    vi.mocked(giftingApi.rollCall).mockResolvedValue({ name, date, closed, people, ideas });
+    mount();
+    expect(await screen.findByRole("region", { name: "Who still needs something" })).toBeVisible();
+    expect(screen.getByText("Bluebird")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Match Patchwork kit" })).toBeEnabled();
+    expect(screen.queryByRole("list", { name: "Not planned yet" })).toBeNull();
+  });
+
   it("keeps unplanned rows assignable after the planned groups", async () => {
     const user = userEvent.setup();
     const finch = rollCall.people[1];

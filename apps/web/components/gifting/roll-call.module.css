@@ -52,6 +52,7 @@
 .pips i, .legend i { width: 11px; height: 11px; border-radius: 50%; border: 1px solid rgb(var(--muted)); }
 .group[data-unplanned="true"] .pips i { opacity: .5; }
 .pips small { white-space: nowrap; font-size: .7rem; }
+.pips .compactOverflow { display: none; }
 .layout [data-kind="bought"] { background: rgb(var(--accent)); border-color: rgb(var(--accent)); }
 .layout [data-kind="idea"] { border: 2px solid rgb(var(--accent)); }
 .legend { gap: 4px 12px; padding: 8px 12px; color: rgb(var(--muted)); font-size: .72rem; }
@@ -130,6 +131,10 @@
 }
 
 @media (max-width: 399px) {
+  .row { grid-template-columns: minmax(0, 1fr) auto 5.8em; }
+  .pips { flex-wrap: nowrap; }
+  .pips i:nth-of-type(n + 6), .pips .wideOverflow { display: none; }
+  .pips .compactOverflow { display: inline; }
   .trayTitle { display: none; }
   .trayTitleCompact { display: inline; }
   .tray[data-expanded="false"] .ideas li:nth-child(n + 4) { display: none; }

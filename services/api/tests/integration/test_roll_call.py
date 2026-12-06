@@ -362,7 +362,7 @@ async def test_plan_everyone_adds_the_rest_and_own_person_once(
 
 
 @pytest.mark.asyncio
-async def test_linked_people_are_real_roster_rows_without_envelopes(
+async def test_linked_unplanned_people_lead_suggestions_and_can_be_added(
     client, buyer_headers, async_session, test_occasion, target_date
 ):
     own = await async_session.scalar(select(PersonBinding).where(PersonBinding.verified))
@@ -377,11 +377,22 @@ async def test_linked_people_are_real_roster_rows_without_envelopes(
     )
     await async_session.commit()
 
-    rows = await read(client, f"{BASE}/occurrences/{event.id}/roll-call", buyer_headers)
+    path = f"{BASE}/occurrences/{event.id}"
+    rows = await read(client, f"{path}/roll-call", buyer_headers)
+    assert rows["roster"] == "suggested"
+    assert rows["people"] == []
+    assert [(row["person_id"], row["linked"]) for row in rows["suggested_people"]] == [
+        (birthday_person.id, True), (guest.id, False),
+    ]
+    linked = rows["suggested_people"][0]
+    assert (linked["bought"], linked["ideas"], linked["target"]) == (0, 0, 1)
+    assert (await async_session.scalars(select(RecipientEnvelope))).all() == []
+
+    response = await client.put(
+        f"{path}/people/{birthday_person.id}", headers=buyer_headers, json={"start_planning": True},
+    )
+    assert response.status_code == 200, response.text
+    rows = await read(client, f"{path}/roll-call", buyer_headers)
     assert rows["roster"] == "planned"
     assert [row["person_id"] for row in rows["people"]] == [birthday_person.id]
-    assert (rows["people"][0]["bought"], rows["people"][0]["ideas"], rows["people"][0]["target"]) == (
-        0, 0, 1,
-    )
     assert [row["person_id"] for row in rows["suggested_people"]] == [guest.id]
-    assert (await async_session.scalars(select(RecipientEnvelope))).all() == []

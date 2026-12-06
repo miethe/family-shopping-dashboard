@@ -47,9 +47,11 @@ function Pips({ person, dots, overflow }: {
   overflow: number;
 }) {
   const summary = `${person.bought} bought, ${person.ideas} ideas, target ${person.target}`;
+  const compactOverflow = person.target - 5;
   return <span className={styles.pips} role="img" aria-label={summary} title={summary}>
     {dots.map((kind, index) => <i key={index} data-kind={kind} />)}
-    {overflow > 0 && <small aria-hidden="true">+{overflow}</small>}
+    {compactOverflow > 0 && <small className={styles.compactOverflow} aria-hidden="true">+{compactOverflow}</small>}
+    {overflow > 0 && <small className={styles.wideOverflow} aria-hidden="true">+{overflow}</small>}
   </span>;
 }
 
@@ -91,7 +93,7 @@ function RollCall({ id, data }: { id: number; data: RollCallData }) {
   const remaining = data.people.filter(person => person.remaining > 0).length;
   const ideaCount = data.ideas.length;
   const ideaNoun = ideaCount === 1 ? "idea" : "ideas";
-  const suggestions = data.suggested_people;
+  const suggestions = data.suggested_people ?? [];
   const canMatch = !data.closed && (remaining > 0 || suggestions.length > 0);
   const suggested = data.roster === "suggested";
   const sections = groupRows(data.people).map(([name, people]) => ({ name, people, unplanned: false }));

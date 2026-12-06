@@ -158,6 +158,7 @@ class RollCallPerson(BaseSchema):
     person_name: str
     photo_url: str | None
     is_child: bool
+    linked: bool
     group: str | None = None
     bought: int
     ideas: int
