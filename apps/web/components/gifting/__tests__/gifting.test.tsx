@@ -132,7 +132,7 @@ describe("Event gifting screens", () => {
     ).toBeVisible();
     expect(
       screen.getByRole("link", { name: /Winter gathering/ }),
-    ).toHaveAttribute("href", "/events/1");
+    ).toHaveAttribute("href", "/events/1/who");
     await user.click(screen.getByRole("button", { name: "Calendar view" }));
     expect(screen.getByRole("tab", { name: "Upcoming" })).toHaveAttribute("aria-selected", "true");
     await user.click(screen.getByRole("tab", { name: "Upcoming" }));

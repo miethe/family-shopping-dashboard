@@ -19,6 +19,7 @@ from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.gift_reveal import GiftRecipientHold, GiftReveal
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem
+from app.models.occasion import Occasion, OccasionType
 from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
@@ -131,6 +132,15 @@ async def test_paired_household_and_mutation(
     test_person.photo_url = "/uploads/avatar.png"
     await async_session.commit()
 
+    empty_occasion = Occasion(name="Synthetic winter gathering", type=OccasionType.HOLIDAY,
+                             date=date(2026, 12, 26))
+    async_session.add(empty_occasion)
+    await async_session.flush()
+    empty_event = Occurrence(occasion_id=empty_occasion.id, date=empty_occasion.date)
+    async_session.add(empty_event)
+    await async_session.commit()
+    suggested_path = f"/gifting/occurrences/{empty_event.id}/roll-call"
+
     list_id, occasion_id, person_id = test_list.id, test_occasion.id, test_person.id
     paths = [
         "/gifts?limit=1",
@@ -167,6 +177,7 @@ async def test_paired_household_and_mutation(
         f"/gifting/occurrences/{occurrence.id}/groups",
         f"/gifting/occurrences/{occurrence.id}/budgets",
         f"/gifting/occurrences/{occurrence.id}/roll-call",
+        suggested_path,
         "/stores/recents",
         "/brands/recents",
         "/persons",
@@ -190,6 +201,10 @@ async def test_paired_household_and_mutation(
 
     before = await snapshot(recipient_headers)
     buyer_before = await snapshot(buyer_headers)
+    assert before[suggested_path]["roster"] == "suggested"
+    assert {row["person_id"] for row in before[suggested_path]["people"]} == {
+        buyer_person.id, second_recipient.id,
+    }
     assert_same_snapshot(before, {path: await get_json(client, path, preview_headers) for path in paths})
     def normalize_error(response):
         data = response.json()
@@ -247,10 +262,12 @@ async def test_paired_household_and_mutation(
         brand_id=entries["brands"],
     )
     envelope = RecipientEnvelope(id=63, occurrence_id=occurrence.id, person_id=test_person.id)
-    async_session.add_all([surprise, envelope])
+    incidental = RecipientEnvelope(occurrence_id=empty_event.id, person_id=second_recipient.id)
+    async_session.add_all([surprise, envelope, incidental])
     await async_session.flush()
     async_session.add_all(
         [
+            OccurrenceGift(envelope_id=incidental.id, gift_id=47, phase="considering"),
             GiftStore(gift_id=47, store_id=store.id),
             GiftStore(gift_id=47, store_id=entries["stores"]),
             GiftPerson(gift_id=47, person_id=person_id, role=GiftPersonRole.RECIPIENT),
