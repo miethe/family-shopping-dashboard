@@ -180,6 +180,7 @@ final class AppModel {
             clearData()
             offlineUserID = retainedUser
             signedIn = false
+            credential = nil
             web = nil; native = nil; showIdeas = false
             error = apiError.localizedDescription
         } else if let apiError = problem as? APIError, apiError.isUnauthorized {
@@ -486,28 +487,26 @@ final class AppModel {
             await signOut()
             return .blocked
         }
-        guard !webRecoveryUsed else { return .blocked }
-        webRecoveryUsed = true
-
         do {
-            let recovered = try await client.recoverWebSession(presented, at: origin, rejected: issue == .unauthorized)
-            guard isCurrent(), let recovered else { return .blocked }
+            let recovered = try await client.recoverWebSession(
+                presented, at: origin, rejected: issue == .unauthorized, allowReplacement: !webRecoveryUsed
+            )
+            guard isCurrent(), !webRecoveryUsed, let recovered else { return .blocked }
+            webRecoveryUsed = true
             credential = recovered
             return .recovered(recovered)
         } catch {
             guard isCurrent() else { return .blocked }
             if let apiError = error as? APIError {
-                if apiError.isUnauthorized || apiError == .expiredSession {
+                if apiError == .expiredSession {
                     handle(apiError)
                     return .blocked
                 }
                 if case .server(let status, _) = apiError, status == 429 || status >= 500 {
-                    webRecoveryUsed = false
                     return .retry
                 }
             }
             if error is URLError {
-                webRecoveryUsed = false
                 return .retry
             }
             return .blocked

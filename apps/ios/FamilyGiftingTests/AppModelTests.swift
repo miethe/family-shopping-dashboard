@@ -19,6 +19,99 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.people.isEmpty)
     }
 
+    func testDefaultWebExpiryReturnsToNativeSignIn() async throws {
+        try await assertDefaultWebSignIn(after: .expired)
+    }
+
+    func testDefaultWeb401ReturnsToNativeSignInAfterBearerIsRejected() async throws {
+        try await assertDefaultWebSignIn(after: .unauthorized)
+    }
+
+    func testDefaultWebRecoveryAdoptsLaterCredentialOnce() async throws {
+        let store = MemoryTokenStore()
+        let transport = AccessOnlyWebTransport()
+        let client = APIClient(address: .fixture, transport: transport, tokenStore: store)
+        let model = AppModel(arguments: ["app", "--fixture", "sample"], fixtureClient: client)
+        _ = try await client.login(email: "member@example.invalid", password: "fixture-password")
+        await model.start()
+        let original = try XCTUnwrap(model.credential)
+        model.open("/dashboard", title: "Web Planner")
+        let destination = try XCTUnwrap(model.web)
+
+        let successor = try await client.refreshSession()
+        let result = await model.recoverWebSession(.unauthorized, destination: destination, origin: .fixture, presented: original)
+        XCTAssertEqual(result, .recovered(successor))
+        XCTAssertEqual(model.web?.id, destination.id)
+        XCTAssertEqual(model.credential, successor)
+        let repeated = await model.recoverWebSession(.unauthorized, destination: destination, origin: .fixture, presented: original)
+        XCTAssertEqual(repeated, .blocked)
+
+        await transport.setAccountStatus(401)
+        let rejected = await model.recoverWebSession(.unauthorized, destination: destination, origin: .fixture, presented: successor)
+        XCTAssertEqual(rejected, .blocked)
+        XCTAssertFalse(model.signedIn)
+        XCTAssertNil(model.web)
+        let paths = await transport.authPaths
+        XCTAssertEqual(paths, ["/api/v1/auth/login", "/api/v1/auth/me", "/api/v1/auth/refresh", "/api/v1/auth/me"])
+    }
+
+    private func assertDefaultWebSignIn(after issue: WebSessionIssue) async throws {
+        let journal = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: journal) }
+        let transport = AccessOnlyWebTransport()
+        let store = MemoryTokenStore()
+        let client = APIClient(address: .fixture, transport: transport, tokenStore: store)
+        let model = AppModel(arguments: ["app", "--fixture", "signin"], fixtureClient: client, journalFile: journal)
+        await model.start()
+        await model.authenticate(email: "member@example.invalid", password: "fixture-password", register: false)
+        XCTAssertTrue(model.signedIn)
+        let original = try XCTUnwrap(model.credential)
+        let draft = await model.saveIdea(name: "Paper kite", url: "", notes: "", personIds: [])
+        XCTAssertTrue(draft)
+        XCTAssertEqual(model.pendingIdeas.map(\.name), ["Paper kite"])
+        model.open("/chat", title: "Chat")
+        let destination = try XCTUnwrap(model.web)
+        let pathCount = await transport.authPaths.count
+
+        if issue == .expired {
+            var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+            fields["expiresAt"] = Date.distantPast.timeIntervalSinceReferenceDate
+            store.write(try JSONDecoder().decode(SessionCredential.self, from: JSONSerialization.data(withJSONObject: fields)))
+        } else {
+            let unrelated = await model.recoverWebSession(issue, destination: destination, origin: .fixture, presented: original)
+            XCTAssertEqual(unrelated, .blocked)
+            XCTAssertTrue(model.signedIn)
+            XCTAssertEqual(store.read(), original)
+            await transport.setAccountStatus(503)
+            let transient = await model.recoverWebSession(issue, destination: destination, origin: .fixture, presented: original)
+            XCTAssertEqual(transient, .retry)
+            XCTAssertEqual(store.read(), original)
+            await transport.setAccountStatus(401)
+        }
+
+        let result = await model.recoverWebSession(issue, destination: destination, origin: .fixture, presented: original)
+        XCTAssertEqual(result, .blocked)
+        XCTAssertFalse(model.signedIn)
+        XCTAssertNil(model.web)
+        XCTAssertNil(model.credential)
+        XCTAssertEqual(model.error, APIError.expiredSession.localizedDescription)
+        XCTAssertTrue(model.canCaptureOffline)
+        let active = try await client.sessionToken()
+        XCTAssertNil(active)
+        XCTAssertEqual(store.read()?.userID, original.userID)
+        let paths = await transport.authPaths
+        XCTAssertEqual(Array(paths.dropFirst(pathCount)),
+                       issue == .expired ? [] : Array(repeating: "/api/v1/auth/me", count: 3))
+        await model.resume() // Same callback as sheet dismissal.
+        XCTAssertFalse(model.signedIn)
+        XCTAssertNil(model.web)
+
+        await transport.setAccountStatus(200)
+        await model.authenticate(email: "member@example.invalid", password: "fixture-password", register: false)
+        XCTAssertTrue(model.signedIn)
+        XCTAssertEqual(model.pendingIdeas.map(\.name), ["Paper kite"])
+    }
+
     func testWebRecoveryKeepsDestinationAndStopsAfterOneReplacement() async throws {
         let transport = WebRecoveryTransport()
         let store = MemoryTokenStore()
@@ -402,6 +495,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.pendingIdeas.isEmpty)
     }
 
+}
+
+private actor AccessOnlyWebTransport: HTTPTransport {
+    private let fixture = FixtureTransport(scenario: .sample, offlineWrites: true)
+    private var accountStatus = 200
+    private(set) var authPaths: [String] = []
+
+    func setAccountStatus(_ status: Int) { accountStatus = status }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        if let path = request.url?.path, path.hasPrefix("/api/v1/auth/") {
+            authPaths.append(path)
+            if path == "/api/v1/auth/me", accountStatus != 200 {
+                return HTTPResponse(statusCode: accountStatus, body: Data())
+            }
+            if path == "/api/v1/auth/refresh" {
+                let token = #"{"access_token":"successor","token_type":"bearer","expires_in":86400}"#
+                return HTTPResponse(statusCode: 200, body: Data(token.utf8))
+            }
+        }
+        return try await fixture.send(request)
+    }
 }
 
 private actor WebRecoveryTransport: HTTPTransport {
