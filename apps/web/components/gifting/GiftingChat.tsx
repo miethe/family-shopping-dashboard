@@ -89,7 +89,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
   const [turns, setTurns] = useState<{ id: number; message: string; reply: string }[]>([]);
   const [response, setResponse] = useState<ChatReply>();
   const [draft, setDraft] = useState('');
-  const [receipt, setReceipt] = useState<{ result: ChatReceipt; description: string; recovered?: boolean }>();
+  const [lastReceipt, setReceipt] = useState<{ result: ChatReceipt; description: string; recovered?: boolean }>();
   const [gift, setGift] = useState<{ requestId: string; continuation: string }>();
   const [pending, setPending] = useState<'send' | 'confirm' | 'undo'>();
   const [confirmation, setConfirmation] = useState<ChatConfirmation | null>();
@@ -103,6 +103,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
   const store = useMemo(() => chatRecovery(viewer, token), [viewer, token]);
   const secureRecovery = globalThis.isSecureContext !== false && Boolean(globalThis.crypto?.subtle);
   const event = events.find(item => item.id === eventId);
+  const receipt = lastReceipt?.result.occurrence_id === event?.id ? lastReceipt : undefined;
   const followup = response?.followup;
   const preview = response?.preview;
   const choosing = Boolean(followup && followup.kind !== 'target' && followup.options.length);

@@ -167,7 +167,14 @@ describe('signed-in gifting chat', () => {
     }
     if (exit === 'event') {
       await user.selectOptions(screen.getByLabelText('Event'), '43');
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Latest change receipt' })).toBeNull();
+      owner.unmount();
+      mount(43);
+      await waitFor(() => expect(screen.getByLabelText('Message')).toBeEnabled());
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
       await user.selectOptions(screen.getByLabelText('Event'), '42');
+      expect(button('Undo')).toBeEnabled();
     }
     if (exit === 'reload') {
       owner.unmount();

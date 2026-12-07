@@ -366,7 +366,13 @@ class GiftingChatService:
                     return ChatReply(reply="That group has no eligible recipients for this change.")
             else:
                 matches = match_name(people, intent.recipient, lambda person: person["person_name"])
-            if matched_groups or len(matches) > 1:
+            confirm_single = False
+            if len(matches) == 1:
+                candidate = matches[0]
+                confirm_single = name_key(candidate["person_name"]) != recipient_key or (
+                    intent.kind in GIFT_INTENTS and candidate.get("explicit_target") is None
+                )
+            if matched_groups or len(matches) > 1 or confirm_single:
                 return ask(
                     "recipient",
                     "Which recipient do you mean?",

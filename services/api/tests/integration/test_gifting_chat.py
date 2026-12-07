@@ -136,7 +136,18 @@ async def test_chat_reviews_explicit_target_then_purchase_of_same_saved_idea(
         select(OccurrenceGift).where(OccurrenceGift.gift_id == gift.id)
     )
     purchase = f"Bought {gift.name} for {person.display_name} for $18"
-    target = await talk(client, buyer_headers, purchase, occurrence_id=event.id)
+    for name in ("Alder", person.display_name):
+        match = await talk(
+            client,
+            buyer_headers,
+            purchase.replace(person.display_name, name),
+            occurrence_id=event.id,
+        )
+        assert match["preview"] is None and match["followup"]["kind"] == "recipient"
+        assert [option["selection"]["person_id"] for option in match["followup"]["options"]] == [
+            person.id
+        ]
+    target = await choose(client, buyer_headers, match, person_id=person.id)
     assert target["preview"] is None
     assert target["followup"]["kind"] == "target"
 
