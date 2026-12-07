@@ -10,6 +10,7 @@ type NativeDictation = {
 };
 
 function nativeDictation() {
+  if (typeof window.crypto?.randomUUID !== 'function') return;
   return (window as Window & { confettiDictation?: NativeDictation }).confettiDictation;
 }
 

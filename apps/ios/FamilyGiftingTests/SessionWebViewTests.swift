@@ -26,6 +26,17 @@ final class SessionWebViewTests: XCTestCase {
         XCTAssertFalse(request.isPresenting)
     }
 
+    func testNativeDeadlineClosesPendingPresentationWithoutWebEvents() async {
+        let request = makeRequest()
+        let text = await request.present {
+            XCTAssertTrue(request.isPresenting)
+            request.cancelAtExpiry(Date()) { request.finish(nil) }
+        }
+
+        XCTAssertNil(text)
+        XCTAssertFalse(request.isPresenting)
+    }
+
     func testSoftNavigationAndBackCancelOnlyTheirOwnRequests() throws {
         let js = try bridgeContext()
         js.evaluateScript("""
