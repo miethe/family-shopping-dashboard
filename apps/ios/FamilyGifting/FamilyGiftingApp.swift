@@ -93,7 +93,9 @@ struct AppShell: View {
                     ToolbarItem(placement: .topBarLeading) {
                         TogetherBow(size: 30).accessibilityLabel("Family Gifting")
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Chat") { model.open("/chat", title: "Chat") }
+                            .frame(minWidth: 44, minHeight: 44)
                         Button { model.addIdea = true } label: { Label("Add idea", systemImage: "plus") }
                             .frame(minWidth: 44, minHeight: 44)
                     }

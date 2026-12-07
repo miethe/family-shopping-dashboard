@@ -188,6 +188,24 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.web?.path, "/budgets")
     }
 
+    func testChatAndPlannerUseSignedInWebPresentation() async {
+        let model = AppModel(arguments: ["app", "--fixture", "sample"])
+        await model.start()
+        XCTAssertTrue(model.signedIn)
+        XCTAssertNotNil(model.credential)
+
+        for (path, title, selectedTab) in [("/chat", "Chat", 0), ("/dashboard", "Web Planner", 4)] {
+            model.selection = selectedTab
+            model.open(path, title: title)
+            XCTAssertEqual(model.web?.path, path)
+            XCTAssertEqual(model.web?.title, title)
+            XCTAssertNil(model.native)
+            XCTAssertFalse(model.showIdeas)
+            XCTAssertEqual(model.selection, selectedTab)
+            model.web = nil
+        }
+    }
+
     func testSignOutHidesPendingAndNativeSheets() async {
         let model = AppModel(arguments: ["app", "--fixture", "sample", "--offline"])
         await model.start()
