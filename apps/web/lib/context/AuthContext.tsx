@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { getQueryClient } from '@/lib/query-client';
 import { useRouter } from 'next/navigation';
+import { clearChatEvent } from '../auth/chat-event';
 import type { User, AuthState } from '../auth/types';
 import { getToken, storeToken, clearToken, isAccountStorageChange, isViewerStorageChange, setRecipientPreview } from '../auth/storage';
 import { login as apiLogin, register as apiRegister, getCurrentUser } from '../auth/api';
@@ -65,6 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     function reloadForViewerChange(event: StorageEvent) {
       if (event.storageArea === window.localStorage && isViewerStorageChange(event.key)) {
+        clearChatEvent();
         if (isAccountStorageChange(event.key)) setRecipientPreview(null);
         window.location.reload();
       }
