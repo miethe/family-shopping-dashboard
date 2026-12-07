@@ -170,7 +170,7 @@ class BudgetRepository:
             If an entity budget already exists, it will be updated.
             Otherwise, a new EntityBudget record is created.
         """
-        if not await gift_parent_is_visible(self.session, entity_type, entity_id):
+        if not await gift_parent_is_visible(self.session, entity_type, entity_id, attaching=True):
             from app.core.exceptions import NotFoundError
 
             raise NotFoundError()

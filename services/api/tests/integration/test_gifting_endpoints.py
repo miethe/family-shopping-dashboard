@@ -165,6 +165,60 @@ async def test_capture_person_and_unknown_prices(client, buyer_headers, test_per
 
 
 @pytest.mark.asyncio
+async def test_synthetic_intake_purchase_roll_call_and_undo(
+    client, buyer_headers, test_person, test_occasion
+):
+    """Exercise the same signed-in endpoints used by the local intake UI."""
+    event = await occurrence(client, buyer_headers, test_occasion.id, "2026-12-26")
+    payload = {
+        "name": "Synthetic puzzle",
+        "price": "18.00",
+        "person_id": test_person.id,
+        "occurrence_id": event["id"],
+        "kind": "ideas",
+    }
+    captured = await client.post(f"{BASE}/ideas", headers=buyer_headers, json=payload)
+    assert captured.status_code == 201, captured.text
+    gift_id = captured.json()["id"]
+
+    planned = (await client.get(
+        f"{BASE}/occurrences/{event['id']}", headers=buyer_headers
+    )).json()
+    placement = next(
+        gift["placement_id"]
+        for envelope in planned["envelopes"]
+        for gift in envelope["gifts"]
+        if gift["id"] == gift_id
+    )
+    before = (await client.get(
+        f"{BASE}/occurrences/{event['id']}/roll-call", headers=buyer_headers
+    )).json()
+    recipient = next(person for person in before["people"] if person["person_id"] == test_person.id)
+    assert (recipient["bought"], recipient["ideas"]) == (0, 1)
+
+    changed = await client.patch(
+        f"{BASE}/gifts/{placement}", headers=buyer_headers, json={"phase": "bought"}
+    )
+    assert changed.status_code == 200, changed.text
+    after = (await client.get(
+        f"{BASE}/occurrences/{event['id']}/roll-call", headers=buyer_headers
+    )).json()
+    recipient = next(person for person in after["people"] if person["person_id"] == test_person.id)
+    assert (recipient["bought"], recipient["ideas"]) == (1, 0)
+
+    undone = await client.delete(f"/api/v1/gifts/{gift_id}", headers=buyer_headers)
+    assert undone.status_code == 204, undone.text
+    restored = (await client.get(
+        f"{BASE}/occurrences/{event['id']}/roll-call", headers=buyer_headers
+    )).json()
+    assert all(person["person_id"] != test_person.id for person in restored["people"])
+    event_after_undo = (await client.get(
+        f"{BASE}/occurrences/{event['id']}", headers=buyer_headers
+    )).json()
+    assert all(gift["id"] != gift_id for row in event_after_undo["envelopes"] for gift in row["gifts"])
+
+
+@pytest.mark.asyncio
 async def test_private_wishlist_hidden_from_other_user(
     client, buyer_headers, test_list, test_list_item, test_person, async_session
 ):

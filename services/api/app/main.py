@@ -279,6 +279,7 @@ app.include_router(field_options.router, prefix=API_V1_PREFIX)
 app.include_router(person_bindings.router, prefix=API_V1_PREFIX)
 app.include_router(upload.media_router)
 
-from app.api import gifting
+from app.api import gifting, gifting_actions
 
 app.include_router(gifting.router, prefix=API_V1_PREFIX)
+app.include_router(gifting_actions.router, prefix=API_V1_PREFIX)

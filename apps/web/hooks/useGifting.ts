@@ -1,5 +1,5 @@
 "use client";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { giftingApi } from "@/lib/api/gifting";
 
 export function useOccurrences() {
@@ -35,16 +35,18 @@ export function useGiftingIdeas() {
     staleTime: 0,
   });
 }
+export async function invalidateGiftingQueries(queryClient: QueryClient) {
+  await Promise.all(
+    ["gifting", "gifts", "persons", "ideas", "lists", "occasions", "holiday-theme"].map(
+      key => queryClient.invalidateQueries({ queryKey: [key] }),
+    ),
+  );
+}
+
 export function useGiftingMutation<T, R>(fn: (data: T) => Promise<R>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: async () => {
-      await Promise.all(
-        ["gifting", "gifts", "persons", "ideas", "lists", "occasions", "holiday-theme"].map(
-          (key) => queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
-    },
+    onSuccess: () => invalidateGiftingQueries(queryClient),
   });
 }
