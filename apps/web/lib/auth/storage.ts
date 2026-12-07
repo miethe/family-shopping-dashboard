@@ -1,3 +1,5 @@
+import { clearChatEvent } from './chat-event';
+
 const TOKEN_KEY = 'auth_token';
 const TOKEN_EXPIRY_KEY = 'auth_token_expiry';
 const PREVIEW_KEY = 'confetti_recipient_preview';
@@ -12,6 +14,7 @@ export function isViewerStorageChange(key: string | null): boolean {
 }
 
 export function notifyPersonBindingChanged(): void {
+  clearChatEvent();
   localStorage.setItem(PERSON_BINDING_KEY, Date.now().toString());
 }
 
@@ -44,6 +47,7 @@ export function storeToken(token: string, expiresIn: number): void {
   if (typeof window === 'undefined') return;
 
   setRecipientPreview(null);
+  clearChatEvent();
   const expiryTime = Date.now() + expiresIn * 1000;
 
   localStorage.setItem(TOKEN_KEY, token);
@@ -80,6 +84,7 @@ export function clearToken(): void {
   if (typeof window === 'undefined') return;
 
   setRecipientPreview(null);
+  clearChatEvent();
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(TOKEN_EXPIRY_KEY);
 }
