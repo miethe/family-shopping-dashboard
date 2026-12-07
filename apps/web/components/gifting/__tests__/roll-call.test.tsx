@@ -6,6 +6,8 @@ import { giftingApi, type RollCallData } from "@/lib/api/gifting";
 import { coverage } from "../roll-call";
 import { WhoNeedsGifts } from "../WhoNeedsGifts";
 
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: null, token: null, loading: false }) }));
+
 vi.mock("@/lib/api/gifting", () => ({
   giftingApi: { rollCall: vi.fn(), match: vi.fn(), planEveryone: vi.fn(), allowance: vi.fn(), undoMatch: vi.fn() },
 }));

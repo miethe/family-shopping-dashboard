@@ -1,0 +1,265 @@
+"""Scoped action reads and the atomic receipt, placement and gift writes."""
+
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from sqlalchemy import delete, exists, literal_column, or_, select
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import AppException, ForbiddenError, NotFoundError
+from app.models.comment import Comment
+from app.models.entity_budget import EntityBudget
+from app.models.gift import Gift, GiftStatus
+from app.models.gift_person import GiftPerson, GiftPersonRole
+from app.models.gift_reveal import GiftPurchaseAccount, GiftRecipientHold, GiftReveal
+from app.models.gifting_action import GiftingActionReceipt
+from app.models.list_item import ListItem
+from app.models.occasion import Occasion
+from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
+from app.models.person import Person
+from app.models.person_binding import PersonBinding
+from app.models.store import GiftStore
+from app.models.tag import gift_tags
+from app.models.user import User
+from app.repositories.gift_visibility import record_purchase_account
+from app.repositories.gifting import GiftingRepository
+from app.repositories.person_binding import verified_person_ids
+from app.repositories.placement_status import synced_metadata
+
+
+class GiftingActionRepository(GiftingRepository):
+    def __init__(self, session: AsyncSession):
+        super().__init__(session)
+        self.postgres = session.get_bind().dialect.name == "postgresql"
+
+    def require_viewer(self, actor_id: int) -> None:
+        scope = self.session.info
+        if (
+            scope.get("gift_viewer_id") != actor_id
+            or scope.get("gift_viewer_person_id") is not None
+        ):
+            raise ForbiddenError(message="A scoped human session is required")
+
+    @asynccontextmanager
+    async def transaction(self, actor_id: int):
+        self.require_viewer(actor_id)
+        try:
+            # Serialize request keys while allowing foreign-key checks during binding edits.
+            if not await self.session.scalar(
+                select(User.id).where(User.id == actor_id).with_for_update(key_share=True)
+            ):
+                raise NotFoundError()
+            yield await self.require_verified_binding(actor_id, lock=True)
+            await self.session.commit()
+        except DBAPIError as exc:
+            await self.session.rollback()
+            if isinstance(exc, IntegrityError) or getattr(exc.orig, "sqlstate", None) in {
+                "40001",
+                "40P01",
+                "55P03",
+            }:
+                raise AppException(
+                    "CONFLICT", "The gifting state changed. Preview again.", 409
+                ) from None
+            raise
+        except Exception:
+            await self.session.rollback()
+            raise
+
+    def revision(self, model):
+        if self.postgres:
+            # xmin changes on every row write, including same-value edits and
+            # catalog updates that intentionally preserve visible timestamps.
+            return literal_column(f"{model.__tablename__}.xmin::text")
+        return model.updated_at
+
+    async def require_verified_binding(self, actor_id: int, *, lock: bool):
+        query = select(PersonBinding.person_id, PersonBinding.verified).where(
+            PersonBinding.user_id == actor_id, PersonBinding.verified.is_(True)
+        )
+        if self.postgres:
+            query = query.add_columns(self.revision(PersonBinding))
+        if lock:
+            query = query.with_for_update(read=True)
+        row = (await self.session.execute(query)).one_or_none()
+        if row is None:
+            raise NotFoundError(message="Verified recipient binding not found")
+        return tuple(row)
+
+    async def target(self, occurrence_id: int, person_id: int, actor_id: int, *, lock: bool):
+        account_people = verified_person_ids(actor_id)
+        query = (
+            select(
+                Occurrence,
+                Occasion.name,
+                RecipientEnvelope,
+                Person.display_name,
+                self.revision(Occurrence),
+                self.revision(RecipientEnvelope),
+            )
+            .join(Occasion, Occasion.id == Occurrence.occasion_id)
+            .join(RecipientEnvelope, RecipientEnvelope.occurrence_id == Occurrence.id)
+            .join(Person, Person.id == RecipientEnvelope.person_id)
+            .where(
+                Occurrence.id == occurrence_id,
+                Person.id == person_id,
+                exists(account_people),
+                Person.id.not_in(account_people),
+                or_(
+                    RecipientEnvelope.planned,
+                    RecipientEnvelope.money_allowance.is_not(None),
+                    RecipientEnvelope.count_allowance.is_not(None),
+                ),
+            )
+            .execution_options(populate_existing=True)
+        )
+        if lock:
+            query = query.with_for_update(of=RecipientEnvelope, nowait=True)
+        row = (await self.session.execute(query)).one_or_none()
+        if row is None:
+            raise NotFoundError(message="Planned recipient not found")
+        return row
+
+    async def action_placements(
+        self, actor_id: int, *, lock: bool = False, envelope_id=None, placement_id=None
+    ):
+        query = self.placement_query(
+            actor_id,
+            envelope_id=envelope_id,
+            placement_id=placement_id,
+        ).add_columns(self.revision(OccurrenceGift), self.revision(Gift))
+        if lock:
+            query = query.with_for_update(of=(Gift, OccurrenceGift), nowait=True)
+        return (await self.session.execute(query.execution_options(populate_existing=True))).all()
+
+    async def receipt(self, actor_id: int, *, request_id=None, receipt_id=None):
+        query = select(GiftingActionReceipt).where(GiftingActionReceipt.actor_id == actor_id)
+        key = (
+            GiftingActionReceipt.request_id == request_id
+            if request_id is not None
+            else (GiftingActionReceipt.id == receipt_id)
+        )
+        return await self.session.scalar(query.where(key).execution_options(populate_existing=True))
+
+    async def create_action_gift(self, actor_id, envelope, action):
+        gift = Gift(
+            name=action.name,
+            creator_user_id=actor_id,
+            price=action.unit_price,
+            quantity=action.quantity,
+            status=GiftStatus.PURCHASED if action.phase == "bought" else GiftStatus.IDEA,
+        )
+        if gift.status == GiftStatus.IDEA:
+            gift.extra_data = synced_metadata(gift)
+        self.session.add(gift)
+        await self.session.flush()
+        item = OccurrenceGift(
+            gift_id=gift.id,
+            envelope_id=envelope.id,
+            phase=action.phase,
+            unit_price=action.unit_price,
+            quantity=action.quantity,
+        )
+        self.session.add_all(
+            [
+                item,
+                GiftPerson(
+                    gift_id=gift.id, person_id=envelope.person_id, role=GiftPersonRole.RECIPIENT
+                ),
+            ]
+        )
+        if action.phase == "bought":
+            await record_purchase_account(self.session, gift.id, actor_id)
+        await self.session.flush()
+        return item
+
+    def add_receipt(self, actor_id, request, item, confirmation_digest, applied_revision):
+        row = GiftingActionReceipt(
+            id=uuid4(),
+            actor_id=actor_id,
+            request_id=request.request_id,
+            action_type=request.action.type,
+            occurrence_id=request.action.occurrence_id,
+            person_id=request.action.person_id,
+            gift_id=item.gift_id,
+            placement_id=item.id,
+            confirmation_digest=confirmation_digest,
+            applied_revision=applied_revision,
+        )
+        self.session.add(row)
+        return row
+
+    async def owned_relationships(self, gift_id: int, person_id: int, actor_id: int, *, lock: bool):
+        links = GiftPerson.__table__
+        purchases = GiftPurchaseAccount.__table__
+        link_revisions = self.revision(GiftPerson) if self.postgres else links.c.updated_at
+        link_query = select(links.c.id, links.c.person_id, links.c.role, link_revisions).where(
+            links.c.gift_id == gift_id,
+            links.c.person_id == person_id,
+            links.c.role == GiftPersonRole.RECIPIENT,
+        )
+        purchase_query = select(purchases.c.user_id).where(
+            purchases.c.gift_id == gift_id, purchases.c.user_id == actor_id
+        )
+        if self.postgres:
+            purchase_query = purchase_query.add_columns(self.revision(GiftPurchaseAccount))
+        if lock:
+            # Read the revisions after locking the owned rows through compensation.
+            link_query = link_query.with_for_update()
+            purchase_query = purchase_query.with_for_update()
+        link_rows = await self.session.execute(link_query)
+        purchase_rows = await self.session.execute(purchase_query)
+        return [list(map(tuple, link_rows)), list(map(tuple, purchase_rows))]
+
+    async def undo_safe(self, receipt):
+        # Guard deletion using relationship existence only. Some dependents may
+        # be private, and cascading a catalog delete would remove them too.
+        gift_id = receipt.gift_id
+        people = GiftPerson.__table__.c
+        purchases = GiftPurchaseAccount.__table__.c
+        checks = [
+            exists().where(
+                people.gift_id == gift_id,
+                or_(
+                    people.person_id != receipt.person_id,
+                    people.role != GiftPersonRole.RECIPIENT,
+                ),
+            ),
+            exists().where(purchases.gift_id == gift_id, purchases.user_id != receipt.actor_id),
+            exists().where(
+                OccurrenceGift.__table__.c.gift_id == gift_id,
+                OccurrenceGift.__table__.c.id != receipt.placement_id,
+            ),
+            exists().where(
+                Comment.__table__.c.parent_type == "gift", Comment.__table__.c.parent_id == gift_id
+            ),
+            exists().where(
+                EntityBudget.__table__.c.entity_type == "gift",
+                EntityBudget.__table__.c.entity_id == gift_id,
+            ),
+        ]
+        for table in (
+            ListItem.__table__,
+            GiftStore.__table__,
+            gift_tags,
+            GiftReveal.__table__,
+            GiftRecipientHold.__table__,
+        ):
+            checks.append(exists().where(table.c.gift_id == gift_id))
+        return not await self.session.scalar(select(or_(*checks)))
+
+    async def compensate(self, receipt):
+        # Core deletes avoid ORM cascades. The scope, owned rows and current
+        # revisions have been checked with locks held.
+        gift_id = receipt.gift_id
+        for table in (GiftPerson.__table__, GiftPurchaseAccount.__table__):
+            await self.session.execute(delete(table).where(table.c.gift_id == gift_id))
+        await self.session.execute(
+            delete(OccurrenceGift.__table__).where(
+                OccurrenceGift.__table__.c.id == receipt.placement_id
+            )
+        )
+        await self.session.execute(delete(Gift.__table__).where(Gift.__table__.c.id == gift_id))
+        receipt.undone_at = datetime.now(UTC)

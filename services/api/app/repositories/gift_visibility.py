@@ -350,9 +350,15 @@ async def gift_is_visible(
     )
 
 
-async def gift_parent_is_visible(session: AsyncSession, kind: str, identifier: int) -> bool:
+async def gift_parent_is_visible(
+    session: AsyncSession, kind: str, identifier: int, *, attaching: bool = False,
+) -> bool:
     user_id = session.info.get("gift_viewer_id")
     if user_id is None or kind not in {"gift", "list_item"}:
         return True
     model = Gift if kind == "gift" else ListItem
-    return await session.scalar(select(model.id).where(model.id == identifier)) is not None
+    query = select(model.id).where(model.id == identifier)
+    if attaching and kind == "gift":
+        # Protect polymorphic references from racing a compensating gift delete.
+        query = query.with_for_update(read=True, key_share=True)
+    return await session.scalar(query) is not None

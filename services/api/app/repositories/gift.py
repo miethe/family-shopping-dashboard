@@ -731,6 +731,9 @@ class GiftRepository(BaseRepository[Gift]):
                 print("Link not found")
             ```
         """
+        # Match the gift-first order used by action compensation.
+        if await self.lock_for_update(gift_id) is None:
+            return False
         stmt = delete(GiftPerson).where(
             GiftPerson.gift_id == gift_id,
             GiftPerson.person_id == person_id
