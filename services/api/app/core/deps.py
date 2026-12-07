@@ -13,6 +13,17 @@ from app.core.database import get_db as _get_db
 from app.models.user import User
 from app.repositories.person_binding import PersonBindingRepository
 from app.services.auth import AuthService
+from app.services.gifting_agent import PREFIX as AGENT_PREFIX
+from app.services.gifting_agent import GiftingAgentService
+
+# The pairing credential can only access the browser profile and reviewed gifting tools.
+AGENT_ROUTES = {
+    ("GET", "/api/v1/auth/me"),
+    ("GET", "/api/v1/gifting/chat/context"),
+    ("GET", "/api/v1/gifting/actions/receipts/{receipt_id}"),
+    ("POST", "/api/v1/gifting/actions/preview"),
+    ("POST", "/api/v1/gifting/actions/confirm"),
+}
 
 # Re-export get_db for convenience
 get_db = _get_db
@@ -26,8 +37,16 @@ async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(oauth2_scheme),
     session: AsyncSession = Depends(get_db),
 ) -> int:
-    """Resolve an ordinary bearer or a read-only, signed recipient preview."""
-    person_id = AuthService().decode_viewer_token(credentials.credentials)
+    """Resolve normal sign-in, a signed recipient preview, or a scoped agent pairing."""
+    bearer = credentials.credentials
+    if bearer.startswith(AGENT_PREFIX):
+        route = request.scope.get("route")
+        if (request.method, getattr(route, "path", "")) in AGENT_ROUTES:
+            viewer = await GiftingAgentService(session).viewer(bearer)
+            if viewer is not None:
+                return viewer
+        raise HTTPException(401, "Invalid or expired gifting agent pairing")
+    person_id = AuthService().decode_viewer_token(bearer)
     if person_id is None:
         user_id = _authenticated_user(credentials)
         if not await session.scalar(select(User.id).where(User.id == user_id)):

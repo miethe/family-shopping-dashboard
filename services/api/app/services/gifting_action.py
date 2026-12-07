@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import inspect
@@ -17,6 +18,10 @@ from app.schemas.gifting_action import (
     ActionPreview,
     ActionReceipt,
     ActionRequest,
+    CreateRecipient,
+    GiftAction,
+    MarkBought,
+    PlanRecipient,
 )
 from app.services.gifting import roll_call_counts
 
@@ -112,6 +117,183 @@ class GiftingActionService:
         ]
         return state, target, placements
 
+    async def plan_state(self, action, actor_id, binding, *, lock: bool):
+        if lock:
+            await self.repo.lock_occurrence(action.occurrence_id)
+        occurrence, name, event_revision = await self.repo.plan_event(action.occurrence_id)
+        require_open(occurrence)
+        person_row = envelope_row = None
+        if isinstance(action, CreateRecipient):
+            if lock:
+                await self.repo.lock_recipient_names()
+            if await self.repo.matching_people(action.name):
+                raise conflict("A recipient has that name. Choose the existing person.")
+        else:
+            person_row, envelope_row = await self.repo.plan_person(
+                occurrence.id, action.person_id, actor_id, lock=lock
+            )
+        envelope = envelope_row[0] if envelope_row else None
+        envelope_state = self.envelope_state(envelope) if envelope else None
+        placements = (
+            await self.repo.action_placements(actor_id, envelope_id=envelope.id) if envelope else []
+        )
+        state = [
+            binding,
+            event_revision,
+            occurrence.date,
+            name,
+            [person_row[0].display_name, person_row[1]] if person_row else None,
+            [envelope_row[1], envelope_state] if envelope_row else None,
+            [(item.id, item.phase, item.quantity) for item, *_ in placements],
+        ]
+        return state, (occurrence, name, person_row, envelope_row, placements)
+
+    @staticmethod
+    def envelope_state(envelope):
+        return {
+            "planned": envelope.planned,
+            "count": envelope.count_allowance,
+            "money": str(envelope.money_allowance)
+            if envelope.money_allowance is not None
+            else None,
+        }
+
+    @staticmethod
+    def is_planned(envelope):
+        return (
+            envelope.planned
+            or envelope.money_allowance is not None
+            or envelope.count_allowance is not None
+        )
+
+    @staticmethod
+    def plan_revision(person_row, envelope_row):
+        person, person_revision = person_row
+        envelope, envelope_revision = envelope_row
+        return digest(
+            [
+                person_revision,
+                person.display_name,
+                envelope.id,
+                envelope_revision,
+                GiftingActionService.envelope_state(envelope),
+            ]
+        )
+
+    def validate_preview(self, actor_id, request, state):
+        expiry = int(request.preview_token.partition(".")[0])
+        if expiry <= datetime.now(UTC).timestamp() or not hmac.compare_digest(
+            request.preview_token, signed_preview(actor_id, request, state, expiry)
+        ):
+            raise conflict("The preview expired or changed. Preview again.")
+
+    async def mark_state(self, actor_id, action, binding, *, lock):
+        rows = await self.repo.action_placements(actor_id, placement_id=action.placement_id)
+        if not rows:
+            raise NotFoundError(message="Idea not found")
+        if lock:
+            # Catalog editors and undo take this lock before the occurrence lock.
+            await self.repo.lock_gift(rows[0][1].id)
+        state, target, placements = await self.preview_state(actor_id, action, binding, lock=lock)
+        row = next((row for row in placements if row[0].id == action.placement_id), None)
+        if row is None:
+            raise NotFoundError(message="Idea not found")
+        if row[0].phase != "considering":
+            raise conflict("That gift is already bought or has changed")
+        return [state, placement_snapshot(row)], target, placements, row
+
+    async def preview_plan(self, request, actor_id, binding):
+        action = request.action
+        state, (event, event_name, person_row, envelope_row, rows) = await self.plan_state(
+            action, actor_id, binding, lock=False
+        )
+        envelope = envelope_row[0] if envelope_row else None
+        before = envelope.count_allowance if envelope else None
+        if isinstance(action, (CreateRecipient, PlanRecipient)):
+            after = action.target
+        else:
+            if envelope is None or not self.is_planned(envelope):
+                raise conflict("Plan this recipient before setting their budget")
+            after = before
+        bought, ideas, _ = roll_call_counts([row[0] for row in rows], before)
+        expiry = int((datetime.now(UTC) + PREVIEW_LIFETIME).timestamp())
+        return ActionPreview(
+            request_id=request.request_id,
+            action=action,
+            preview_token=signed_preview(actor_id, request, state, expiry),
+            expires_at=datetime.fromtimestamp(expiry, UTC),
+            occurrence_name=event_name,
+            occurrence_date=event.date,
+            recipient_name=person_row[0].display_name if person_row else action.name,
+            phase=None,
+            budget_before=envelope.money_allowance if envelope else None,
+            coverage=ActionCoverage(
+                target=after,
+                target_before=before,
+                bought_before=bought,
+                bought_after=bought,
+                ideas_before=ideas,
+                ideas_after=ideas,
+                remaining_before=max(0, (before or 0) - bought),
+                remaining_after=max(0, (after or 0) - bought),
+            ),
+        )
+
+    async def confirm_plan(self, request, actor_id, binding, request_digest):
+        action = request.action
+        state, (event, _, person_row, envelope_row, _) = await self.plan_state(
+            action, actor_id, binding, lock=True
+        )
+        self.validate_preview(actor_id, request, state)
+        person = person_row[0] if person_row else await self.repo.add_plan_person(action.name)
+        envelope = envelope_row[0] if envelope_row else None
+        previous = self.envelope_state(envelope) if envelope else {}
+        if isinstance(action, (CreateRecipient, PlanRecipient)):
+            envelope = await self.repo.ensure_envelope(event.id, person.id)
+            envelope.planned = True
+            envelope.count_allowance = action.target
+        else:
+            if envelope is None or not self.is_planned(envelope):
+                raise conflict("Plan this recipient before setting their budget")
+            envelope.money_allowance = action.amount
+        await self.repo.flush_plan()
+        current = await self.repo.plan_person(event.id, person.id, actor_id, lock=True)
+        receipt = self.repo.add_receipt(
+            actor_id,
+            request,
+            None,
+            request_digest,
+            self.plan_revision(*current),
+            person_id=person.id,
+            previous=previous,
+        )
+        return receipt_view(receipt)
+
+    async def undo_plan(self, receipt, actor_id):
+        await self.repo.lock_occurrence(receipt.occurrence_id)
+        event, _, _ = await self.repo.plan_event(receipt.occurrence_id)
+        require_open(event)
+        person_row, envelope_row = await self.repo.plan_person(
+            event.id, receipt.person_id, actor_id, lock=True
+        )
+        if (
+            envelope_row is None
+            or self.plan_revision(person_row, envelope_row) != receipt.applied_revision
+        ):
+            raise conflict("This plan changed after the action and could not be undone")
+        envelope = envelope_row[0]
+        if receipt.action_type == "create_recipient":
+            await self.repo.remove_plan_person(person_row[0], envelope)
+        elif not receipt.previous:
+            await self.repo.remove_plan_envelope(envelope.id)
+        else:
+            envelope.planned = receipt.previous["planned"]
+            envelope.count_allowance = receipt.previous["count"]
+            money = receipt.previous["money"]
+            envelope.money_allowance = Decimal(money) if money is not None else None
+        receipt.undone_at = datetime.now(UTC)
+        return receipt_view(receipt)
+
     async def preview(self, request: ActionRequest, actor_id: int) -> ActionPreview:
         self.repo.require_viewer(actor_id)
         binding = await self.repo.require_verified_binding(actor_id, lock=False)
@@ -119,14 +301,28 @@ class GiftingActionService:
             await self.check_receipt_scope(receipt, actor_id, lock=False)
             raise conflict("This request ID has already been used")
         action = request.action
-        state, target, placements = await self.preview_state(actor_id, action, binding, lock=False)
-        reject_duplicate(action, placements)
+        if not isinstance(action, (GiftAction, MarkBought)):
+            return await self.preview_plan(request, actor_id, binding)
+        row = None
+        if isinstance(action, MarkBought):
+            state, target, placements, row = await self.mark_state(
+                actor_id, action, binding, lock=False
+            )
+        else:
+            state, target, placements = await self.preview_state(
+                actor_id, action, binding, lock=False
+            )
+            reject_duplicate(action, placements)
         occurrence, occurrence_name, envelope, recipient_name, _, _ = target
         bought, ideas, count = roll_call_counts(
             [item for item, _, _, _ in placements], envelope.count_allowance
         )
-        bought_after = bought + (action.quantity if action.phase == "bought" else 0)
-        ideas_after = ideas + (action.quantity if action.phase == "considering" else 0)
+        phase = "bought" if row else action.phase
+        quantity = row[0].quantity if row else action.quantity
+        bought_after = bought + (quantity if phase == "bought" else 0)
+        ideas_after = (
+            ideas - quantity if row else ideas + (quantity if phase == "considering" else 0)
+        )
         expiry = int((datetime.now(UTC) + PREVIEW_LIFETIME).timestamp())
         return ActionPreview(
             request_id=request.request_id,
@@ -136,9 +332,13 @@ class GiftingActionService:
             occurrence_name=occurrence_name,
             occurrence_date=occurrence.date,
             recipient_name=recipient_name,
-            phase=action.phase,
+            phase=phase,
+            gift_name=row[1].name if row else None,
+            gift_quantity=quantity if row else None,
+            unit_price_before=row[0].unit_price if row else None,
             coverage=ActionCoverage(
                 target=count,
+                target_before=envelope.count_allowance,
                 bought_before=bought,
                 bought_after=bought_after,
                 ideas_before=ideas,
@@ -160,25 +360,47 @@ class GiftingActionService:
                 return receipt_view(receipt)
 
             action = request.action
-            state, target, placements = await self.preview_state(
-                actor_id, action, binding, lock=True
-            )
-            expiry = int(request.preview_token.partition(".")[0])
-            if expiry <= datetime.now(UTC).timestamp() or not hmac.compare_digest(
-                request.preview_token, signed_preview(actor_id, request, state, expiry)
-            ):
-                raise conflict("The preview expired or changed. Preview again.")
-            reject_duplicate(action, placements)
-            envelope = target[2]
-            item = await self.repo.create_action_gift(actor_id, envelope, action)
+            if not isinstance(action, (GiftAction, MarkBought)):
+                return await self.confirm_plan(request, actor_id, binding, request_digest)
+            previous = None
+            if isinstance(action, MarkBought):
+                state, target, _, row = await self.mark_state(actor_id, action, binding, lock=True)
+                self.validate_preview(actor_id, request, state)
+                item, gift, *_ = row
+                _, accounts = await self.repo.owned_relationships(
+                    gift.id, action.person_id, actor_id, lock=True
+                )
+                previous = {
+                    "price": str(item.unit_price) if item.unit_price is not None else None,
+                    "status": gift.status.value,
+                    "metadata": gift.extra_data,
+                    "was_purchaser": bool(accounts),
+                }
+                await self.repo.mark_action_bought(row, actor_id, action.unit_price)
+            else:
+                state, target, placements = await self.preview_state(
+                    actor_id, action, binding, lock=True
+                )
+                self.validate_preview(actor_id, request, state)
+                reject_duplicate(action, placements)
+                item = await self.repo.create_action_gift(actor_id, target[2], action)
             rows = await self.repo.action_placements(actor_id, placement_id=item.id)
             if not rows:
                 raise NotFoundError(message="Planned recipient not found")
             applied_revision = await self.applied_revision(rows[0], action.person_id, actor_id)
             receipt = self.repo.add_receipt(
-                actor_id, request, item, request_digest, applied_revision
+                actor_id, request, item, request_digest, applied_revision, previous=previous
             )
             return receipt_view(receipt)
+
+    async def inspect(self, receipt_id: UUID, actor_id: int) -> ActionReceipt:
+        self.repo.require_viewer(actor_id)
+        await self.repo.require_verified_binding(actor_id, lock=False)
+        receipt = await self.repo.receipt(actor_id, receipt_id=receipt_id)
+        if receipt is None:
+            raise NotFoundError(message="Action receipt not found")
+        await self.check_receipt_scope(receipt, actor_id, lock=False)
+        return receipt_view(receipt)
 
     async def applied_revision(
         self, row, person_id: int, actor_id: int, *, lock: bool = False
@@ -189,6 +411,15 @@ class GiftingActionService:
         return digest([placement_snapshot(row), relationships])
 
     async def check_receipt_scope(self, receipt, actor_id, *, lock: bool):
+        if receipt.gift_id is None:
+            if lock:
+                await self.repo.lock_occurrence(receipt.occurrence_id)
+            await self.repo.plan_event(receipt.occurrence_id)
+            if receipt.action_type != "create_recipient" or receipt.undone_at is None:
+                await self.repo.plan_person(
+                    receipt.occurrence_id, receipt.person_id, actor_id, lock=lock
+                )
+            return None, []
         # When compensating, lock the gift first to match the catalog edit order.
         # Check visibility before touching a row that may now be concealed.
         rows = []
@@ -222,14 +453,21 @@ class GiftingActionService:
             target, rows = await self.check_receipt_scope(receipt, actor_id, lock=True)
             if receipt.undone_at is not None:
                 return receipt_view(receipt)
+            if receipt.gift_id is None:
+                return await self.undo_plan(receipt, actor_id)
             require_open(target[0])
             item, _, _, _ = rows[0]
             if (
                 item.envelope_id != target[2].id
                 or await self.applied_revision(rows[0], receipt.person_id, actor_id, lock=True)
                 != receipt.applied_revision
-                or not await self.repo.undo_safe(receipt)
             ):
                 raise conflict("This gift changed after the action and could not be undone")
-            await self.repo.compensate(receipt)
+            if receipt.action_type == "mark_bought":
+                await self.repo.restore_action_idea(rows[0], actor_id, receipt.previous)
+                receipt.undone_at = datetime.now(UTC)
+            else:
+                if not await self.repo.undo_safe(receipt):
+                    raise conflict("This gift changed after the action and could not be undone")
+                await self.repo.compensate(receipt)
             return receipt_view(receipt)

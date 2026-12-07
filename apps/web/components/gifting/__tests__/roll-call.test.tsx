@@ -52,6 +52,7 @@ describe("Who needs gifts", () => {
     const user = userEvent.setup();
     mount();
     const list = await screen.findByRole("region", { name: "Who still needs something" });
+    expect(screen.getByRole("link", { name: "Chat with Confetti" })).toHaveAttribute("href", "/chat?event=42");
     const rows = within(list).getAllByRole("listitem");
     expect(rows.map(row => row.textContent)).toEqual([
       expect.stringContaining("Bluebird"), expect.stringContaining("Finch"), expect.stringContaining("Heron"),

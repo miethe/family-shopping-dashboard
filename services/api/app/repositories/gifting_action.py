@@ -4,10 +4,11 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import delete, exists, literal_column, or_, select
+from sqlalchemy import delete, exists, literal_column, or_, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import Base
 from app.core.exceptions import AppException, ForbiddenError, NotFoundError
 from app.models.comment import Comment
 from app.models.entity_budget import EntityBudget
@@ -128,6 +129,122 @@ class GiftingActionRepository(GiftingRepository):
             raise NotFoundError(message="Planned recipient not found")
         return row
 
+    async def plan_event(self, occurrence_id: int):
+        query = (
+            select(Occurrence, Occasion.name, self.revision(Occurrence))
+            .join(Occasion, Occasion.id == Occurrence.occasion_id)
+            .where(Occurrence.id == occurrence_id)
+            .execution_options(populate_existing=True)
+        )
+        row = (await self.session.execute(query)).one_or_none()
+        if row is None:
+            raise NotFoundError(message="Occurrence not found")
+        return row
+
+    async def plan_person(self, occurrence_id: int, person_id: int, actor_id: int, *, lock: bool):
+        person_query = (
+            select(Person, self.revision(Person))
+            .where(Person.id == person_id, Person.id.not_in(verified_person_ids(actor_id)))
+            .execution_options(populate_existing=True)
+        )
+        if lock:
+            person_query = person_query.with_for_update(of=Person, nowait=True)
+        person_row = (await self.session.execute(person_query)).one_or_none()
+        if person_row is None:
+            raise NotFoundError(message="Recipient not found")
+        envelope_query = (
+            select(RecipientEnvelope, self.revision(RecipientEnvelope))
+            .where(
+                RecipientEnvelope.occurrence_id == occurrence_id,
+                RecipientEnvelope.person_id == person_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if lock:
+            envelope_query = envelope_query.with_for_update(nowait=True)
+        return person_row, (await self.session.execute(envelope_query)).one_or_none()
+
+    async def lock_recipient_names(self):
+        if self.postgres:
+            await self.session.execute(
+                text("LOCK TABLE persons IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+            )
+
+    async def matching_people(self, name: str):
+        rows = await self.session.execute(select(Person.id, Person.display_name))
+        return [
+            person_id
+            for person_id, display_name in rows
+            if display_name.strip().casefold() == name.casefold()
+        ]
+
+    async def add_plan_person(self, name: str):
+        person = Person(display_name=name)
+        self.session.add(person)
+        await self.session.flush()
+        return person
+
+    async def flush_plan(self):
+        await self.session.flush()
+
+    async def remove_plan_person(self, person, envelope):
+        # A gift, profile or list added after creation must survive an undo attempt.
+        checks = []
+        for table in Base.metadata.tables.values():
+            for foreign_key in table.foreign_keys:
+                if foreign_key.column.table is Person.__table__:
+                    condition = foreign_key.parent == person.id
+                    if table is RecipientEnvelope.__table__:
+                        condition &= table.c.id != envelope.id
+                    checks.append(exists().where(condition))
+        # Polymorphic comments and budgets do not have a person's foreign key.
+        for table, type_column in (
+            (Comment.__table__, Comment.__table__.c.parent_type),
+            (EntityBudget.__table__, EntityBudget.__table__.c.entity_type),
+        ):
+            identifier = table.c.parent_id if table is Comment.__table__ else table.c.entity_id
+            checks.append(exists().where(type_column == "person", identifier == person.id))
+        if await self.session.scalar(select(or_(*checks))):
+            raise AppException("CONFLICT", "This recipient is now used elsewhere", 409)
+        await self.remove_plan_envelope(envelope.id)
+        await self.session.execute(
+            delete(Person.__table__).where(Person.__table__.c.id == person.id)
+        )
+
+    async def remove_plan_envelope(self, envelope_id: int):
+        items = OccurrenceGift.__table__.c
+        if await self.session.scalar(select(exists().where(items.envelope_id == envelope_id))):
+            raise AppException("CONFLICT", "This plan now has gifts and could not be undone", 409)
+        await self.session.execute(
+            delete(RecipientEnvelope.__table__).where(
+                RecipientEnvelope.__table__.c.id == envelope_id
+            )
+        )
+
+    async def mark_action_bought(self, row, actor_id, price):
+        item, gift, _, _ = row
+        item.phase = "bought"
+        if price is not None:
+            item.unit_price = price
+        item.updated_at = datetime.now(UTC)
+        await record_purchase_account(self.session, gift.id, actor_id)
+        await self._write_catalog_status(gift.id, GiftStatus.PURCHASED, synced_metadata(gift))
+        await self.session.flush()
+
+    async def restore_action_idea(self, row, actor_id, previous):
+        item, gift, _, _ = row
+        item.phase = "considering"
+        item.unit_price = previous["price"]
+        item.updated_at = datetime.now(UTC)
+        await self._write_catalog_status(
+            gift.id, GiftStatus(previous["status"]), previous["metadata"]
+        )
+        if not previous["was_purchaser"]:
+            account = GiftPurchaseAccount.__table__
+            await self.session.execute(
+                delete(account).where(account.c.gift_id == gift.id, account.c.user_id == actor_id)
+            )
+
     async def action_placements(
         self, actor_id: int, *, lock: bool = False, envelope_id=None, placement_id=None
     ):
@@ -181,16 +298,27 @@ class GiftingActionRepository(GiftingRepository):
         await self.session.flush()
         return item
 
-    def add_receipt(self, actor_id, request, item, confirmation_digest, applied_revision):
+    def add_receipt(
+        self,
+        actor_id,
+        request,
+        item,
+        confirmation_digest,
+        applied_revision,
+        *,
+        person_id=None,
+        previous=None,
+    ):
         row = GiftingActionReceipt(
             id=uuid4(),
             actor_id=actor_id,
             request_id=request.request_id,
             action_type=request.action.type,
             occurrence_id=request.action.occurrence_id,
-            person_id=request.action.person_id,
-            gift_id=item.gift_id,
-            placement_id=item.id,
+            person_id=person_id if person_id is not None else request.action.person_id,
+            gift_id=item.gift_id if item is not None else None,
+            placement_id=item.id if item is not None else None,
+            previous=previous,
             confirmation_digest=confirmation_digest,
             applied_revision=applied_revision,
         )
