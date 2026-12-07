@@ -19,6 +19,55 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.people.isEmpty)
     }
 
+    func testWebRecoveryKeepsDestinationAndStopsAfterOneReplacement() async throws {
+        let transport = WebRecoveryTransport()
+        let store = MemoryTokenStore()
+        let client = APIClient(address: .fixture, transport: transport, tokenStore: store, nativeSessionsFor: .fixture)
+        let model = AppModel(arguments: ["app", "--fixture", "signin"], fixtureClient: client)
+        await model.authenticate(email: "member@example.invalid", password: "fixture-password", register: false)
+        let original = try XCTUnwrap(model.credential)
+        model.open("/chat", title: "Chat")
+        let destination = try XCTUnwrap(model.web)
+
+        let offline = await model.recoverWebSession(.unauthorized, destination: destination, origin: .fixture, presented: original)
+        XCTAssertEqual(offline, .retry)
+        XCTAssertEqual(store.read(), original)
+        let result = await model.recoverWebSession(.unauthorized, destination: destination, origin: .fixture, presented: original)
+        let refreshed = try XCTUnwrap(model.credential)
+        XCTAssertEqual(result, .recovered(refreshed))
+        XCTAssertEqual(refreshed.accessToken, "successor")
+        XCTAssertEqual(model.web?.id, destination.id)
+        XCTAssertEqual(model.web?.path, "/chat")
+
+        let repeated = await model.recoverWebSession(.unauthorized, destination: destination, origin: .fixture, presented: refreshed)
+        XCTAssertEqual(repeated, .blocked)
+        XCTAssertTrue(model.signedIn)
+        let paths = await transport.sessionPaths
+        XCTAssertEqual(paths, ["/api/v1/auth/session/refresh", "/api/v1/auth/session/refresh"])
+
+        _ = await model.recoverWebSession(.logout, destination: destination, origin: .fixture, presented: refreshed)
+        XCTAssertFalse(model.signedIn)
+        XCTAssertNil(model.web)
+        XCTAssertNil(store.read())
+        let afterLogout = await transport.sessionPaths
+        XCTAssertEqual(afterLogout.last, "/api/v1/auth/session/revoke")
+    }
+
+    func testDismissedWebPresentationCannotRecoverAfterChatReopens() async throws {
+        let model = AppModel(arguments: ["app", "--fixture", "sample"])
+        await model.start()
+        let credential = try XCTUnwrap(model.credential)
+        model.open("/chat", title: "Chat")
+        let old = try XCTUnwrap(model.web)
+        model.web = nil
+        model.open("/chat", title: "Chat")
+
+        let result = await model.recoverWebSession(.logout, destination: old, origin: .fixture, presented: credential)
+        XCTAssertEqual(result, .blocked)
+        XCTAssertNotEqual(model.web?.id, old.id)
+        XCTAssertTrue(model.signedIn)
+    }
+
     func testEmptyAndChristmasFixtures() async {
         let empty = AppModel(arguments: ["app", "--fixture", "empty"])
         await empty.start()
@@ -353,6 +402,32 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.pendingIdeas.isEmpty)
     }
 
+}
+
+private actor WebRecoveryTransport: HTTPTransport {
+    private let fixture = FixtureTransport(scenario: .sample)
+    private(set) var sessionPaths: [String] = []
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        switch request.url?.path {
+        case "/api/v1/auth/login":
+            let response = try await fixture.send(request)
+            var body = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+            body["refresh_token"] = "fixture-refresh"
+            body["refresh_expires_in"] = 3_600
+            return HTTPResponse(statusCode: 200, body: try JSONSerialization.data(withJSONObject: body))
+        case "/api/v1/auth/session/refresh":
+            sessionPaths.append("/api/v1/auth/session/refresh")
+            if sessionPaths.count == 1 { throw URLError(.notConnectedToInternet) }
+            let body = #"{"access_token":"successor","token_type":"bearer","expires_in":900,"refresh_token":"successor-refresh","refresh_expires_in":3600}"#
+            return HTTPResponse(statusCode: 200, body: Data(body.utf8))
+        case "/api/v1/auth/session/revoke":
+            sessionPaths.append("/api/v1/auth/session/revoke")
+            return HTTPResponse(statusCode: 204, body: Data())
+        default:
+            return try await fixture.send(request)
+        }
+    }
 }
 
 private actor AppleTestTransport: HTTPTransport {
