@@ -1,6 +1,7 @@
 """Exercise the same action contract a signed-in client uses."""
 
-from datetime import date
+import re
+from datetime import date, datetime
 from uuid import uuid4
 
 import pytest
@@ -143,6 +144,67 @@ async def table_counts(session):
             for model in (Gift, OccurrenceGift, GiftingActionReceipt, GiftPurchaseAccount)
         ]
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("action_type", "phase", "price", "bought_after", "ideas_after", "remaining_after"),
+    [
+        ("save_idea", "considering", None, 0, 1, 2),
+        ("record_purchase", "bought", "12.50", 1, 0, 1),
+    ],
+)
+async def test_legacy_preview_response_contract(
+    client, scene, action_type, phase, price, bought_after, ideas_after, remaining_after
+):
+    price_input = {"unit_price": "12.5"} if price is not None else {}
+    payload = request(scene, action_type=action_type, **price_input)
+    result = await preview(client, scene, payload)
+
+    token = result["preview_token"]
+    expires_at = result["expires_at"]
+    assert re.fullmatch(r"[0-9]{1,12}\.[0-9a-f]{64}", token)
+    assert int(token.split(".")[0]) == datetime.fromisoformat(expires_at).timestamp()
+    assert result == {
+        "request_id": payload["request_id"],
+        "action": {
+            **payload["action"],
+            "name": "Synthetic bench kit",
+            "quantity": 1,
+            "unit_price": price,
+            "currency": "USD",
+        },
+        "preview_token": token,
+        "expires_at": expires_at,
+        "occurrence_name": "Test Birthday",
+        "occurrence_date": "2026-12-25",
+        "recipient_name": "Synthetic recipient",
+        "phase": phase,
+        "coverage": {
+            "target": 2,
+            "bought_before": 0,
+            "bought_after": bought_after,
+            "ideas_before": 0,
+            "ideas_after": ideas_after,
+            "remaining_before": 2,
+            "remaining_after": remaining_after,
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_plan_preview_includes_previous_target(client, scene):
+    action = {
+        "type": "plan_recipient",
+        "occurrence_id": scene["occurrence_id"],
+        "person_id": scene["person_id"],
+        "target": 3,
+    }
+    result = await preview(client, scene, {"request_id": str(uuid4()), "action": action})
+    assert result["action"] == action
+    assert result["phase"] is None
+    assert result["coverage"]["target_before"] == 2
+    assert result["coverage"]["target"] == 3
 
 
 @pytest.mark.asyncio

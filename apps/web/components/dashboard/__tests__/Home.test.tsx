@@ -18,6 +18,7 @@ function event(id:number,date:string,name='Christmas'):Occurrence {return {id,oc
 beforeEach(()=>{state.events=[];state.people=[];state.occasions=[];state.holidays=[];state.ideas=[];state.error=null;state.loading=false;});
 describe('Confetti Home',()=>{
  it('greets the person without rejected brand decoration',()=>{render(<Home/>);expect(screen.getByRole('heading',{level:1})).toHaveTextContent(/^Hello, Sam$/);});
+ it('links to chat before the household has an event',()=>{render(<Home/>);expect(screen.getByRole('link',{name:'Chat with Confetti'})).toHaveAttribute('href','/chat');});
  it('offers three real first steps without invented totals',()=>{render(<Home/>);expect(screen.getByRole('link',{name:'Add an event →'})).toHaveAttribute('href','/events');expect(screen.getByRole('link',{name:'Add a person →'})).toHaveAttribute('href','/people/new');fireEvent.click(screen.getByRole('button',{name:'Save your first idea →'}));expect(screen.getByRole('dialog')).toBeVisible();fireEvent.click(screen.getByText('Close capture'));expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(screen.queryByText(/gifts bought/)).not.toBeInTheDocument();});
  it('selects the nearest major saved event, skipping closed and past events',()=>{
    const now=new Date(2026,10,23);const events=[event(1,'2026-11-26','Thanksgiving'),event(2,'2026-12-25'),{...event(3,'2026-11-24'),closed:true},event(4,'2025-12-25')];

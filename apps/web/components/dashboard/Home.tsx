@@ -36,6 +36,9 @@ export function Home() {
   const error=events.error || occasions.error || holidays.error;
   return <div className="club-home">
     <div className="home-heading"><div><h1>Hello, {firstName}</h1><p>{upcoming[0] ? `Up next: ${upcoming[0].name} · ${format(parseISO(upcoming[0].date),'MMM d')} · ${daysUntil(upcoming[0].date,now)} days` : 'Big love. Little details. Good days ahead.'}</p></div><button className="home-primary" onClick={()=>setCapture(true)}>+ Add an idea</button></div>
+    <Link href="/chat" className="inline-flex min-h-[44px] items-center gap-2 font-semibold text-[color:rgb(var(--ink))] underline underline-offset-4">
+      <span className="material-symbols-outlined" aria-hidden="true">chat</span>Chat with Confetti
+    </Link>
     <div className="home-festoon" aria-hidden="true"/>
     <div className="home-hero-grid">
       <section className="home-event-hero">

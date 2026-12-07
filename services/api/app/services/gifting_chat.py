@@ -1,0 +1,414 @@
+"""Local conversation parsing and resolution. All writes go through reviewed actions."""
+
+import re
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from jose import JWTError, jwt
+from pydantic import BaseModel, ValidationError
+
+from app.core.config import settings
+from app.core.exceptions import AppException
+from app.schemas.gifting_action import ActionRequest
+from app.schemas.gifting_chat import ChatReply, Followup, Message, Option, Selection
+from app.services.gifting import GiftingService
+from app.services.gifting_action import GiftingActionService, digest
+
+AUDIENCE = "confetti-local-chat"
+PRICE = r"([0-9]{1,8}(?:\.[0-9]{1,2})?)"
+HELP = (
+    "Ask who still needs gifts, plan gifts for a recipient, save an idea, "
+    "record a purchase, or set a recipient budget."
+)
+
+
+class Intent(BaseModel):
+    kind: str
+    recipient: str | None = None
+    gift: str | None = None
+    price: str | None = None
+    target: int | None = None
+    occurrence_id: int | None = None
+    event_name: str | None = None
+    person_id: int | None = None
+    create: bool = False
+
+
+def parse(message: str) -> Intent | None:
+    message = message.strip().rstrip("?.!").replace("’", "'")
+    event = None
+    if match := re.fullmatch(r"(.+?)\s+(?:at|during)\s+(.+)", message, re.I):
+        message, event = match.groups()
+    if match := re.fullmatch(
+        r"(?:who (?:still )?needs (?:gifts?|a gift|a present|something)|"
+        r"who (?:else )?(?:do we|should we) (?:still )?need (?:a gift|gifts|to shop) for|"
+        r"who are we missing gifts for|"
+        r"what(?: is|'s) left|show (?:me )?(?:the )?gift gaps)(?: for (.+))?",
+        message,
+        re.I,
+    ):
+        return Intent(kind="read", event_name=event or match[1])
+    if match := re.fullmatch(
+        r"(?:set|change) (?:the )?budget for (.+?) to \$?" + PRICE, message, re.I
+    ):
+        person, amount = match.groups()
+        return Intent(kind="set_budget", recipient=person, price=amount, event_name=event)
+    if match := re.fullmatch(
+        r"(?:plan|set aside|we need)\s+(?:(\d{1,10})\s+)?(?:gifts? )?for\s+(.+)",
+        message,
+        re.I,
+    ):
+        target, person = match.groups()
+        return Intent(
+            kind="plan_recipient",
+            recipient=person,
+            target=int(target) if target else None,
+            event_name=event,
+        )
+    if match := re.fullmatch(
+        r"(save (?:a )?(?:gift )?idea|add (?:a )?(?:gift )?idea|gift idea|save|idea|"
+        r"record purchase|record|bought|i bought|we bought|i picked up|we picked up)"
+        r"\s*:?\s+(.+?)\s+for\s+(.+?)(?:\s+(?:for\s+)?\$" + PRICE + r")?",
+        message,
+        re.I,
+    ):
+        verb, gift, person, price = match.groups()
+        kind = (
+            "save_idea"
+            if "idea" in verb.casefold() or verb.casefold() == "save"
+            else "record_purchase"
+        )
+        return Intent(kind=kind, recipient=person, gift=gift, price=price, event_name=event)
+    if match := re.fullmatch(
+        r"(?:add (?:a )?(?:recipient\s+)?|create recipient\s+)(.+)", message, re.I
+    ):
+        return Intent(kind="plan_recipient", recipient=match[1], event_name=event)
+    if match := re.fullmatch(r"(?:we|i) need (?:to (?:get|buy) )?(.+?) gifts?", message, re.I):
+        return Intent(kind="plan_recipient", recipient=match[1], event_name=event)
+    return None
+
+
+def match_name(rows, value, key):
+    name = name_key(value)
+    exact = [row for row in rows if name_key(key(row)) == name]
+    return exact or [row for row in rows if name in name_key(key(row))]
+
+
+def name_key(value):
+    return value.strip().casefold()
+
+
+def group_name_matches(label, requested):
+    name = name_key(label).removeprefix("the ")
+    requested = name_key(requested).removeprefix("the ")
+    return name == requested or name + "s" == requested or name == requested + "s"
+
+
+class GiftingChatService:
+    def __init__(self, session):
+        self.actions = GiftingActionService(session)
+        self.gifting = GiftingService(session)
+
+    async def binding(self, viewer):
+        self.actions.repo.require_viewer(viewer)
+        return digest(await self.actions.repo.require_verified_binding(viewer, lock=False))
+
+    async def context(self, viewer, occurrence_id):
+        await self.binding(viewer)
+        events = [
+            {"id": event.id, "name": occasion.name, "date": event.date, "closed": event.closed}
+            for event, occasion in await self.actions.repo.occurrences()
+        ]
+        if occurrence_id is None:
+            return {"occurrences": events}
+        event = await self.gifting.occurrence(occurrence_id, viewer)
+        roll = await self.gifting.roll_call(occurrence_id, viewer)
+        visible = {person.person_id for person in roll.people}
+        planned = [
+            {
+                **person.model_dump(
+                    include={
+                        "person_id",
+                        "person_name",
+                        "group",
+                        "bought",
+                        "ideas",
+                        "remaining",
+                        "target",
+                    }
+                ),
+                "explicit_target": None,
+            }
+            for person in roll.people
+        ]
+        envelopes = {env.person_id: env for env in event.envelopes if env.person_id in visible}
+        for person in planned:
+            envelope = envelopes.get(person["person_id"])
+            if envelope:
+                person["explicit_target"] = envelope.count_allowance
+                if envelope.count_allowance is None:
+                    person["target"] = person["remaining"] = None
+                person["budget"] = envelope.money_allowance
+                person["gifts"] = [
+                    gift.model_dump(
+                        include={
+                            "placement_id",
+                            "name",
+                            "quantity",
+                            "phase",
+                            "price",
+                        },
+                        mode="json",
+                    )
+                    for gift in envelope.gifts
+                ]
+        return {
+            "occurrence": next(item for item in events if item["id"] == occurrence_id),
+            "people": planned,
+            "suggested_people": [
+                person.model_dump(include={"person_id", "person_name", "group"})
+                for person in roll.suggested_people
+            ],
+        }
+
+    def continuation(self, viewer, binding, intent, kind, reply, options=()):
+        token = jwt.encode(
+            {
+                "aud": AUDIENCE,
+                "sub": str(viewer),
+                "binding": binding,
+                "kind": kind,
+                "intent": intent.model_dump(),
+                "options": [option.selection.model_dump(exclude_none=True) for option in options],
+                "exp": datetime.now(UTC) + timedelta(minutes=10),
+            },
+            settings.JWT_SECRET_KEY,
+            algorithm="HS256",
+        )
+        return ChatReply(
+            reply=reply, followup=Followup(kind=kind, continuation=token, options=options)
+        )
+
+    def resume(self, message, viewer, binding):
+        try:
+            payload = jwt.decode(
+                message.continuation,
+                settings.JWT_SECRET_KEY,
+                algorithms=["HS256"],
+                audience=AUDIENCE,
+            )
+            if payload["sub"] != str(viewer) or payload["binding"] != binding:
+                return None
+            intent = Intent.model_validate(payload["intent"])
+            selection = message.selection.model_dump(exclude_none=True) if message.selection else {}
+            if payload["kind"] == "target":
+                value = message.message.strip()
+                if "target" in selection and len(selection) == 1:
+                    intent.target = selection["target"]
+                elif re.fullmatch(r"[0-9]{1,10}", value) and int(value) <= 2_147_483_647:
+                    intent.target = int(value)
+            elif selection in payload["options"]:
+                for key, value in selection.items():
+                    setattr(intent, key, value)
+            return intent
+        except (JWTError, ValidationError, KeyError):
+            return None
+
+    async def message(self, message: Message, viewer: int) -> ChatReply:
+        binding = await self.binding(viewer)
+        if message.continuation:
+            intent = self.resume(message, viewer, binding)
+            if intent is None:
+                return ChatReply(reply="That choice expired. Tell me again what you want to do.")
+        else:
+            intent = parse(message.message)
+            if intent is None:
+                return ChatReply(reply=HELP)
+            intent.occurrence_id = message.occurrence_id
+        return await self.resolve(intent, viewer, binding)
+
+    async def resolve(self, intent, viewer, binding):
+        def ask(kind, reply, options=()):
+            return self.continuation(viewer, binding, intent, kind, reply, options)
+
+        if not intent.occurrence_id or intent.event_name:
+            events = [
+                (event, occasion)
+                for event, occasion in await self.actions.repo.occurrences()
+                if intent.kind == "read" or not event.closed
+            ]
+            if not events:
+                return ChatReply(reply="I couldn't find an event for that request.")
+            named = (
+                match_name(events, intent.event_name, lambda row: row[1].name)
+                if intent.event_name
+                else events
+            )
+            if len(named) == 1 and intent.occurrence_id in (None, named[0][0].id):
+                events = named
+                ask_event = False
+            else:
+                ask_event = True
+                if named and intent.occurrence_id is None:
+                    events = named
+            intent.event_name = None
+            if ask_event:
+                intent.occurrence_id = None
+                return ask(
+                    "occurrence",
+                    "Which event do you mean?",
+                    [
+                        Option(
+                            label=f"{occasion.name} ({event.date})",
+                            selection=Selection(occurrence_id=event.id),
+                        )
+                        for event, occasion in events
+                    ],
+                )
+            intent.occurrence_id = events[0][0].id
+
+        data = await self.context(viewer, intent.occurrence_id)
+        if intent.kind == "read":
+            needs = [
+                f"{person['person_name']} ({person['remaining']})"
+                for person in data["people"]
+                if person["explicit_target"] is not None and person["remaining"]
+            ]
+            unknown = [p["person_name"] for p in data["people"] if p["explicit_target"] is None]
+            reply = (
+                "Still need gifts for " + ", ".join(needs) + "."
+                if needs
+                else "No open gift gaps on explicit targets."
+            )
+            if unknown:
+                reply += " Set a gift target for " + ", ".join(unknown) + "."
+            if not data["people"]:
+                reply = "Nobody has been planned for this event yet."
+            return ChatReply(reply=reply)
+
+        if data["occurrence"]["closed"]:
+            return ChatReply(reply="Reopen the event before changing its gift plan.")
+        people = data["people"] + data["suggested_people"]
+        if not intent.person_id and not intent.create:
+            recipient_key = name_key(intent.recipient)
+            groups = await self.gifting.recipient_groups(intent.occurrence_id, viewer)
+            members_by_group = defaultdict(set)
+            for group in groups.groups:
+                members_by_group[name_key(group.name)].update(
+                    member.person_id for member in group.people if not member.is_own
+                )
+            # Legacy roll-call labels can include candidates who have not joined the event.
+            for person in people:
+                if person["group"]:
+                    members_by_group[name_key(person["group"])].add(person["person_id"])
+            if recipient_key in members_by_group:
+                matched_groups = [recipient_key]
+            else:
+                matched_groups = [
+                    label for label in members_by_group if group_name_matches(label, recipient_key)
+                ]
+            if matched_groups:
+                eligible = set().union(*(members_by_group[label] for label in matched_groups))
+                matches = [
+                    person
+                    for person in people
+                    if person["person_id"] in eligible
+                    or name_key(person["person_name"]) == recipient_key
+                ]
+                if not matches:
+                    return ChatReply(reply="That group has no eligible recipients for this change.")
+            else:
+                matches = match_name(people, intent.recipient, lambda person: person["person_name"])
+            if matched_groups or len(matches) > 1:
+                return ask(
+                    "recipient",
+                    "Which recipient do you mean?",
+                    [
+                        Option(
+                            label=person["person_name"]
+                            + (f" ({person['group']})" if person["group"] else "")
+                            + f" · #{person['person_id']}",
+                            selection=Selection(person_id=person["person_id"]),
+                        )
+                        for person in matches
+                    ],
+                )
+            if not matches:
+                if re.search(r"\band\b|[,;+]", intent.recipient, re.I):
+                    return ChatReply(
+                        reply=(
+                            "Choose one recipient for this change. "
+                            "A shared gift can be planned in the event."
+                        )
+                    )
+                if intent.kind != "plan_recipient":
+                    return ChatReply(
+                        reply="I couldn't find that recipient. Ask to add them to the event first."
+                    )
+                return ask(
+                    "create_recipient",
+                    f"Add {intent.recipient} as a new recipient?",
+                    [Option(label=f"Add {intent.recipient}", selection=Selection(create=True))],
+                )
+            intent.person_id = matches[0]["person_id"]
+
+        action = {"type": intent.kind, "occurrence_id": intent.occurrence_id}
+        review_reply = "Review this change before confirming."
+        if intent.create:
+            action.update(type="create_recipient", name=intent.recipient)
+        else:
+            action["person_id"] = intent.person_id
+        if intent.kind == "plan_recipient":
+            if intent.target is None:
+                return ask("target", "How many gifts should the event plan for this recipient?")
+            action["target"] = intent.target
+        elif intent.kind == "set_budget":
+            action["amount"] = intent.price
+        else:
+            person = next(
+                (row for row in data["people"] if row["person_id"] == intent.person_id), None
+            )
+            explicit_target = person["explicit_target"] if person else None
+            needs_purchase_target = intent.kind == "record_purchase" and (
+                explicit_target is None
+                or (intent.target is not None and intent.target != explicit_target)
+            )
+            if not person or needs_purchase_target:
+                if intent.target is None:
+                    return ask("target", "How many gifts should I plan for this recipient first?")
+                action.update(type="plan_recipient", target=intent.target)
+                recipient = next(
+                    (row["person_name"] for row in people if row["person_id"] == intent.person_id),
+                    intent.recipient,
+                )
+                verb = "Bought" if intent.kind == "record_purchase" else "Save idea"
+                price = f" for ${intent.price}" if intent.price is not None else ""
+                review_reply = (
+                    "Review and confirm the gift target. Then send this to review the gift. "
+                    f"“{verb} {intent.gift} for {recipient}{price}”"
+                )
+            else:
+                action.update(name=intent.gift, unit_price=intent.price)
+            if action["type"] == "record_purchase":
+                ideas = [
+                    gift
+                    for gift in person.get("gifts", [])
+                    if gift["phase"] == "considering"
+                    and gift["name"].casefold() == intent.gift.casefold()
+                ]
+                if len(ideas) == 1:
+                    del action["name"]
+                    action.update(type="mark_bought", placement_id=ideas[0]["placement_id"])
+                elif len(ideas) > 1:
+                    return ChatReply(
+                        reply="Several ideas match that name. Choose the exact gift in the event."
+                    )
+        try:
+            request = ActionRequest.model_validate({"request_id": uuid4(), "action": action})
+            preview = await self.actions.preview(request, viewer)
+        except ValidationError:
+            return ChatReply(reply="Check the recipient name, gift count, or amount and try again.")
+        except AppException as exc:
+            return ChatReply(reply=exc.message)
+        return ChatReply(reply=review_reply, preview=preview)

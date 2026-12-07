@@ -9,6 +9,7 @@ export const navItems = [
   { href: '/occasions', label: 'Occasions', icon: 'calendar' },
   { href: '/assignments', label: 'Assignments', icon: 'list' },
   { href: '/budgets', label: 'Budget', icon: 'budget' },
+  { href: '/connect', label: 'Connect a Mac', icon: 'admin' },
   { href: '/admin', label: 'Admin', icon: 'admin' },
 ] as const satisfies readonly NavItem[];
 export const isDestinationActive = (pathname: string | null, href: string) => pathname === href || !!pathname?.startsWith(href + '/');
