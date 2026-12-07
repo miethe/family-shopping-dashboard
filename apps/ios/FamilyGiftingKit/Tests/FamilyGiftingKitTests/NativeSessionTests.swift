@@ -81,6 +81,56 @@ struct NativeSessionTests {
         #expect(await transport.requests.count == 1)
     }
 
+    @Test func webExpiryRecoversAfterOfflineFailureWithoutRevoking() async throws {
+        let store = expiredStore()
+        let presented = try #require(store.read())
+        let transport = NativeTransport([.offline, .reply(200, rotated)])
+        let client = APIClient(address: .fixture, transport: transport, tokenStore: store, nativeSessionsFor: .fixture)
+
+        await #expect(throws: URLError(.notConnectedToInternet)) {
+            try await client.recoverWebSession(presented, at: .fixture, rejected: false)
+        }
+        #expect(store.read() == presented)
+        let recovered = try await client.recoverWebSession(presented, at: .fixture, rejected: false)
+        #expect(recovered?.userID == presented.userID)
+        #expect(recovered?.refreshToken == "fixture-successor-refresh")
+        #expect(await transport.requests.compactMap { $0.url?.path } == Array(repeating: "/api/v1/auth/session/refresh", count: 2))
+    }
+
+    @Test func web401RotatesOnceAndAdoptsTheSuccessorForLateReports() async throws {
+        let store = MemoryTokenStore()
+        let transport = NativeTransport([.reply(200, nativeLogin), .reply(200, rotated)])
+        let client = APIClient(address: .fixture, transport: transport, tokenStore: store, nativeSessionsFor: .fixture)
+        _ = try await client.login(email: "ellis@hartwell.example", password: "fixture-password")
+        let presented = try #require(store.read())
+
+        let recovered = try await client.recoverWebSession(presented, at: .fixture, rejected: true)
+        #expect(recovered?.accessToken == "fixture-successor-access")
+        #expect(try await client.recoverWebSession(presented, at: .fixture, rejected: true) == recovered)
+        #expect(await transport.requests.compactMap { $0.url?.path } == ["/api/v1/auth/login", "/api/v1/auth/session/refresh"])
+    }
+
+    @Test func staleWebReportsCannotRefreshAnotherOriginOrAccount() async throws {
+        let store = expiredStore()
+        let presented = try #require(store.read())
+        let transport = NativeTransport([])
+        let client = APIClient(address: .fixture, transport: transport, tokenStore: store, nativeSessionsFor: .fixture)
+        let other = try ServerAddress("https://another.example.test")
+        await #expect(throws: APIError.sessionChanged) {
+            try await client.recoverWebSession(presented, at: other, rejected: true)
+        }
+        store.write(SessionCredential(accessToken: "another-account", expiresAt: .distantFuture,
+                                      origin: ServerAddress.fixture.url, userID: 10))
+        await #expect(throws: APIError.sessionChanged) {
+            try await client.recoverWebSession(presented, at: .fixture, rejected: true)
+        }
+        try await client.logout()
+        await #expect(throws: APIError.missingSession) {
+            try await client.recoverWebSession(presented, at: .fixture, rejected: true)
+        }
+        #expect(await transport.requests.isEmpty)
+    }
+
     @Test func revokeAllUsesBearerThenClearsLocalCredential() async throws {
         let store = MemoryTokenStore()
         let transport = NativeTransport([.reply(200, nativeLogin), .reply(204, "")])

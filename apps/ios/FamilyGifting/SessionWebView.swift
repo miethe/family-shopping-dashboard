@@ -1,33 +1,52 @@
 import SwiftUI
 import UIKit
 import WebKit
+import FamilyGiftingKit
 
 struct SessionWebView: View {
-    private let session: WebSession
-    private let onSessionExpired: @MainActor () -> Void
+    private let origin: URL
+    private let path: String
+    @State private var credential: SessionCredential
     private let isPreview: Bool
+    private let recover: @MainActor (WebSessionIssue, SessionCredential) async -> WebRecoveryResult
 
     init(
         origin: URL,
         path: String,
-        token: String,
-        expiresAt: Date,
-        onSessionExpired: @escaping @MainActor () -> Void,
-        isPreview: Bool = false
+        credential: SessionCredential,
+        isPreview: Bool = false,
+        recover: @escaping @MainActor (WebSessionIssue, SessionCredential) async -> WebRecoveryResult
     ) {
-        session = WebSession(origin: origin, path: path, token: token, expiresAt: expiresAt)
-        self.onSessionExpired = onSessionExpired
+        self.origin = origin
+        self.path = path
+        _credential = State(initialValue: credential)
         self.isPreview = isPreview
+        self.recover = recover
     }
 
     var body: some View {
         if isPreview {
             ContentUnavailableView("Available when connected", systemImage: "wifi.slash")
         } else {
-            SessionPage(session: session, onSessionExpired: onSessionExpired)
+            let presented = credential
+            let session = WebSession(origin: origin, path: path, token: presented.accessToken, expiresAt: presented.expiresAt)
+            SessionPage(session: session) { issue in
+                let result = await recover(issue, presented)
+                if !Task.isCancelled, case .recovered(let next) = result { credential = next }
+                return result
+            }
                 .id(session)
         }
     }
+}
+
+enum WebSessionIssue: Equatable {
+    case expired, unauthorized, logout
+}
+
+enum WebRecoveryResult: Equatable {
+    case recovered(SessionCredential)
+    case retry, blocked
 }
 
 private struct WebSession: Hashable {
@@ -67,7 +86,11 @@ private enum PagePhase: Equatable {
     case loading
     case loaded
     case failed(String)
-    case expired
+    case recovering(WebSessionIssue)
+    case retryRecovery(WebSessionIssue)
+    case blocked
+
+    var isBrowsing: Bool { self == .loading || self == .loaded }
 }
 
 @MainActor
@@ -122,17 +145,15 @@ final class DictationRequest: ObservableObject, Identifiable {
 
 private struct SessionPage: View {
     let session: WebSession
-    let onSessionExpired: @MainActor () -> Void
+    let recover: @MainActor (WebSessionIssue) async -> WebRecoveryResult
 
     @State private var phase = PagePhase.loading
-    @State private var attempt = 0
     @State private var dictation: DictationRequest?
 
     var body: some View {
         ZStack {
-            if phase != .expired {
-                WebPage(session: session, phase: $phase, dictation: $dictation, onSessionExpired: onSessionExpired)
-                    .id(attempt)
+            if phase.isBrowsing {
+                WebPage(session: session, phase: $phase, dictation: $dictation)
                     .opacity(phase == .loaded ? 1 : 0)
                     .allowsHitTesting(phase == .loaded)
                     .accessibilityHidden(phase != .loaded)
@@ -149,14 +170,22 @@ private struct SessionPage: View {
                 } description: {
                     Text(detail)
                 } actions: {
-                    Button("Retry") {
-                        phase = .loading
-                        attempt += 1
-                    }
+                    Button("Retry") { phase = .loading }
                     .buttonStyle(.bordered)
                 }
-            case .expired:
-                ContentUnavailableView("Sign in to continue", systemImage: "lock")
+            case .recovering:
+                ProgressView("Checking your session…")
+            case .retryRecovery(let issue):
+                ContentUnavailableView {
+                    Label("Couldn’t reconnect", systemImage: "wifi.slash")
+                } description: {
+                    Text("Check your connection and try again.")
+                } actions: {
+                    Button("Retry") { phase = .recovering(issue) }
+                        .buttonStyle(.bordered)
+                }
+            case .blocked:
+                ContentUnavailableView("Web session unavailable", systemImage: "lock")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -169,6 +198,16 @@ private struct SessionPage: View {
             if phase != .loaded { cancelDictation() }
         }
         .onDisappear { cancelDictation() }
+        .task(id: phase) { [phase] in
+            guard case .recovering(let issue) = phase else { return }
+            let result = await recover(issue)
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .recovered: break // The new credential replaces this page.
+            case .retry: self.phase = .retryRecovery(issue)
+            case .blocked: self.phase = .blocked
+            }
+        }
     }
 
     private func cancelDictation() {
@@ -197,10 +236,9 @@ private struct WebPage: UIViewRepresentable {
     let session: WebSession
     @Binding var phase: PagePhase
     @Binding var dictation: DictationRequest?
-    let onSessionExpired: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(session: session, phase: $phase, dictation: $dictation, onSessionExpired: onSessionExpired)
+        Coordinator(session: session, phase: $phase, dictation: $dictation)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -210,9 +248,7 @@ private struct WebPage: UIViewRepresentable {
         return context.coordinator.makeWebView(configuration: configuration)
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        context.coordinator.onSessionExpired = onSessionExpired
-    }
+    func updateUIView(_ webView: WKWebView, context: Context) {}
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.tearDown(webView)
@@ -229,13 +265,10 @@ private struct WebPage: UIViewRepresentable {
         private weak var activeWebView: WKWebView?
         private var initialLoad: Task<Void, Never>?
         private var activeRequest: DictationRequest?
-        var onSessionExpired: @MainActor () -> Void
-
-        init(session: WebSession, phase: Binding<PagePhase>, dictation: Binding<DictationRequest?>, onSessionExpired: @escaping @MainActor () -> Void) {
+        init(session: WebSession, phase: Binding<PagePhase>, dictation: Binding<DictationRequest?>) {
             self.session = session
             self.phase = phase
             self.dictation = dictation
-            self.onSessionExpired = onSessionExpired
         }
 
         func makeWebView(configuration: WKWebViewConfiguration) -> WKWebView {
@@ -255,7 +288,7 @@ private struct WebPage: UIViewRepresentable {
             initialLoad = Task { [weak self, weak webView] in
                 guard let self, let webView, !Task.isCancelled else { return }
                 guard !session.token.isEmpty, session.expiresAt > Date() else {
-                    expireSession()
+                    recoverSession(.expired)
                     return
                 }
                 guard script != nil, let destination = session.destination else {
@@ -280,7 +313,7 @@ private struct WebPage: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            guard webView === activeWebView, phase.wrappedValue != .expired,
+            guard webView === activeWebView, phase.wrappedValue.isBrowsing,
                   let url = action.request.url
             else { return .cancel }
             let targetsPage = action.targetFrame?.isMainFrame != false
@@ -295,7 +328,7 @@ private struct WebPage: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigation: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-            guard webView === activeWebView, phase.wrappedValue != .expired else { return .cancel }
+            guard webView === activeWebView, phase.wrappedValue.isBrowsing else { return .cancel }
             guard let url = navigation.response.url, session.contains(url) else {
                 if navigation.isForMainFrame { phase.wrappedValue = .failed(Self.loadError) }
                 return .cancel
@@ -304,11 +337,9 @@ private struct WebPage: UIViewRepresentable {
             if navigation.isForMainFrame,
                let response = navigation.response as? HTTPURLResponse,
                response.statusCode >= 400 {
-                if response.statusCode == 401 && session.isAPI(url) {
-                    expireSession()
-                } else {
-                    phase.wrappedValue = .failed(Self.loadError)
-                }
+                // Main-frame loads have no injected Authorization header. Authenticated
+                // API responses are handled by the script after document bootstrap.
+                phase.wrappedValue = .failed(Self.loadError)
                 return .cancel
             }
             return .allow
@@ -320,7 +351,7 @@ private struct WebPage: UIViewRepresentable {
             for action: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            guard webView === activeWebView, phase.wrappedValue != .expired, action.targetFrame == nil,
+            guard webView === activeWebView, phase.wrappedValue.isBrowsing, action.targetFrame == nil,
                   action.sourceFrame.isMainFrame, session.contains(action.sourceFrame.request.url),
                   let url = action.request.url
             else { return nil }
@@ -334,7 +365,7 @@ private struct WebPage: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            guard webView === activeWebView, phase.wrappedValue != .expired else { return }
+            guard webView === activeWebView, phase.wrappedValue.isBrowsing else { return }
             cancelDictation()
             phase.wrappedValue = .loading
         }
@@ -356,13 +387,13 @@ private struct WebPage: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            guard webView === activeWebView, phase.wrappedValue != .expired else { return }
+            guard webView === activeWebView, phase.wrappedValue.isBrowsing else { return }
             cancelDictation()
             phase.wrappedValue = .failed(Self.loadError)
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let activeWebView, message.webView === activeWebView,
+            guard phase.wrappedValue.isBrowsing, let activeWebView, message.webView === activeWebView,
                   message.name == WebSessionScript.bridge, message.frameInfo.isMainFrame,
                   session.contains(message.frameInfo.request.url),
                   let payload = message.body as? [String: String], let event = payload["event"]
@@ -371,11 +402,17 @@ private struct WebPage: UIViewRepresentable {
             switch event {
             case "unauthorized":
                 guard let location = payload["url"], let url = URL(string: location), session.isAPI(url) else { return }
-                expireSession()
-            case "login":
-                expireSession()
+                recoverSession(.unauthorized)
+            case "expired":
+                recoverSession(.expired)
+            case "logout":
+                recoverSession(.logout)
+            case "unavailable":
+                phase.wrappedValue = .failed(Self.loadError)
+            case "login", "accountChanged":
+                phase.wrappedValue = .blocked
             case "register":
-                if phase.wrappedValue != .expired { phase.wrappedValue = .failed(Self.registrationError) }
+                phase.wrappedValue = .failed(Self.registrationError)
             default:
                 break
             }
@@ -458,7 +495,7 @@ private struct WebPage: UIViewRepresentable {
         private func blocksAuthPage(_ url: URL, targetsPage: Bool) -> Bool {
             switch url.path.split(separator: "/").first {
             case "login":
-                if targetsPage { expireSession() }
+                if targetsPage { phase.wrappedValue = .blocked }
                 return true
             case "register":
                 if targetsPage { phase.wrappedValue = .failed(Self.registrationError) }
@@ -468,11 +505,10 @@ private struct WebPage: UIViewRepresentable {
             }
         }
 
-        private func expireSession() {
-            guard phase.wrappedValue != .expired, activeWebView != nil else { return }
+        private func recoverSession(_ issue: WebSessionIssue) {
+            guard phase.wrappedValue.isBrowsing, activeWebView != nil else { return }
             cancelDictation()
-            phase.wrappedValue = .expired
-            onSessionExpired()
+            phase.wrappedValue = .recovering(issue)
         }
 
         private func showLoadFailure(_ error: Error) {
@@ -548,6 +584,18 @@ enum WebSessionScript {
                 localStorage.removeItem("auth_token");
                 localStorage.removeItem("auth_token_expiry");
             };
+            const storedToken = () => localStorage.getItem("auth_token");
+            const previewing = () => sessionStorage.getItem("confetti_recipient_preview") !== null;
+            const differentAccount = () => storedToken() !== null && storedToken() !== session.token;
+            const expired = () => Date.now() >= Number(session.expiry);
+            let signOutClick = false;
+            let logoutReported = false;
+            const reportLogout = () => {
+                if (!logoutReported) {
+                    logoutReported = true;
+                    notify("logout");
+                }
+            };
             const authRoute = value => {
                 try {
                     const url = new URL(value, document.baseURI);
@@ -561,18 +609,37 @@ enum WebSessionScript {
             const blockAuthRoute = value => {
                 const route = authRoute(value);
                 if (!route) return false;
-                if (route === "login") clearToken();
-                notify(route);
+                if (route !== "login") notify(route);
+                else if (signOutClick && storedToken() === null) reportLogout();
+                else if (differentAccount() || previewing()) notify("accountChanged");
+                else if (expired()) notify("expired");
+                else notify("login");
                 return true;
             };
             if (blockAuthRoute(location.href)) return;
-            if (Date.now() >= Number(session.expiry)) {
+            if (differentAccount()) {
+                notify("accountChanged");
+                return;
+            }
+            if (expired()) {
                 clearToken();
-                notify("login");
+                notify("expired");
                 return;
             }
             localStorage.setItem("auth_token", session.token);
             localStorage.setItem("auth_token_expiry", session.expiry);
+
+            // Both web menus clear the token synchronously when their Sign out button is activated.
+            // A login redirect on its own can also mean a failed auth check.
+            window.addEventListener("click", event => {
+                const button = event.target?.closest?.("button");
+                if (!event.isTrusted || button?.textContent.trim() !== "Sign out" || storedToken() !== session.token) return;
+                signOutClick = true;
+                setTimeout(() => {
+                    if (storedToken() === null) reportLogout();
+                    signOutClick = false;
+                }, 0);
+            }, true);
 
             // Next.js routes can change without a WebKit navigation delegate callback.
             for (const method of ["pushState", "replaceState"]) {
@@ -608,6 +675,11 @@ enum WebSessionScript {
                 if (status !== 401 || !url) return;
                 const endpoint = apiURL(url);
                 if (!endpoint) return;
+                if (differentAccount() || previewing()) {
+                    notify("accountChanged");
+                    return;
+                }
+                if (storedToken() !== session.token) return;
                 clearToken();
                 notify("unauthorized", endpoint.origin + endpoint.pathname);
             };
@@ -616,9 +688,14 @@ enum WebSessionScript {
             const fetch = window.fetch;
             window.fetch = function(input) {
                 const requestedAPI = apiURL(input instanceof Request ? input.url : input);
+                const validatesSession = requestedAPI?.pathname === "/api/v1/auth/me";
                 return Reflect.apply(fetch, this, arguments).then(response => {
                     if (requestedAPI) reportUnauthorized(response.status, response.url);
+                    if (validatesSession && response.status !== 401 && !response.ok) notify("unavailable");
                     return response;
+                }, error => {
+                    if (validatesSession) notify("unavailable");
+                    throw error;
                 });
             };
 
