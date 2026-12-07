@@ -45,6 +45,7 @@ export interface ChatReply {
   reply: string;
   preview: ChatPreview | null;
   followup: ChatFollowup | null;
+  gift_continuation?: string | null;
 }
 
 export const giftingChatApi = {

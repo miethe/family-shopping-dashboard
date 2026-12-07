@@ -150,13 +150,15 @@ async def test_chat_reviews_explicit_target_then_purchase_of_same_saved_idea(
     assert plan["preview"]["action"]["type"] == "plan_recipient"
     assert plan["preview"]["action"]["target"] == 0
     assert plan["preview"]["coverage"]["target_before"] is None
-    assert purchase in plan["reply"]
+    assert "Continue with gift" in plan["reply"]
+    continuation = dict(continuation=plan["gift_continuation"], occurrence_id=event.id)
+    assert (await talk(client, buyer_headers, **continuation))["preview"] is None
     await async_session.refresh(envelope)
     await async_session.refresh(placement)
     assert envelope.count_allowance is None and placement.phase == "considering"
 
     assert (await confirm(client, buyer_headers, plan["preview"]))["type"] == "plan_recipient"
-    review = await talk(client, buyer_headers, purchase, occurrence_id=event.id)
+    review = await talk(client, buyer_headers, **continuation)
     assert review["followup"] is None
     assert review["preview"]["action"] == {
         "type": "mark_bought",
@@ -168,12 +170,84 @@ async def test_chat_reviews_explicit_target_then_purchase_of_same_saved_idea(
     resumed = await talk(
         client, buyer_headers, "0", continuation=target["followup"]["continuation"]
     )
-    assert resumed["preview"]["action"] == review["preview"]["action"]
+    assert resumed["preview"]["action"]["type"] == "plan_recipient"
     await async_session.refresh(placement)
     assert placement.phase == "considering"
     assert (await confirm(client, buyer_headers, review["preview"]))["gift_id"] == gift.id
     await async_session.refresh(placement)
     assert placement.phase == "bought"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "verb, action_type", [("I bought", "record_purchase"), ("Save idea", "save_idea")]
+)
+async def test_chat_continues_gift_after_creating_recipient_in_empty_event(
+    client, buyer_headers, async_session, test_occasion, auth_service, verb, action_type
+):
+    event = Occurrence(occasion_id=test_occasion.id, date=EVENT_DATE)
+    other_event = Occurrence(occasion_id=test_occasion.id, date=date(2027, 12, 25))
+    peer = User(email="other-chat-viewer@example.test", password_hash="unused")
+    peer_person = Person(display_name="Synthetic Peer")
+    async_session.add_all([event, other_event, peer, peer_person])
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=peer.id, person_id=peer_person.id, verified=True))
+    await async_session.commit()
+    peer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(peer.id)}"}
+
+    empty = await talk(client, buyer_headers, "Who still needs gifts?", occurrence_id=event.id)
+    assert "No gift targets are set" in empty["reply"]
+    assert "Plan gifts for [name]" in empty["reply"]
+    price = " for $18" if action_type == "record_purchase" else ""
+    turn = await talk(
+        client, buyer_headers, f"{verb} a puzzle for Synthetic Robin{price}", occurrence_id=event.id
+    )
+    assert turn["followup"]["kind"] == "create_recipient" and turn["preview"] is None
+    target = await choose(client, buyer_headers, turn, create=True)
+    assert target["followup"]["kind"] == "target" and target["preview"] is None
+    plan = await choose(client, buyer_headers, target, target=2)
+    assert plan["preview"]["action"]["type"] == "create_recipient"
+    assert plan["preview"]["action"]["target"] == 2
+    token = plan["gift_continuation"]
+
+    assert (await talk(client, buyer_headers, continuation=token, occurrence_id=event.id))[
+        "preview"
+    ] is None
+    receipt = await confirm(client, buyer_headers, plan["preview"])
+    assert await async_session.scalar(select(OccurrenceGift.id)) is None
+    assert (await talk(client, peer_headers, continuation=token, occurrence_id=event.id))[
+        "preview"
+    ] is None
+    assert (await talk(client, buyer_headers, continuation=token, occurrence_id=other_event.id))[
+        "preview"
+    ] is None
+    review = (await talk(client, buyer_headers, continuation=token, occurrence_id=event.id))[
+        "preview"
+    ]
+    assert review["action"]["type"] == action_type
+    assert review["action"]["person_id"] == receipt["person_id"]
+    assert review["action"]["name"] == "a puzzle"
+    assert review["action"]["unit_price"] == ("18.00" if price else None)
+    assert await async_session.scalar(select(OccurrenceGift.id)) is None
+    if action_type == "save_idea":
+        undo = await client.post(
+            f"{ACTIONS}/receipts/{receipt['receipt_id']}/undo", headers=buyer_headers
+        )
+        assert undo.status_code == 200, undo.text
+        assert undo.json()["status"] == "undone"
+        assert (await talk(client, buyer_headers, continuation=token, occurrence_id=event.id))[
+            "preview"
+        ] is None
+        stale_confirm = await client.post(
+            f"{ACTIONS}/confirm",
+            headers=buyer_headers,
+            json={key: review[key] for key in ("request_id", "action", "preview_token")},
+        )
+        assert stale_confirm.status_code in (404, 409), stale_confirm.text
+        assert await async_session.scalar(select(OccurrenceGift.id)) is None
+    else:
+        gift_receipt = await confirm(client, buyer_headers, review)
+        assert gift_receipt["type"] == action_type and gift_receipt["gift_id"] is not None
 
 
 @pytest.mark.asyncio

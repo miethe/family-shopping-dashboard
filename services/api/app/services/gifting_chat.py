@@ -3,14 +3,14 @@
 import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from jose import JWTError, jwt
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import settings
 from app.core.exceptions import AppException
-from app.schemas.gifting_action import ActionRequest
+from app.schemas.gifting_action import ActionConfirmation, ActionRequest
 from app.schemas.gifting_chat import ChatReply, Followup, Message, Option, Selection
 from app.services.gifting import GiftingService
 from app.services.gifting_action import GiftingActionService, digest
@@ -21,6 +21,7 @@ HELP = (
     "Ask who still needs gifts, plan gifts for a recipient, save an idea, "
     "record a purchase, or set a recipient budget."
 )
+GIFT_INTENTS = {"record_purchase", "save_idea"}
 
 
 class Intent(BaseModel):
@@ -173,34 +174,51 @@ class GiftingChatService:
         }
 
     def continuation(self, viewer, binding, intent, kind, reply, options=()):
-        token = jwt.encode(
+        token = self.sign_continuation(
+            viewer,
+            binding,
+            intent,
+            kind,
+            options=[option.selection.model_dump(exclude_none=True) for option in options],
+        )
+        return ChatReply(
+            reply=reply, followup=Followup(kind=kind, continuation=token, options=options)
+        )
+
+    def sign_continuation(self, viewer, binding, intent, kind, **claims):
+        return jwt.encode(
             {
                 "aud": AUDIENCE,
                 "sub": str(viewer),
                 "binding": binding,
                 "kind": kind,
                 "intent": intent.model_dump(),
-                "options": [option.selection.model_dump(exclude_none=True) for option in options],
                 "exp": datetime.now(UTC) + timedelta(minutes=10),
+                **claims,
             },
             settings.JWT_SECRET_KEY,
             algorithm="HS256",
         )
-        return ChatReply(
-            reply=reply, followup=Followup(kind=kind, continuation=token, options=options)
-        )
 
-    def resume(self, message, viewer, binding):
+    def decode_continuation(self, token, viewer, binding):
         try:
             payload = jwt.decode(
-                message.continuation,
+                token,
                 settings.JWT_SECRET_KEY,
                 algorithms=["HS256"],
                 audience=AUDIENCE,
             )
             if payload["sub"] != str(viewer) or payload["binding"] != binding:
                 return None
+            return payload
+        except (JWTError, KeyError):
+            return None
+
+    def resume(self, message, payload):
+        try:
             intent = Intent.model_validate(payload["intent"])
+            if intent.occurrence_id and message.occurrence_id not in (None, intent.occurrence_id):
+                return None
             selection = message.selection.model_dump(exclude_none=True) if message.selection else {}
             if payload["kind"] == "target":
                 value = message.message.strip()
@@ -212,13 +230,35 @@ class GiftingChatService:
                 for key, value in selection.items():
                     setattr(intent, key, value)
             return intent
-        except (JWTError, ValidationError, KeyError):
+        except (ValidationError, KeyError):
             return None
+
+    async def continue_gift(self, message, payload, viewer, binding):
+        intent = Intent.model_validate(payload["intent"])
+        unavailable = ChatReply(
+            reply="This gift can only continue from its confirmed target in the same event."
+        )
+        if message.occurrence_id != intent.occurrence_id or message.message or message.selection:
+            return unavailable
+        receipt = await self.actions.repo.receipt(viewer, request_id=UUID(payload["plan_request"]))
+        if (
+            receipt is None
+            or receipt.undone_at is not None
+            or receipt.occurrence_id != intent.occurrence_id
+            or receipt.confirmation_digest != payload["plan_confirmation"]
+        ):
+            return unavailable
+        intent.person_id = receipt.person_id
+        intent.create = False
+        return await self.resolve(intent, viewer, binding, continuing_gift=True)
 
     async def message(self, message: Message, viewer: int) -> ChatReply:
         binding = await self.binding(viewer)
         if message.continuation:
-            intent = self.resume(message, viewer, binding)
+            payload = self.decode_continuation(message.continuation, viewer, binding)
+            if payload and payload["kind"] == "gift":
+                return await self.continue_gift(message, payload, viewer, binding)
+            intent = self.resume(message, payload) if payload else None
             if intent is None:
                 return ChatReply(reply="That choice expired. Tell me again what you want to do.")
         else:
@@ -228,7 +268,7 @@ class GiftingChatService:
             intent.occurrence_id = message.occurrence_id
         return await self.resolve(intent, viewer, binding)
 
-    async def resolve(self, intent, viewer, binding):
+    async def resolve(self, intent, viewer, binding, *, continuing_gift=False):
         def ask(kind, reply, options=()):
             return self.continuation(viewer, binding, intent, kind, reply, options)
 
@@ -270,6 +310,14 @@ class GiftingChatService:
 
         data = await self.context(viewer, intent.occurrence_id)
         if intent.kind == "read":
+            if not any(person["explicit_target"] is not None for person in data["people"]):
+                return ChatReply(
+                    reply=(
+                        "No gift targets are set for this event yet. "
+                        "Tell me who you’re shopping for, for example “Plan gifts for [name]”, "
+                        "and I’ll ask how many."
+                    )
+                )
             needs = [
                 f"{person['person_name']} ({person['remaining']})"
                 for person in data["people"]
@@ -283,8 +331,6 @@ class GiftingChatService:
             )
             if unknown:
                 reply += " Set a gift target for " + ", ".join(unknown) + "."
-            if not data["people"]:
-                reply = "Nobody has been planned for this event yet."
             return ChatReply(reply=reply)
 
         if data["occurrence"]["closed"]:
@@ -342,7 +388,7 @@ class GiftingChatService:
                             "A shared gift can be planned in the event."
                         )
                     )
-                if intent.kind != "plan_recipient":
+                if intent.kind not in GIFT_INTENTS | {"plan_recipient"}:
                     return ChatReply(
                         reply="I couldn't find that recipient. Ask to add them to the event first."
                     )
@@ -355,6 +401,7 @@ class GiftingChatService:
 
         action = {"type": intent.kind, "occurrence_id": intent.occurrence_id}
         review_reply = "Review this change before confirming."
+        plan_first = False
         if intent.create:
             action.update(type="create_recipient", name=intent.recipient)
         else:
@@ -370,23 +417,19 @@ class GiftingChatService:
                 (row for row in data["people"] if row["person_id"] == intent.person_id), None
             )
             explicit_target = person["explicit_target"] if person else None
-            needs_purchase_target = intent.kind == "record_purchase" and (
-                explicit_target is None
-                or (intent.target is not None and intent.target != explicit_target)
-            )
-            if not person or needs_purchase_target:
+            if continuing_gift and (not person or explicit_target != intent.target):
+                return ChatReply(reply="The gift target changed. Ask again for a fresh review.")
+            if not continuing_gift and (explicit_target is None or intent.target is not None):
                 if intent.target is None:
                     return ask("target", "How many gifts should I plan for this recipient first?")
-                action.update(type="plan_recipient", target=intent.target)
-                recipient = next(
-                    (row["person_name"] for row in people if row["person_id"] == intent.person_id),
-                    intent.recipient,
+                action.update(
+                    type="create_recipient" if intent.create else "plan_recipient",
+                    target=intent.target,
                 )
-                verb = "Bought" if intent.kind == "record_purchase" else "Save idea"
-                price = f" for ${intent.price}" if intent.price is not None else ""
+                plan_first = True
                 review_reply = (
-                    "Review and confirm the gift target. Then send this to review the gift. "
-                    f"“{verb} {intent.gift} for {recipient}{price}”"
+                    "Review and confirm the gift target. Then tap Continue with gift "
+                    "to review the gift separately."
                 )
             else:
                 action.update(name=intent.gift, unit_price=intent.price)
@@ -411,4 +454,19 @@ class GiftingChatService:
             return ChatReply(reply="Check the recipient name, gift count, or amount and try again.")
         except AppException as exc:
             return ChatReply(reply=exc.message)
-        return ChatReply(reply=review_reply, preview=preview)
+        if continuing_gift and preview.coverage.target_before != intent.target:
+            return ChatReply(reply="The gift target changed. Ask again for a fresh review.")
+        gift_continuation = None
+        if plan_first:
+            confirmation = ActionConfirmation(
+                **request.model_dump(), preview_token=preview.preview_token
+            )
+            gift_continuation = self.sign_continuation(
+                viewer,
+                binding,
+                intent,
+                "gift",
+                plan_request=str(request.request_id),
+                plan_confirmation=digest(confirmation.model_dump(mode="json")),
+            )
+        return ChatReply(reply=review_reply, preview=preview, gift_continuation=gift_continuation)

@@ -40,3 +40,4 @@ class ChatReply(BaseModel):
     reply: str
     preview: ActionPreview | None = None
     followup: Followup | None = None
+    gift_continuation: str | None = None
