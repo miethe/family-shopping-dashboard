@@ -12,6 +12,7 @@ from app.models.gift import Gift, GiftPriority
 from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.gift_reveal import GiftReveal
 from app.models.gifting_action import GiftingActionReceipt
+from app.models.gifting_agent import GiftingAgentPairing
 from app.models.group import Group, PersonGroup
 from app.models.holiday import Holiday
 from app.models.list import List, ListType, ListVisibility
@@ -38,6 +39,7 @@ __all__ = [
     "PersonBinding",
     "GiftReveal",
     "GiftingActionReceipt",
+    "GiftingAgentPairing",
     "MediaUpload",
     "Occasion",
     "List",

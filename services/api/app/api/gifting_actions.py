@@ -34,3 +34,8 @@ async def confirm(data: ActionConfirmation, svc=Depends(service), user=Depends(g
 @router.post("/receipts/{receipt_id}/undo", response_model=ActionReceipt)
 async def undo(receipt_id: UUID, svc=Depends(service), user=Depends(get_current_user)):
     return await svc.undo(receipt_id, user)
+
+
+@router.get("/receipts/{receipt_id}", response_model=ActionReceipt)
+async def inspect_receipt(receipt_id: UUID, svc=Depends(service), user=Depends(get_current_user)):
+    return await svc.inspect(receipt_id, user)

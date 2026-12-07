@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pair a Confetti agent</title>
+  <style>
+    :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+    body { max-width: 30rem; margin: 10vh auto; padding: 0 1.25rem; }
+    label, input, button { display: block; }
+    input, button, a { min-height: 44px; font: inherit; }
+    input, button { margin-block: .5rem 1rem; padding-inline: .75rem; }
+    input { width: min(16rem, 100%); box-sizing: border-box; }
+    a { display: inline-flex; align-items: center; }
+  </style>
+  <script src="./pair/page.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Pair a Confetti agent</h1>
+    <p>Enter the code from your own local terminal. The agent can read your visible gift plan and propose changes for you to approve.</p>
+    <p id="status" role="status">Checking your Confetti sign-in…</p>
+    <form id="pair" hidden>
+      <label for="code">Pairing code</label>
+      <input id="code" name="code" type="text" required minlength="12" maxlength="12"
+             autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <button type="submit">Approve pairing</button>
+    </form>
+    <a href="/login">Open Confetti sign-in</a>
+  </main>
+</body>
+</html>

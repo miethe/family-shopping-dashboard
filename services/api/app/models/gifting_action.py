@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -22,7 +22,8 @@ class GiftingActionReceipt(TimestampMixin, Base):
     # Keep the original identity after undo removes the created entities.
     occurrence_id: Mapped[int]
     person_id: Mapped[int]
-    gift_id: Mapped[int]
-    placement_id: Mapped[int]
+    gift_id: Mapped[int | None]
+    placement_id: Mapped[int | None]
+    previous: Mapped[dict | None] = mapped_column(JSON)
     applied_revision: Mapped[str] = mapped_column(String(64))
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
