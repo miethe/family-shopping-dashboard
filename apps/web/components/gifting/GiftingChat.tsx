@@ -73,7 +73,7 @@ export function GiftingChat({ initialEvent }: { initialEvent?: number }) {
         <p>Chat couldn’t load your gift plans.</p>
         <Button type="button" variant="outline" onClick={() => { void bindings.refetch(); void events.refetch(); }}>Try again</Button>
       </div> : token && sameSession && bindings.isFetchedAfterMount && events.data ?
-        viewer ? <Conversation key={viewer} viewer={viewer} token={token} initialEvent={initialEvent} events={events.data} /> :
+        viewer ? <Conversation key={JSON.stringify([viewer, token, initialEvent])} viewer={viewer} token={token} initialEvent={initialEvent} events={events.data} /> :
           <p>Chat needs a verified person link. <Link href="/people/identity" className={styles.accountLink}>Open account links</Link></p> :
         <p role="status">Loading your gift plans…</p>}
   </div>;
@@ -89,7 +89,8 @@ function Conversation({ viewer, token, initialEvent, events }: {
   const [turns, setTurns] = useState<{ id: number; message: string; reply: string }[]>([]);
   const [response, setResponse] = useState<ChatReply>();
   const [draft, setDraft] = useState('');
-  const [receipt, setReceipt] = useState<{ result: ChatReceipt; description: string }>();
+  const [lastReceipt, setReceipt] = useState<{ result: ChatReceipt; description: string; recovered?: boolean }>();
+  const [gift, setGift] = useState<{ requestId: string; continuation: string }>();
   const [pending, setPending] = useState<'send' | 'confirm' | 'undo'>();
   const [confirmation, setConfirmation] = useState<ChatConfirmation | null>();
   const [error, setError] = useState('');
@@ -102,11 +103,14 @@ function Conversation({ viewer, token, initialEvent, events }: {
   const store = useMemo(() => chatRecovery(viewer, token), [viewer, token]);
   const secureRecovery = globalThis.isSecureContext !== false && Boolean(globalThis.crypto?.subtle);
   const event = events.find(item => item.id === eventId);
+  const receipt = lastReceipt?.result.occurrence_id === event?.id ? lastReceipt : undefined;
   const followup = response?.followup;
   const preview = response?.preview;
   const choosing = Boolean(followup && followup.kind !== 'target' && followup.options.length);
   const locked = confirmation !== null;
-  const composerDisabled = Boolean(preview || choosing || locked);
+  const canContinue = Boolean(gift && receipt?.result.status === 'applied' &&
+    gift.requestId === receipt.result.request_id && event?.id === receipt.result.occurrence_id);
+  const composerDisabled = Boolean(preview || choosing || locked || canContinue);
   const isCurrent = () => mounted.current && getToken() === token && !getRecipientPreview();
 
   useEffect(() => {
@@ -125,7 +129,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
       if (recovery && 'receiptId' in recovery) {
         try {
           const result = await giftingChatApi.receipt(recovery.receiptId);
-          if (ownsSession()) setReceipt({ result, description: actionLabels[result.type] });
+          if (ownsSession()) setReceipt({ result, description: actionLabels[result.type], recovered: true });
         } catch (failure) {
           if (ownsSession() && !(failure instanceof ApiError && failure.statusCode === 404)) {
             setError('Reload this tab to check your saved change.');
@@ -152,6 +156,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
   function resetConversation() {
     setTurns([]);
     setResponse(undefined);
+    setGift(undefined);
     setDraft('');
     setError('');
   }
@@ -183,25 +188,29 @@ function Conversation({ viewer, token, initialEvent, events }: {
   }
 
   function send(message: string, option?: NonNullable<ChatReply['followup']>['options'][number]) {
-    if (locked || preview || (choosing && !option) || (!message && !option)) return;
+    if (locked || preview || canContinue || (choosing && !option) || (!message && !option)) return;
     if (followup?.kind === 'target' && !option && (!/^\d{1,10}$/.test(message) || Number(message) > 2_147_483_647)) {
       setError('Enter a whole number of gifts, starting at zero.');
       composer.current?.focus();
       return;
     }
-    const input: ChatMessage = {
+    sendTurn({
       message,
       occurrence_id: event?.id,
       continuation: followup?.continuation,
       selection: option?.selection,
-    };
+    }, option?.label ?? message);
+  }
+
+  function sendTurn(input: ChatMessage, label: string) {
     void run('send', async () => {
       const result = await giftingChatApi.message(input);
       if (!isCurrent()) return;
-      setTurns(previous => [...previous.slice(-19), { id: (previous.at(-1)?.id ?? 0) + 1, message: option?.label ?? message, reply: result.reply }]);
+      setTurns(previous => [...previous.slice(-19), { id: (previous.at(-1)?.id ?? 0) + 1, message: label, reply: result.reply }]);
+      setGift(undefined);
       setResponse(result);
       setDraft('');
-      const selectedEvent = result.preview?.action.occurrence_id ?? option?.selection.occurrence_id;
+      const selectedEvent = result.preview?.action.occurrence_id ?? input.selection?.occurrence_id;
       if (selectedEvent !== undefined) setEventId(selectedEvent);
     });
   }
@@ -227,6 +236,8 @@ function Conversation({ viewer, token, initialEvent, events }: {
         }
         if (!isCurrent()) return;
         setConfirmation(request);
+        const continuation = response?.gift_continuation;
+        setGift(continuation ? { requestId: request_id, continuation } : undefined);
       }
       setResponse(undefined);
       setReceipt(undefined);
@@ -240,6 +251,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
           (failure.statusCode === 422 && failure.code === 'VALIDATION_ERROR')
         ) && await store.save(null, isCurrent)) {
           setConfirmation(null);
+          setGift(undefined);
           setError(`${failure.message} Ask again for a fresh review.`);
           return;
         }
@@ -249,7 +261,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
       const saved = await store.save({ receiptId: result.receipt_id }, isCurrent);
       if (!isCurrent()) return;
       const description = review ? `${actionLabels[result.type]} · ${review.recipient_name} · ${review.occurrence_name}` : actionLabels[result.type];
-      setReceipt({ result, description });
+      setReceipt({ result, description, recovered: !review && gift?.requestId !== request_id });
       setConfirmation(null);
       if (!saved) setError('The change was saved. Its confirmation may need to be retried after reload.');
       void invalidateGiftingQueries(queryClient);
@@ -315,11 +327,21 @@ function Conversation({ viewer, token, initialEvent, events }: {
         <div role="status">
           <strong>{receipt.result.status === 'undone' ? 'Change undone' : 'Change saved'}</strong>
           <p>{receipt.description}</p>
+          {receipt.recovered && receipt.result.status === 'applied' &&
+            (receipt.result.type === 'plan_recipient' || receipt.result.type === 'create_recipient') &&
+            <p>The target is saved. If you were adding a gift, send the gift message again after reloading.</p>}
         </div>
-        {receipt.result.status === 'applied' && <Button type="button" variant="outline" disabled={Boolean(pending)} onClick={() => {
+        {canContinue && gift && <div className={styles.controls}>
+          <Button type="button" disabled={Boolean(pending)} onClick={() => sendTurn({
+            message: '', occurrence_id: event?.id, continuation: gift.continuation,
+          }, 'Continue with gift')}>Continue with gift</Button>
+          <Button type="button" variant="outline" disabled={Boolean(pending)} onClick={() => setGift(undefined)}>Cancel gift</Button>
+        </div>}
+        {receipt.result.status === 'applied' && <Button type="button" variant="outline" disabled={Boolean(pending || preview || followup)} onClick={() => {
           void run('undo', async () => {
             const result = await giftingChatApi.undo(receipt.result.receipt_id);
             if (!isCurrent()) return;
+            setGift(undefined);
             setReceipt({ ...receipt, result });
             void invalidateGiftingQueries(queryClient);
           });

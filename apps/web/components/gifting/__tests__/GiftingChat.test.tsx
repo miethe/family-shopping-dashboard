@@ -97,6 +97,103 @@ afterEach(() => {
 });
 
 describe('signed-in gifting chat', () => {
+  function mockFirstGift(gift: ChatPreview) {
+    if (gift.action.type !== 'save_idea' && gift.action.type !== 'record_purchase') throw new Error('Expected gift');
+    const plan: ChatPreview = {
+      ...add,
+      action: { type: 'create_recipient', occurrence_id: 42, name: 'Robin Sample', target: 2 },
+    };
+    const giftPreview = { ...gift, request_id: 'gift-request' };
+    const saved = { ...receipt, type: plan.action.type, gift_id: null, placement_id: null };
+    replyToPost = ({ path, body }) => {
+      if (path === undoPath) return { ...saved, status: 'undone' };
+      if (path === receiptPath) return saved;
+      if (path === confirmPath) return body && 'request_id' in body && body.request_id === 'gift-request'
+        ? { ...receipt, request_id: 'gift-request', type: gift.action.type, gift_id: 3, placement_id: 4 }
+        : saved;
+      if (body?.message === 'Who still needs gifts?') return respond('No gift targets are set for this event yet. Try “Plan gifts for [name]”.');
+      if (body?.continuation === 'gift') return respond('Review the gift.', giftPreview);
+      if (body?.continuation === 'target') return { ...respond('Review the target.', plan), gift_continuation: 'gift' };
+      if (body?.continuation === 'create') return respond('How many gifts?', null, { kind: 'target', continuation: 'target', options: [] });
+      return respond('Add Robin Sample?', null, { kind: 'create_recipient', continuation: 'create', options: [
+        { label: 'Add Robin Sample', selection: { create: true } },
+      ] });
+    };
+    return { plan, giftPreview };
+  }
+
+  async function confirmFirstTarget(user: ReturnType<typeof userEvent.setup>, prompt: string) {
+    await send(user, prompt);
+    await user.click(await screen.findByRole('button', { name: 'Add Robin Sample' }));
+    await send(user, '2', 'How many gifts?');
+    const review = await screen.findByRole('region', { name: 'Review change' });
+    expect(review).toHaveTextContent('Gift targetNot set → 2');
+    expect(screen.queryByRole('button', { name: 'Continue with gift' })).toBeNull();
+    await user.click(within(review).getByRole('button', { name: 'Confirm change' }));
+    return screen.findByRole('button', { name: 'Continue with gift' });
+  }
+
+  it.each([
+    ['I bought a puzzle for Robin for $18', purchase, 'Price per gift$18.00'],
+    ['Save idea kite for Robin', idea, 'GiftKite'],
+  ] as const)('continues from an approved target to a separate gift review for %s', async (prompt, gift, detail) => {
+    const { plan, giftPreview } = mockFirstGift(gift);
+    const user = userEvent.setup();
+    mount(42);
+    await user.click(await screen.findByRole('button', { name: 'Who still needs gifts?' }));
+    expect(await screen.findByText(/No gift targets are set/)).toHaveTextContent('Plan gifts for [name]');
+    const next = await confirmFirstTarget(user, prompt);
+    expect(calls.filter(call => call.path === confirmPath).map(call => call.body)).toEqual([actionBody(plan)]);
+    await user.click(next);
+    expect(await screen.findByRole('region', { name: 'Review change' })).toHaveTextContent(detail);
+    expect(calls.filter(call => call.path === messagePath).at(-1)?.body).toEqual({
+      message: '', occurrence_id: 42, continuation: 'gift',
+    });
+    expect(calls.filter(call => call.path === confirmPath)).toHaveLength(1);
+    await user.click(button('Confirm change'));
+    expect(await screen.findByText('Change saved')).toBeVisible();
+    expect(calls.filter(call => call.path === confirmPath).map(call => call.body)).toEqual([actionBody(plan), actionBody(giftPreview)]);
+  });
+
+  it.each(['cancel', 'undo', 'event', 'account', 'reload'])('clears the pending gift on %s', async (exit) => {
+    mockFirstGift(purchase);
+    const user = userEvent.setup();
+    const owner = mount(42);
+    await confirmFirstTarget(user, 'I bought a puzzle for Robin for $18');
+    if (exit === 'cancel') await user.click(button('Cancel gift'));
+    if (exit === 'undo') {
+      await user.click(button('Undo'));
+      expect(await screen.findByText('Change undone')).toBeVisible();
+    }
+    if (exit === 'event') {
+      await user.selectOptions(screen.getByLabelText('Event'), '43');
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Latest change receipt' })).toBeNull();
+      owner.unmount();
+      mount(43);
+      await waitFor(() => expect(screen.getByLabelText('Message')).toBeEnabled());
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+      await user.selectOptions(screen.getByLabelText('Event'), '42');
+      expect(button('Undo')).toBeEnabled();
+    }
+    if (exit === 'reload') {
+      owner.unmount();
+      mount(42);
+      expect(await screen.findByText(/send the gift message again after reloading/)).toBeVisible();
+      expect(button('Undo')).toBeEnabled();
+    }
+    if (exit === 'account') {
+      auth.user = { id: 6 };
+      auth.token = 'other-synthetic-token';
+      storeToken(auth.token, 600);
+      owner.rerender(owner.view());
+      await waitFor(() => expect(screen.getByLabelText('Message')).toBeEnabled());
+    }
+    expect(screen.queryByRole('button', { name: 'Continue with gift' })).toBeNull();
+    expect(calls.filter(call => call.path === confirmPath)).toHaveLength(1);
+    expect(calls.some(call => call.body?.continuation === 'gift')).toBe(false);
+  });
+
   it('resolves event and recipient, then asks for an explicit target before previewing any change', async () => {
     replyToPost = ({ path, body }) => {
       if (path === confirmPath) return { ...receipt, type: 'plan_recipient', gift_id: null, placement_id: null };
