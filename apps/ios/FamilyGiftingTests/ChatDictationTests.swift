@@ -54,6 +54,45 @@ final class ChatDictationTests: XCTestCase {
         XCTAssertNil(dictation.takeTranscript())
     }
 
+    func testAudioConfigurationChangeDiscardsRecordingAndOffersRetry() async {
+        let speech = TestChatSpeechCapture()
+        let dictation = ChatDictation(speech: speech)
+        await dictation.record(locale: .current)
+
+        speech.callbacks[0](.init(text: "Stale partial"))
+        speech.callbacks[0](.init(text: "Stale final", isFinal: true, audioConfigurationChanged: true))
+
+        XCTAssertEqual(speech.cancelCount, 1)
+        XCTAssertEqual(speech.finishCount, 0)
+        XCTAssertEqual(dictation.phase, .idle)
+        XCTAssertTrue(dictation.transcript.isEmpty)
+        XCTAssertTrue(dictation.canRecord)
+        XCTAssertFalse(dictation.canInsert)
+        XCTAssertEqual(dictation.status, "Audio input changed. Tap Record to start again.")
+    }
+
+    func testQueuedAudioConfigurationChangeInvalidatesFinishingButCannotCancelRetry() async {
+        let speech = TestChatSpeechCapture()
+        let dictation = ChatDictation(speech: speech)
+        await dictation.record(locale: .current)
+        speech.callbacks[0](.init(text: "Stale partial"))
+        dictation.stop()
+
+        speech.callbacks[0](.init(audioConfigurationChanged: true))
+        speech.callbacks[0](.init(text: "Late final", isFinal: true))
+        XCTAssertEqual(dictation.phase, .idle)
+        XCTAssertNil(dictation.takeTranscript())
+
+        await dictation.record(locale: .current)
+        speech.callbacks[1](.init(text: "Fresh draft"))
+        speech.callbacks[0](.init(audioConfigurationChanged: true))
+        XCTAssertEqual(speech.cancelCount, 1)
+        XCTAssertEqual(dictation.phase, .recording)
+        XCTAssertEqual(dictation.transcript, "Fresh draft")
+        speech.callbacks[1](.init(text: "Fresh draft", isFinal: true))
+        XCTAssertEqual(dictation.takeTranscript(), "Fresh draft")
+    }
+
     func testSilenceOffersRetryAndRecognitionFailureKeepsUsefulText() async {
         let speech = TestChatSpeechCapture()
         let dictation = ChatDictation(speech: speech)

@@ -1,14 +1,16 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { Button } from '@/components/ui/button';
 
-type NativeDictation = { postMessage: (action: 'compose') => Promise<string | null> };
+type NativeDictation = {
+  compose: (id: string) => Promise<string | null>;
+  cancel: (id: string) => void;
+};
 
 function nativeDictation() {
-  return (window as Window & { webkit?: { messageHandlers?: { confettiDictation?: NativeDictation } } })
-    .webkit?.messageHandlers?.confettiDictation;
+  return (window as Window & { confettiDictation?: NativeDictation }).confettiDictation;
 }
 
 export function DictateButton({ composer, isCurrent, onInsert, onError }: {
@@ -19,45 +21,58 @@ export function DictateButton({ composer, isCurrent, onInsert, onError }: {
 }) {
   const [available, setAvailable] = useState(false);
   const [listening, setListening] = useState(false);
-  const active = useRef(false);
-  const inFlight = useRef(false);
+  const inFlight = useRef<{ id: string; bridge: NativeDictation } | null>(null);
+  const focusFrame = useRef<number | null>(null);
 
-  useEffect(() => {
-    active.current = true;
+  useLayoutEffect(() => {
     setAvailable(Boolean(nativeDictation()));
-    return () => { active.current = false; };
+    setListening(false);
+    return () => {
+      const request = inFlight.current;
+      inFlight.current = null;
+      if (request) request.bridge.cancel(request.id);
+      if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
+      focusFrame.current = null;
+    };
   }, []);
 
   async function dictate() {
     const field = composer.current;
     const bridge = nativeDictation();
-    if (!field || !bridge || inFlight.current || !isCurrent()) return;
+    if (!field || !bridge || inFlight.current || !isCurrent() || field.disabled || field.readOnly) return;
+    const request = { id: crypto.randomUUID(), bridge };
     const original = field.value;
     const start = field.selectionStart;
     const end = field.selectionEnd;
-    const canInsert = () => active.current && isCurrent() && field === composer.current &&
-      !field.disabled && !field.readOnly && field.value === original;
-    inFlight.current = true;
+    const ownsField = () => isCurrent() && field === composer.current && field.isConnected &&
+      !field.disabled && !field.readOnly;
+    const canInsert = () => inFlight.current === request && ownsField() && field.value === original;
+    inFlight.current = request;
     setListening(true);
     try {
-      const text = (await bridge.postMessage('compose'))?.trim();
+      const text = (await bridge.compose(request.id))?.trim();
       if (!text || !canInsert()) return;
       const left = original.slice(0, start);
       const right = original.slice(end);
       const before = left && !/\s$/.test(left) && !/^[,.!?;:]/.test(text) ? ' ' : '';
       const after = right && !/^[\s,.!?;:]/.test(right) ? ' ' : '';
       const insertion = before + text + after;
-      onInsert(left + insertion + right);
-      requestAnimationFrame(() => {
-        if (!active.current || !isCurrent() || field !== composer.current) return;
+      const updated = left + insertion + right;
+      onInsert(updated);
+      if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
+      focusFrame.current = requestAnimationFrame(() => {
+        focusFrame.current = null;
+        if (inFlight.current || !ownsField() || field.value !== updated) return;
         field.focus();
         field.setSelectionRange(start + insertion.length, start + insertion.length);
       });
     } catch {
       if (canInsert()) onError('Dictation couldn’t open. Try again or use the keyboard microphone.');
     } finally {
-      inFlight.current = false;
-      if (active.current) setListening(false);
+      if (inFlight.current === request) {
+        inFlight.current = null;
+        setListening(false);
+      }
     }
   }
 

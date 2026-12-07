@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, ChatPreview, ChatReply } from '@/lib/api/gifting-chat';
@@ -55,6 +55,14 @@ let calls: ApiCall[];
 let replyToPost: (call: ApiCall) => object | Response;
 const button = (name: string) => screen.getByRole('button', { name });
 
+function mockDictation() {
+  const replies: ((text: string | null) => void)[] = [];
+  const compose = vi.fn((_id: string) => new Promise<string | null>(resolve => { replies.push(resolve); }));
+  const cancel = vi.fn<(id: string) => void>();
+  vi.stubGlobal('confettiDictation', { compose, cancel });
+  return { compose, cancel, replies };
+}
+
 function mount(initialEvent?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = () => <QueryClientProvider client={client}><GiftingChat initialEvent={initialEvent} /></QueryClientProvider>;
@@ -98,33 +106,82 @@ afterEach(() => {
 
 describe('signed-in gifting chat', () => {
   it('inserts dictated text at the selection and waits for Send', async () => {
-    const postMessage = vi.fn(async () => 'a “puzzle”');
-    vi.stubGlobal('webkit', { messageHandlers: { confettiDictation: { postMessage } } });
+    const { compose, replies } = mockDictation();
     const user = userEvent.setup();
     mount(42);
+    const microphone = await screen.findByRole('button', { name: 'Dictate message' });
     const field = await screen.findByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
     await user.type(field, 'I bought something for Jo');
+    expect(field).toHaveValue('I bought something for Jo');
     field.setSelectionRange(9, 18);
-    await user.click(await screen.findByRole('button', { name: 'Dictate message' }));
+    await user.click(microphone);
+    await act(async () => replies[0]('a “puzzle”'));
     await waitFor(() => expect(field).toHaveValue('I bought a “puzzle” for Jo'));
-    expect(postMessage).toHaveBeenCalledWith('compose');
+    expect(compose).toHaveBeenCalledWith(expect.stringMatching(/^[a-f\d-]{36}$/));
     expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
     replyToPost = () => respond('Received');
     await user.click(button('Send'));
     expect(calls.find(call => call.path === messagePath)?.body?.message).toBe('I bought a “puzzle” for Jo');
   });
 
-  it('discards an outstanding transcript after changing events', async () => {
-    let complete!: (value: string) => void;
-    const postMessage = () => new Promise<string>(resolve => { complete = resolve; });
-    vi.stubGlobal('webkit', { messageHandlers: { confettiDictation: { postMessage } } });
+  it('cancels only the outgoing compose request when changing events', async () => {
+    const { compose, cancel, replies } = mockDictation();
     const user = userEvent.setup();
     mount(42);
     await user.click(await screen.findByRole('button', { name: 'Dictate message' }));
     await user.selectOptions(screen.getByLabelText('Event'), '43');
-    complete('a private draft');
-    await waitFor(() => expect(button('Dictate message')).toBeEnabled());
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(compose.mock.calls[0][0]);
+    await user.click(button('Dictate message'));
+    expect(compose.mock.calls[1][0]).not.toBe(compose.mock.calls[0][0]);
+    await act(async () => replies[0]('a private draft'));
+    expect(button('Dictate message')).toBeDisabled();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+    await act(async () => replies[1]('a current draft'));
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('a current draft');
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
+  });
+
+  it('cancels the old composer at account replacement and protects the next draft', async () => {
+    const { compose, cancel, replies } = mockDictation();
+    const user = userEvent.setup();
+    const view = mount(42);
+    await user.type(await screen.findByRole('textbox', { name: 'Message' }), 'Private typed draft');
+    await user.click(button('Dictate message'));
+
+    auth.user = { id: 6 };
+    auth.token = 'next-account-token';
+    storeToken(auth.token, 600);
+    view.rerender(view.view());
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(compose.mock.calls[0][0]);
+
+    const field = await screen.findByRole('textbox', { name: 'Message' });
+    await user.type(field, 'New account draft');
+    await act(async () => replies[0]('Private transcript'));
+    expect(field).toHaveValue('New account draft');
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
+  });
+
+  it('rejects a transcript after the credential expires before React cleanup', async () => {
+    const { replies } = mockDictation();
+    const user = userEvent.setup();
+    mount(42);
+    const field = await screen.findByRole('textbox', { name: 'Message' });
+    await user.type(field, 'Typed draft');
+    await user.click(button('Dictate message'));
+    localStorage.setItem('auth_token_expiry', '1');
+    await act(async () => replies[0]('Expired transcript'));
+    expect(field).toHaveValue('Typed draft');
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
+  });
+
+  it('cancels a pending compose when chat unmounts', async () => {
+    const { compose, cancel, replies } = mockDictation();
+    const user = userEvent.setup();
+    const view = mount(42);
+    await user.click(await screen.findByRole('button', { name: 'Dictate message' }));
+    view.unmount();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(compose.mock.calls[0][0]);
+    await act(async () => replies[0]('Discarded transcript'));
     expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
   });
 
@@ -133,12 +190,13 @@ describe('signed-in gifting chat', () => {
     await screen.findByRole('button', { name: 'Who still needs gifts?' });
     expect(screen.queryByRole('button', { name: 'Dictate message' })).toBeNull();
     view.unmount();
-    vi.stubGlobal('webkit', { messageHandlers: { confettiDictation: { postMessage: async () => null } } });
+    const { replies } = mockDictation();
     const user = userEvent.setup();
     mount(42);
     const field = await screen.findByRole('textbox', { name: 'Message' });
     await user.type(field, 'Keep this');
     await user.click(await screen.findByRole('button', { name: 'Dictate message' }));
+    await act(async () => replies[0](null));
     expect(field).toHaveValue('Keep this');
     expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
   });

@@ -51,6 +51,9 @@
  .club-bottom-nav>a,.club-bottom-nav>button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; font:10px var(--font-family-base); min-height:44px; min-width:0; color:rgb(var(--muted)); }
  .club-bottom-nav [aria-current=page],.club-bottom-nav [data-active=true] { color:rgb(var(--accent)); font-weight:700; }
  .club-bottom-nav [aria-current=page] .nav-icon,.club-bottom-nav [data-active=true] .nav-icon { background:rgb(var(--accent-soft)); box-shadow:0 0 0 5px rgb(var(--accent-soft)); border-radius:5px; }
+ /* Chat shares the document scroll with its footer so the nav cannot cover the composer. */
+ .club-shell--chat .club-content main { padding-bottom:1rem; }
+ .club-shell--chat .club-bottom-nav { position:static; height:auto; }
 }
 /* Dialog positioning utilities have the same specificity as a single class.
    The role selector keeps the sheet geometry authoritative in the shared dialog. */
