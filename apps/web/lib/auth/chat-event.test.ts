@@ -1,4 +1,3 @@
-import { createElement } from 'react';
 import { act, render } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../context/AuthContext';
@@ -29,7 +28,7 @@ it.each([
 });
 
 it('clears this tab’s selected event when another tab changes accounts', () => {
-  const { unmount } = render(createElement(AuthProvider, { children: null }));
+  const { unmount } = render(null, { wrapper: AuthProvider });
   rememberChatEvent('viewer-one', 17);
   act(() => {
     window.dispatchEvent(new StorageEvent('storage', {
