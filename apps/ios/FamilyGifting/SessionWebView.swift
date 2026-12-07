@@ -77,6 +77,7 @@ final class DictationRequest: ObservableObject, Identifiable {
     @Published private(set) var isPresenting = false
     private var finished = false
     private var reply: CheckedContinuation<String?, Never>?
+    private var expiryTask: Task<Void, Never>?
 
     init(id: UUID, url: URL) {
         self.id = id
@@ -95,9 +96,23 @@ final class DictationRequest: ObservableObject, Identifiable {
         }
     }
 
+    func cancelAtExpiry(_ expiry: Date, cancel: @escaping @MainActor () -> Void) {
+        expiryTask = Task {
+            var remaining = expiry.timeIntervalSinceNow
+            while remaining > 0 {
+                do { try await Task.sleep(for: .seconds(remaining)) }
+                catch { return }
+                remaining = expiry.timeIntervalSinceNow
+            }
+            if !Task.isCancelled { cancel() }
+        }
+    }
+
     func finish(_ text: String?) {
         guard !finished else { return }
         finished = true
+        expiryTask?.cancel()
+        expiryTask = nil
         isPresenting = false
         let continuation = reply
         reply = nil
@@ -213,7 +228,6 @@ private struct WebPage: UIViewRepresentable {
         private let dictation: Binding<DictationRequest?>
         private weak var activeWebView: WKWebView?
         private var initialLoad: Task<Void, Never>?
-        private var credentialExpiry: Task<Void, Never>?
         private var activeRequest: DictationRequest?
         var onSessionExpired: @MainActor () -> Void
 
@@ -238,15 +252,6 @@ private struct WebPage: UIViewRepresentable {
             webView.navigationDelegate = self
             webView.uiDelegate = self
 
-            credentialExpiry = Task { [weak self, expiry = session.expiresAt] in
-                var remaining = expiry.timeIntervalSinceNow
-                while remaining > 0 {
-                    do { try await Task.sleep(for: .seconds(remaining)) }
-                    catch { return }
-                    remaining = expiry.timeIntervalSinceNow
-                }
-                if !Task.isCancelled { self?.expireSession() }
-            }
             initialLoad = Task { [weak self, weak webView] in
                 guard let self, let webView, !Task.isCancelled else { return }
                 guard !session.token.isEmpty, session.expiresAt > Date() else {
@@ -264,7 +269,6 @@ private struct WebPage: UIViewRepresentable {
 
         func tearDown(_ webView: WKWebView) {
             initialLoad?.cancel()
-            credentialExpiry?.cancel()
             cancelDictation()
             activeWebView = nil
             webView.navigationDelegate = nil
@@ -396,6 +400,10 @@ private struct WebPage: UIViewRepresentable {
             else { return (NSNull(), nil) }
             let request = DictationRequest(id: id, url: url)
             activeRequest = request
+            request.cancelAtExpiry(session.expiresAt) { [weak self, weak request] in
+                guard let self, let request, activeRequest === request else { return }
+                cancelDictation()
+            }
             defer {
                 if activeRequest === request { cancelDictation() }
             }
@@ -406,7 +414,9 @@ private struct WebPage: UIViewRepresentable {
         }
 
         private func ownsRequest(_ request: DictationRequest, in webView: WKWebView) async -> Bool {
-            guard activeRequest === request, canDictate(in: webView), webView.url == request.url else { return false }
+            guard !Task.isCancelled, activeRequest === request, canDictate(in: webView),
+                  webView.url == request.url
+            else { return false }
             // Verify the nonce against the live document and its current credential. The frame
             // metadata on the original message can survive a same-document history transition.
             let current = try? await webView.callAsyncJavaScript(
@@ -415,7 +425,8 @@ private struct WebPage: UIViewRepresentable {
                 in: nil,
                 contentWorld: .page
             ) as? Bool
-            return current == true && activeRequest === request && canDictate(in: webView) && webView.url == request.url
+            return !Task.isCancelled && current == true && activeRequest === request &&
+                canDictate(in: webView) && webView.url == request.url
         }
 
         private func cancelDictation() {
@@ -460,7 +471,6 @@ private struct WebPage: UIViewRepresentable {
         private func expireSession() {
             guard phase.wrappedValue != .expired, activeWebView != nil else { return }
             cancelDictation()
-            credentialExpiry?.cancel()
             phase.wrappedValue = .expired
             onSessionExpired()
         }
@@ -504,7 +514,7 @@ enum WebSessionScript {
                 && localStorage.getItem("auth_token") === session.token
                 && localStorage.getItem("auth_token_expiry") === session.expiry
                 && !sessionStorage.getItem("confetti_recipient_preview");
-            const ownsRequest = id => pending?.id === id && pending.url === location.href && ownsCredential();
+            const ownsRequest = id => pending !== null && pending.id === id && pending.url === location.href && ownsCredential();
             const cancelDictation = (id = pending?.id) => {
                 if (!pending || id !== pending.id) return;
                 clearInterval(pending.watch);
