@@ -97,6 +97,37 @@ describe("event intake", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Cancelled. Nothing was added.");
   });
 
+  it("keeps review and cancel available on LAN HTTP and disables confirmation", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    vi.stubGlobal("crypto", { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) });
+    const user = userEvent.setup();
+    mount();
+    await stage(user);
+    await preview(user);
+    expect(screen.getByText(/Open the dashboard over HTTPS/)).toBeVisible();
+    expect(button("Confirm once")).toBeDisabled();
+    await user.click(button("Cancel"));
+    expect(giftingApi.confirmAction).not.toHaveBeenCalled();
+  });
+
+  it.each(["throws", "drops the write"])("keeps the preview when session storage %s", async failure => {
+    const user = userEvent.setup();
+    mount();
+    await stage(user);
+    await preview(user);
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      if (failure === "throws") throw new DOMException("Blocked", "SecurityError");
+    });
+    await user.click(button("Confirm once"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Allow site storage/);
+    expect(giftingApi.confirmAction).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry confirmation" })).toBeNull();
+    write.mockRestore();
+    await user.click(button("Confirm once"));
+    await waitFor(() => expect(button("Undo")).toBeEnabled());
+    expect(giftingApi.confirmAction).toHaveBeenCalledTimes(1);
+  });
+
   it("reviews server values for an imported idea, invalidates on edit, then confirms and undoes after reload", async () => {
     const user = userEvent.setup();
     const view = mount();
@@ -126,8 +157,10 @@ describe("event intake", () => {
     expect(giftingApi.undoAction).toHaveBeenCalledWith("receipt-1");
   });
 
-  it("recovers an uncertain purchase by retrying the identical confirmation after refresh", async () => {
-    vi.mocked(giftingApi.confirmAction).mockRejectedValueOnce(new Error("lost response"));
+  it("recovers a lost reply across refresh and a temporary 409 with the identical confirmation", async () => {
+    vi.mocked(giftingApi.confirmAction)
+      .mockRejectedValueOnce(new Error("lost response"))
+      .mockRejectedValueOnce(new ApiError("GIFTING_ACTION_RETRYABLE", "Temporarily busy", 409));
     const user = userEvent.setup();
     const view = mount();
     await stage(user);
@@ -138,12 +171,20 @@ describe("event intake", () => {
     expect(stored).toBeTruthy();
     expect(stored).not.toContain("PUZZLE");
     view.unmount();
-    mount();
+    const replayView = mount();
     const retry = await screen.findByRole("button", { name: "Retry confirmation" });
     expect(giftingApi.confirmAction).toHaveBeenCalledTimes(1);
     await user.click(retry);
-    await screen.findByRole("button", { name: "Undo" });
-    expect(vi.mocked(giftingApi.confirmAction).mock.calls[1]).toEqual(vi.mocked(giftingApi.confirmAction).mock.calls[0]);
+    await screen.findByText(/Confirmation couldn’t be verified/);
+    replayView.unmount();
+    mount();
+    await user.click(await screen.findByRole("button", { name: "Retry confirmation" }));
+    await waitFor(() => expect(button("Undo")).toBeEnabled());
+    await user.click(button("Undo"));
+    expect(await screen.findByText("The intake change was undone.")).toBeVisible();
+    const confirmations = vi.mocked(giftingApi.confirmAction).mock.calls;
+    expect(confirmations).toEqual([confirmations[0], confirmations[0], confirmations[0]]);
+    expect(giftingApi.undoAction).toHaveBeenCalledWith("receipt-1");
   });
 
   it.each(["binding", "account", "recipient preview"])("hides another viewer’s recovery after %s change", async change => {
@@ -230,12 +271,12 @@ describe("event intake", () => {
     expect(button("Preview exact change")).toBeEnabled();
   });
 
-  it("keeps an offline confirmation queued until a viewer check succeeds", async () => {
+  it("keeps a confirmation queued when the viewer check returns a terminal-looking error", async () => {
     const user = userEvent.setup();
     mount();
     await stage(user);
     await preview(user);
-    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error("offline"));
+    vi.mocked(apiClient.get).mockRejectedValueOnce(new ApiError("NOT_FOUND", "Viewer check failed", 404));
     await user.click(button("Confirm once"));
     await screen.findByText(/Confirmation couldn’t be verified/);
     expect(giftingApi.confirmAction).not.toHaveBeenCalled();
@@ -257,6 +298,23 @@ describe("event intake", () => {
     await user.click(button("Undo"));
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be undone");
     expect(button("Undo")).toBeEnabled();
+  });
+
+  it("keeps Undo available after a temporary 409 and retries the same receipt", async () => {
+    const user = userEvent.setup();
+    mount();
+    await stage(user);
+    await preview(user);
+    await user.click(button("Confirm once"));
+    vi.mocked(giftingApi.undoAction).mockRejectedValueOnce(
+      new ApiError("GIFTING_ACTION_RETRYABLE", "Temporarily busy", 409),
+    );
+    await waitFor(() => expect(button("Undo")).toBeEnabled());
+    await user.click(button("Undo"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Temporarily busy");
+    await user.click(button("Undo"));
+    expect(await screen.findByText("The intake change was undone.")).toBeVisible();
+    expect(vi.mocked(giftingApi.undoAction).mock.calls).toEqual([["receipt-1"], ["receipt-1"]]);
   });
 
   it("blocks preview for a closed event", async () => {

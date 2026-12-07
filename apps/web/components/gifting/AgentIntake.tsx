@@ -15,6 +15,8 @@ type EventProps = { id: number; data: RollCallData };
 const sectionClass = "my-5 min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm";
 const fieldClass = "mt-1 block min-h-11 w-full rounded-lg border p-2 text-base";
 const verb = { record_purchase: "Record purchase", save_idea: "Save idea" };
+const secureRecoveryMessage = "Open the dashboard over HTTPS to confirm with retry and Undo protection.";
+const blockedStorageMessage = "Confirmation needs browser session storage for retry and Undo. Allow site storage and try again.";
 
 function isHumanSession(token: string) {
   return !getRecipientPreview() && getToken() === token;
@@ -79,10 +81,12 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
   const [storageWarning, setStorageWarning] = useState(false);
   const [busy, setBusy] = useState<"preview" | "confirm" | "undo" | null>(null);
   const inFlight = useRef(false);
+  const mounted = useRef(false);
   const previewRegion = useRef<HTMLDivElement>(null);
   const revision = useRef(0);
   const queryClient = useQueryClient();
   const store = useMemo(() => intakeRecovery(id, viewer, token), [id, viewer, token]);
+  const secureRecovery = globalThis.isSecureContext !== false && !!globalThis.crypto?.subtle;
 
   const roster = data.roster === "suggested" ? [] : data.people;
   const person = roster.find(row => String(row.person_id) === personId);
@@ -90,11 +94,15 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
 
   useEffect(() => {
     let current = true;
+    mounted.current = true;
     setRecovery(null);
     void store.load().then(result => {
       if (current && isHumanSession(token)) setRecovery(result);
     });
-    return () => { current = false; };
+    return () => {
+      current = false;
+      mounted.current = false;
+    };
   }, [store, token]);
 
   useEffect(() => {
@@ -128,23 +136,26 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
     setDraft(next);
   }
 
+  const isCurrent = () => mounted.current && isHumanSession(token);
+
   async function save(next: IntakeRecovery) {
     setRecovery(next);
-    const saved = await store.save(next, () => isHumanSession(token));
-    if (!saved && isHumanSession(token)) setStorageWarning(true);
+    const saved = await store.save(next, isCurrent);
+    if (isCurrent()) setStorageWarning(!saved);
   }
 
   async function run(operation: NonNullable<typeof busy>, work: () => Promise<void>, options: {
-    onError?: (error: unknown) => void | Promise<void>;
-    prepare?: () => Promise<void>;
+    onError?: (error: unknown, attempted: boolean) => void | Promise<void>;
+    prepare?: () => Promise<boolean>;
   } = {}) {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(operation);
     setIssue("");
     setMessage("");
+    let attempted = false;
     try {
-      await options.prepare?.();
+      if (options.prepare && !await options.prepare()) return;
       if (!navigator.onLine) throw new Error("You’re offline. Reconnect and try again.");
       if (!await checkViewer()) {
         invalidatePreview();
@@ -154,10 +165,12 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
         setIssue("Your viewer changed. Reload the event to continue.");
         return;
       }
+      if (!isCurrent()) return;
+      attempted = true;
       await work();
     } catch (error) {
-      if (isHumanSession(token)) {
-        if (options.onError) await options.onError(error);
+      if (isCurrent()) {
+        if (options.onError) await options.onError(error, attempted);
         else setIssue(error instanceof Error ? error.message : "The request failed. Try again.");
       }
     } finally {
@@ -198,7 +211,7 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
   }
 
   function confirmOnce() {
-    if (!recovery) return;
+    if (!recovery || !secureRecovery) return;
     const pending = recovery.pending ?? (preview && {
       request_id: preview.request_id, preview_token: preview.preview_token, action: preview.action,
     });
@@ -208,7 +221,7 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
       roster.find(row => row.person_id === pending.action.person_id)?.person_name;
     void run("confirm", async () => {
       const result = await giftingApi.confirmAction(pending);
-      if (!isHumanSession(token)) return;
+      if (!isCurrent()) return;
       setDraft(null);
       setPreview(null);
       setText("");
@@ -224,9 +237,24 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
       await invalidateGiftingQueries(queryClient);
     }, {
       // Preserve the confirmed intent even when the viewer check is temporarily offline.
-      prepare: recovery.pending ? undefined : () => save({ ...recovery, pending }),
-      onError: async error => {
-        if (error instanceof ApiError && [404, 409, 422].includes(error.statusCode)) {
+      prepare: async () => {
+        const next = { ...recovery, pending };
+        const saved = await store.save(next, isCurrent);
+        if (!isCurrent()) return false;
+        if (!saved) {
+          setIssue(blockedStorageMessage);
+          return false;
+        }
+        setRecovery(next);
+        setStorageWarning(false);
+        return true;
+      },
+      onError: async (error, attempted) => {
+        if (attempted && error instanceof ApiError && (
+          (error.statusCode === 404 && error.code === "NOT_FOUND") ||
+          (error.statusCode === 409 && error.code === "CONFLICT") ||
+          (error.statusCode === 422 && error.code === "VALIDATION_ERROR")
+        )) {
           setPreview(null);
           await save({ receipt: recovery.receipt });
           setIssue(error.message || "The action is unavailable. Review the event and preview again.");
@@ -242,15 +270,17 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
     const { receipt } = recovery;
     void run("undo", async () => {
       const result = await giftingApi.undoAction(receipt.receipt_id);
-      if (!isHumanSession(token)) return;
+      if (!isCurrent()) return;
       if (result.status === "undone") {
         await save({});
         setMessage("The intake change was undone.");
         await invalidateGiftingQueries(queryClient);
       }
     }, {
-      onError: async error => {
-        if (error instanceof ApiError && error.statusCode === 404) await save({});
+      onError: async (error, attempted) => {
+        if (attempted && error instanceof ApiError && error.statusCode === 404 && error.code === "NOT_FOUND") {
+          await save({});
+        }
         setIssue((error as Error).message);
       },
     });
@@ -266,6 +296,7 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
   return <section aria-label="Confetti intake" className={sectionClass}>
     <h2 className="font-serif text-2xl">Tell Confetti</h2>
     <p className="mt-1 text-sm text-slate-600">Type or dictate one purchase or idea, or paste a JSON proposal. You’ll review it before saving.</p>
+    {!secureRecovery && <p className="mt-2 text-sm">{secureRecoveryMessage}</p>}
     {data.closed && <p className="mt-2 text-sm">Reopen this event to add gifts or undo a change.</p>}
     <label className="mt-3 block text-sm font-medium" htmlFor={inputId}>What should I add?</label>
     <textarea id={inputId} rows={2} maxLength={8192} value={text} disabled={locked}
@@ -307,7 +338,7 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
         <p>Quantity {preview.action.quantity} · {preview.action.unit_price === null ? "Unit price unknown" : `${preview.action.currency} ${preview.action.unit_price} per unit`}</p>
         <p className="mt-2 text-sm">{preview.coverage.bought_before} bought → {preview.coverage.bought_after}; {preview.coverage.ideas_before} ideas → {preview.coverage.ideas_after}; {preview.coverage.remaining_before} remaining → {preview.coverage.remaining_after} (target {preview.coverage.target}).</p>
         <p className="mt-1 text-xs text-slate-600">Preview expires {new Date(preview.expires_at).toLocaleTimeString()}.</p>
-        {!pending && <Button type="button" className="mt-2" onClick={confirmOnce} disabled={locked || !person}>
+        {!pending && <Button type="button" className="mt-2" onClick={confirmOnce} disabled={locked || !person || !secureRecovery}>
           {busy === "confirm" ? "Confirming…" : "Confirm once"}
         </Button>}
       </div>}
@@ -329,7 +360,7 @@ function IntakeForm({ id, data, token, viewer, checkViewer }: EventProps & {
       <p role="status">{issue || (busy === "confirm"
         ? "Checking the confirmation…"
         : "A confirmation is awaiting its receipt. Retry to recover the result.")}</p>
-      <Button type="button" onClick={confirmOnce} disabled={!!busy}>
+      <Button type="button" onClick={confirmOnce} disabled={!!busy || !secureRecovery}>
         {busy === "confirm" ? "Confirming…" : "Retry confirmation"}
       </Button>
     </div>}

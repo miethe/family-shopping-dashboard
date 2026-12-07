@@ -45,7 +45,7 @@ export function intakeRecovery(eventId: number, viewer: string, token: string) {
         if (!isCurrent()) return false;
         if (stored) sessionStorage.setItem(storageKey, stored);
         else sessionStorage.removeItem(storageKey);
-        return true;
+        return sessionStorage.getItem(storageKey) === (stored || null);
       } catch {
         return false;
       }

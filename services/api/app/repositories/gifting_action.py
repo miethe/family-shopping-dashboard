@@ -55,11 +55,17 @@ class GiftingActionRepository(GiftingRepository):
             await self.session.commit()
         except DBAPIError as exc:
             await self.session.rollback()
-            if isinstance(exc, IntegrityError) or getattr(exc.orig, "sqlstate", None) in {
+            if getattr(exc.orig, "sqlstate", None) in {
                 "40001",
                 "40P01",
                 "55P03",
             }:
+                raise AppException(
+                    "GIFTING_ACTION_RETRYABLE",
+                    "Gifting is temporarily busy. Retry the same action.",
+                    409,
+                ) from None
+            if isinstance(exc, IntegrityError):
                 raise AppException(
                     "CONFLICT", "The gifting state changed. Preview again.", 409
                 ) from None

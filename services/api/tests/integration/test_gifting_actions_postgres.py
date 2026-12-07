@@ -18,6 +18,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.models.gift_person import GiftPerson
+from app.models.occurrence import RecipientEnvelope
 from app.models.person_binding import PersonBinding
 from app.repositories.gift import GiftRepository
 from app.repositories.gifting_action import GiftingActionRepository
@@ -131,6 +132,34 @@ async def test_concurrent_confirmations_and_revision_checked_undo(client, scene,
     assert one.status_code == two.status_code == 200, (one.text, two.text)
     assert one.json() == two.json() == {**second, "status": "undone"}
     assert await table_counts(async_session) == (1, 1, 2, 1)
+
+
+async def test_receipt_replay_and_undo_after_transient_lock_conflict(client, scene, async_session):
+    body = confirmation(await preview(client, scene, request(scene)))
+    committed = await confirm(client, scene, body)
+    assert committed.status_code == 200, committed.text
+    receipt = committed.json()
+
+    # Hold the exact row that replay and Undo acquire with NOWAIT.
+    await async_session.execute(
+        select(RecipientEnvelope.id)
+        .where(RecipientEnvelope.id == scene["envelope_id"])
+        .with_for_update()
+    )
+    async with asyncio.timeout(10):
+        for response in (await confirm(client, scene, body), await undo(client, scene, receipt)):
+            assert response.status_code == 409, response.text
+            assert response.json()["error"]["code"] == "GIFTING_ACTION_RETRYABLE"
+    await async_session.rollback()
+
+    replay = await confirm(client, scene, body)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == receipt
+    assert await table_counts(async_session) == (1, 1, 1, 1)
+    undone = await undo(client, scene, receipt)
+    assert undone.status_code == 200, undone.text
+    assert undone.json() == {**receipt, "status": "undone"}
+    assert await table_counts(async_session) == (0, 0, 1, 0)
 
 
 async def test_recipient_detach_commits_before_waiting_undo(
