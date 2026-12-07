@@ -143,6 +143,48 @@ export interface MatchReceipt {
   placement_id: number;
   undo_token: string;
 }
+export interface GiftingAction {
+  type: "record_purchase" | "save_idea";
+  occurrence_id: number;
+  person_id: number;
+  name: string;
+  quantity: number;
+  unit_price: string | null;
+  currency: "USD";
+}
+export interface GiftingActionRequest {
+  request_id: string;
+  action: GiftingAction;
+}
+export interface GiftingActionConfirmation extends GiftingActionRequest {
+  preview_token: string;
+}
+export interface GiftingActionPreview extends GiftingActionConfirmation {
+  expires_at: string;
+  occurrence_name: string;
+  occurrence_date: string;
+  recipient_name: string;
+  phase: "bought" | "considering";
+  coverage: {
+    target: number;
+    bought_before: number;
+    bought_after: number;
+    ideas_before: number;
+    ideas_after: number;
+    remaining_before: number;
+    remaining_after: number;
+  };
+}
+export interface GiftingActionReceipt {
+  receipt_id: string;
+  request_id: string;
+  type: "record_purchase" | "save_idea";
+  occurrence_id: number;
+  person_id: number;
+  gift_id: number;
+  placement_id: number;
+  status: "applied" | "undone";
+}
 export type GroupShape = "per_person" | "shared_pot" | "exchange";
 export interface GroupProgress {
   bought: number;
@@ -206,6 +248,16 @@ export const giftingApi = {
     apiClient.post<MatchReceipt>(`${rollCallPath(id)}/matches`, { gift_id: giftId, person_id: personId }),
   undoMatch: (id: number, receipt: MatchReceipt) =>
     apiClient.post<{ placement_id: number }>(`${rollCallPath(id)}/matches/${receipt.placement_id}/undo`, { undo_token: receipt.undo_token }),
+  previewAction: (input: GiftingActionRequest) =>
+    apiClient.post<GiftingActionPreview>(`${base}/actions/preview`, input),
+  confirmAction: (input: GiftingActionConfirmation) =>
+    apiClient.post<GiftingActionReceipt>(`${base}/actions/confirm`, {
+      request_id: input.request_id,
+      action: input.action,
+      preview_token: input.preview_token,
+    }),
+  undoAction: (receiptId: string) =>
+    apiClient.post<GiftingActionReceipt>(`${base}/actions/receipts/${encodeURIComponent(receiptId)}/undo`),
   create: (data: {
     occasion_id: number;
     date: string;

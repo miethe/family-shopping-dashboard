@@ -2,7 +2,7 @@
 
 import hmac
 from collections import defaultdict
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from app.core.config import settings
@@ -50,6 +50,13 @@ def sum_totals(rows) -> Totals:
         for phase, count in row.phases.items():
             result.phases[phase] += count
     return result
+
+
+def roll_call_counts(items, count_allowance: int | None) -> tuple[int, int, int]:
+    bought = sum(item.quantity for item in items if item.phase != "considering")
+    ideas = sum(item.quantity for item in items if item.phase == "considering")
+    target = count_allowance if count_allowance is not None else 1
+    return bought, ideas, target
 
 
 def closet_state(phase: str, status: GiftStatus) -> ClosetState:
@@ -374,9 +381,7 @@ class GiftingService:
             if own:
                 continue
             items = placements[envelope]
-            bought = sum(item.quantity for item in items if item.phase != "considering")
-            ideas = sum(item.quantity for item in items if item.phase == "considering")
-            target = count if count is not None else 1
+            bought, ideas, target = roll_call_counts(items, count)
             row = RollCallPerson(
                 person_id=person.id,
                 person_name=person.display_name,
@@ -506,8 +511,10 @@ class GiftingService:
         return await self.occurrence(row.id, user_id)
 
     async def close(self, identifier, data, user_id):
-        row = await self.repo.require(Occurrence, identifier)
-        row.closed = data.closed
+        row = await self.repo.lock_occurrence(identifier)
+        if row.closed != data.closed:
+            row.closed = data.closed
+            row.updated_at = datetime.now(UTC)
         await self.repo.save(row)
         return await self.occurrence(identifier, user_id)
 

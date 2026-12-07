@@ -15,6 +15,7 @@ import { RecipientAvatar } from "./RecipientAvatar";
 import { firstName, recipientColor } from "./recipients";
 import { coverage, distinctIdeas } from "./roll-call";
 import styles from "./roll-call.module.css";
+import { AgentIntake } from "./AgentIntake";
 
 const colors = ["butter", "mint", "pink", "lavender", "blue"];
 const dragType = "application/x-confetti-idea";
@@ -129,6 +130,7 @@ function RollCall({ id, data }: { id: number; data: RollCallData }) {
         </div>
         <p className={styles.note}>not counting surprises for you</p>
       </div>
+      <AgentIntake id={id} data={data} />
       <div className={styles.layout}>
         <section className={styles.roll} aria-labelledby="roll-call-people">
           <div className={styles.rollHeading} data-matching={matching}>

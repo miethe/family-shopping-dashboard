@@ -74,7 +74,9 @@ class CommentService:
             - Parent entity existence is NOT validated (polymorphic reference)
             - Frontend should ensure parent_id is valid before creating comment
         """
-        if not await gift_parent_is_visible(self.session, data.parent_type, data.parent_id):
+        if not await gift_parent_is_visible(
+            self.session, data.parent_type, data.parent_id, attaching=True
+        ):
             raise NotFoundError()
 
         # Create comment in database

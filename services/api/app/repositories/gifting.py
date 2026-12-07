@@ -1,5 +1,7 @@
 """All persistence for occurrence gifting; legacy catalog and lists remain reusable."""
 
+from datetime import UTC, datetime
+
 from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -173,9 +175,9 @@ class GiftingRepository:
                 "CONFLICT", "This group name is already used in the event", 409
             ) from None
 
-    async def placements(
+    def placement_query(
         self, user_id: int, *, occurrence_id: int | None = None,
-        placement_id: int | None = None, envelope_id: int | None = None, lock: bool = False,
+        placement_id: int | None = None, envelope_id: int | None = None,
     ):
         # Gift reads inherit the session's slice-1 ORM criteria.
         query = (
@@ -192,6 +194,15 @@ class GiftingRepository:
             query = query.where(OccurrenceGift.envelope_id == envelope_id)
         if placement_id is not None:
             query = query.where(OccurrenceGift.id == placement_id)
+        return query
+
+    async def placements(
+        self, user_id: int, *, occurrence_id: int | None = None,
+        placement_id: int | None = None, envelope_id: int | None = None, lock: bool = False,
+    ):
+        query = self.placement_query(
+            user_id, occurrence_id=occurrence_id, placement_id=placement_id, envelope_id=envelope_id
+        )
         if lock:
             query = query.with_for_update(of=OccurrenceGift).execution_options(populate_existing=True)
         return (await self.session.execute(query)).all()
@@ -361,7 +372,9 @@ class GiftingRepository:
         item, _ = rows[0]
         if phase == "bought" and item.phase != "bought":
             await record_purchase_account(self.session, gift.id, user_id)
-        item.phase = phase
+        if item.phase != phase:
+            item.phase = phase
+            item.updated_at = datetime.now(UTC)
         await self._write_catalog_status(gift.id, STATUS_BY_PHASE[phase], synced_metadata(gift))
         return await self.save(item)
 
