@@ -11,6 +11,7 @@ from app.family_record.repository import FamilyRecordRepository
 from app.models.gift import GiftStatus
 from app.models.occurrence import Occurrence
 from app.models.person import Person
+from app.repositories.gift_visibility import masked_wish_ids
 from app.repositories.gifting import GiftingRepository
 from app.repositories.placement_status import STANDALONE_STATUS
 from app.schemas.gifting import (
@@ -77,6 +78,7 @@ def match_undo_token(item, occurrence_id: int, user_id: int) -> str:
 
 class GiftingService:
     def __init__(self, session):
+        self.session = session
         self.repo = GiftingRepository(session)
         self.family = FamilyRecordRepository(session)
 
@@ -102,6 +104,9 @@ class GiftingService:
                     for item, gift in placements
                     if item.envelope_id == envelope.id
                 ]
+                if not (gifts or envelope.planned or envelope.money_allowance is not None
+                        or envelope.count_allowance is not None):
+                    continue
                 totals = Totals()
                 for gift in gifts:
                     totals.phases[gift.phase] += gift.quantity
@@ -189,13 +194,13 @@ class GiftingService:
         occurrence, name = await self.repo.closet_event(identifier)
         gifts_by_envelope = await self.closet_gifts(identifier, user_id)
         shelves = []
-        for person, envelope_id, own, linked, money, count in await self.repo.closet_recipients(
+        for person, envelope_id, own, _linked, money, count, planned in await self.repo.closet_recipients(
             occurrence, user_id
         ):
             gifts = gifts_by_envelope.get(envelope_id, [])
             # Capture can create a blank envelope as a side effect. An empty shelf
             # needs evidence of participation independent of that capture.
-            if not (own or linked or money is not None or count is not None or gifts):
+            if not (own or planned or money is not None or count is not None or gifts):
                 continue
             shelves.append(
                 (
@@ -225,7 +230,7 @@ class GiftingService:
         people = {}
         children = set()
         participants = set()
-        for person, envelope, own, linked, money, count in sorted(
+        for person, envelope, own, linked, money, count, planned in sorted(
             await self.repo.closet_recipients(occurrence, user_id, include_candidates=True),
             key=lambda row: (row[0].display_name.casefold(), row[0].id),
         ):
@@ -242,7 +247,7 @@ class GiftingService:
                 money_target=None if own else money,
                 covered=None if own else is_covered(progress, count, money),
             )
-            if own or linked or money is not None or count is not None or gifts:
+            if own or linked or planned or money is not None or count is not None or gifts:
                 participants.add(person.id)
             if is_child(person.birthdate, occurrence.date):
                 children.add(person.id)
@@ -364,13 +369,13 @@ class GiftingService:
         for item, _ in await self.repo.placements(user_id, occurrence_id=occurrence.id):
             placements[item.envelope_id].append(item)
         people = []
-        for person, envelope_id, own, linked, money, count in await self.repo.closet_recipients(
+        for person, envelope_id, own, _linked, money, count, planned in await self.repo.closet_recipients(
             occurrence, user_id
         ):
             items = placements[envelope_id]
             # Match the Closet's participation rule. A hidden capture can leave
             # an incidental envelope, which alone must never add a row.
-            if own or not (linked or money is not None or count is not None or items):
+            if own or not (planned or money is not None or count is not None or items):
                 continue
             bought = sum(item.quantity for item in items if item.phase != "considering")
             ideas = sum(item.quantity for item in items if item.phase == "considering")
@@ -465,7 +470,7 @@ class GiftingService:
         return await self.occurrence(identifier, user_id)
 
     async def place(self, envelope_id, data, user_id):
-        item, gift = await self.repo.place(envelope_id, data)
+        item, gift = await self.repo.place(envelope_id, data, user_id)
         return GiftCard(
             id=gift.id,
             name=gift.name,
@@ -488,11 +493,17 @@ class GiftingService:
         row = await self.repo.capture(data, user_id)
         return GiftCard(id=row.id, name=row.name, url=row.url, price=row.price)
 
+    @staticmethod
+    def idea_card(gift, masked):
+        if gift.id in masked:
+            wish = gift.creator_wish
+            return GiftCard(id=gift.id, name=wish["name"], url=wish["url"], price=wish["price"])
+        return GiftCard(id=gift.id, name=gift.name, url=gift.url, price=gift.price)
+
     async def ideas(self, user_id):
-        return [
-            GiftCard(id=g.id, name=g.name, url=g.url, price=g.price)
-            for g in await self.repo.idea_cards(user_id)
-        ]
+        gifts = await self.repo.idea_cards(user_id)
+        masked = await masked_wish_ids(self.session, [gift.id for gift in gifts])
+        return [self.idea_card(gift, masked) for gift in gifts]
 
     async def person(self, identifier, user_id):
         person = await self.repo.require(Person, identifier)
@@ -501,14 +512,15 @@ class GiftingService:
         else:
             interests = person.interests
         groups = {"ideas": {}, "wishlist": {}}
-        for gift, kind in await self.repo.person_lists(identifier, user_id):
-            groups[kind.value][gift.id] = GiftCard(
-                id=gift.id, name=gift.name, url=gift.url, price=gift.price
-            )
-        for gift in await self.repo.floating_ideas(identifier):
-            groups["ideas"][gift.id] = GiftCard(
-                id=gift.id, name=gift.name, url=gift.url, price=gift.price
-            )
+        listed = await self.repo.person_lists(identifier, user_id)
+        floating = await self.repo.floating_ideas(identifier)
+        masked = await masked_wish_ids(
+            self.session, [gift.id for gift, _ in listed] + [gift.id for gift in floating]
+        )
+        for gift, kind in listed:
+            groups[kind.value][gift.id] = self.idea_card(gift, masked)
+        for gift in floating:
+            groups["ideas"][gift.id] = self.idea_card(gift, masked)
         occurrences = [
             o
             for o in await self.occurrences(user_id)

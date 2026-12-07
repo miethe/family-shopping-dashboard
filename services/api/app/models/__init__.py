@@ -2,18 +2,20 @@
 
 from app.models.activity import ActivityLog
 from app.models.apple_challenge import AppleChallenge
-from app.models.base import BaseModel, TimestampMixin
 from app.models.auth_session import AuthSession
+from app.models.base import BaseModel, TimestampMixin
 from app.models.brand import Brand
 from app.models.comment import Comment, CommentParentType
 from app.models.entity_budget import EntityBudget
 from app.models.field_option import FieldOption
 from app.models.gift import Gift, GiftPriority
 from app.models.gift_person import GiftPerson, GiftPersonRole
-from app.models.holiday import Holiday
+from app.models.gift_reveal import GiftReveal
 from app.models.group import Group, PersonGroup
+from app.models.holiday import Holiday
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
+from app.models.media_upload import MediaUpload
 from app.models.occasion import Occasion, OccasionType
 from app.models.pending_apple_link import PendingAppleLink
 from app.models.person import Person, PersonOccasion
@@ -33,6 +35,8 @@ __all__ = [
     "User",
     "Person",
     "PersonBinding",
+    "GiftReveal",
+    "MediaUpload",
     "Occasion",
     "List",
     "Gift",

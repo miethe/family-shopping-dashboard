@@ -8,6 +8,8 @@ from jose import JWTError, jwt
 from app.core.config import settings
 
 NATIVE_SESSION_CLAIM = "native_session"
+VIEWER_AUDIENCE = "confetti-recipient-preview"
+VIEWER_PREVIEW_SECONDS = 15 * 60
 
 
 class AuthService:
@@ -144,6 +146,28 @@ class AuthService:
             payload[NATIVE_SESSION_CLAIM] = True
 
         return jwt.encode(payload, self.secret_key, algorithm=self.algorithm)
+
+    def create_viewer_token(self, owner_id: int, person_id: int) -> str:
+        now = datetime.now(timezone.utc)
+        return jwt.encode(
+            {"sub": str(owner_id), "person_id": person_id, "aud": VIEWER_AUDIENCE,
+             "iat": now, "exp": now + timedelta(seconds=VIEWER_PREVIEW_SECONDS)},
+            self.secret_key, algorithm=self.algorithm,
+        )
+
+    def decode_viewer_token(self, token: str) -> int | None:
+        try:
+            payload = jwt.decode(
+                token, self.secret_key, algorithms=[self.algorithm], audience=VIEWER_AUDIENCE,
+                options={"require_aud": True, "require_exp": True, "require_sub": True},
+            )
+            person_id = payload.get("person_id")
+            if (int(payload["sub"]) == settings.HOUSEHOLD_OWNER_USER_ID
+                    and type(person_id) is int and person_id > 0):
+                return person_id
+        except (JWTError, ValueError):
+            pass
+        return None
 
     def decode_token(self, token: str, *, legacy_refresh: bool = False) -> int | None:
         """

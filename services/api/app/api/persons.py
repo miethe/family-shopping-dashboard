@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_current_user, get_gift_db
+from app.core.deps import get_current_user, get_gift_db, require_household_owner
 from app.core.exceptions import NotFoundError
 from app.schemas.base import PaginatedResponse
 from app.schemas.person import (
@@ -316,7 +316,7 @@ async def update_person(
 )
 async def delete_person(
     person_id: int,
-    current_user_id: int = Depends(get_current_user),
+    current_user_id: int = Depends(require_household_owner),
     db: AsyncSession = Depends(get_gift_db),
 ) -> None:
     """

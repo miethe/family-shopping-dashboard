@@ -4,7 +4,7 @@ import { createContext, useContext, useState, useEffect, useCallback, ReactNode 
 import { getQueryClient } from '@/lib/query-client';
 import { useRouter } from 'next/navigation';
 import type { User, AuthState } from '../auth/types';
-import { getToken, storeToken, clearToken, isViewerStorageChange } from '../auth/storage';
+import { getToken, storeToken, clearToken, isAccountStorageChange, isViewerStorageChange, setRecipientPreview } from '../auth/storage';
 import { login as apiLogin, register as apiRegister, getCurrentUser } from '../auth/api';
 
 interface AuthContextType extends AuthState {
@@ -65,11 +65,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     function reloadForViewerChange(event: StorageEvent) {
       if (event.storageArea === window.localStorage && isViewerStorageChange(event.key)) {
+        if (isAccountStorageChange(event.key)) setRecipientPreview(null);
         window.location.reload();
       }
     }
+    function reloadRestoredPage(event: PageTransitionEvent) {
+      if (event.persisted) window.location.reload();
+    }
     window.addEventListener('storage', reloadForViewerChange);
-    return () => window.removeEventListener('storage', reloadForViewerChange);
+    window.addEventListener('pageshow', reloadRestoredPage);
+    return () => {
+      window.removeEventListener('storage', reloadForViewerChange);
+      window.removeEventListener('pageshow', reloadRestoredPage);
+    };
   }, []);
 
   /**

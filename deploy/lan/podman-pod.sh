@@ -37,6 +37,7 @@ case "${1:-}" in
       -e "DATABASE_URL=postgresql+psycopg://gifting:${POSTGRES_PASSWORD}@postgres:5432/family_gifting" \
       -e "JWT_SECRET_KEY=${JWT_SECRET_KEY}" -e "CORS_ORIGINS=${LAN_ORIGIN}" -e PUBLIC_API_URL= -e UPLOAD_DIR=/tmp/uploads \
       -e "APPLE_HOUSEHOLD_EMAILS=${APPLE_HOUSEHOLD_EMAILS:-}" -e "HOUSEHOLD_EMAILS=${HOUSEHOLD_EMAILS:-}" \
+    -e "HOUSEHOLD_OWNER_USER_ID=${HOUSEHOLD_OWNER_USER_ID:-}" \
       -e UVICORN_HOST=127.0.0.1 -e FORWARDED_ALLOW_IPS=127.0.0.1 \
       -v "${UPVOL}:/tmp/uploads" "localhost/${POD}-api"
     podman container exists "${POD}-web" || podman run -d --pod "$POD" --name "${POD}-web" --restart unless-stopped "localhost/${POD}-web" \

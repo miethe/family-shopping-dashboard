@@ -127,8 +127,8 @@ async def test_family_record_postgres(client, auth_service, monkeypatch):
             await session.flush()
             session.add_all(
                 [
-                    PersonBinding(user_id=recipient.id, person_id=nick.id),
-                    PersonBinding(user_id=buyer.id, person_id=buyer_person.id),
+                    PersonBinding(user_id=recipient.id, person_id=nick.id, verified=True),
+                    PersonBinding(user_id=buyer.id, person_id=buyer_person.id, verified=True),
                 ]
             )
             gift = Gift(name="Synthetic surprise", purchaser_id=buyer_person.id)

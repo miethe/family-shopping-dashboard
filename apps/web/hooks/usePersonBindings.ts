@@ -5,7 +5,9 @@ import { notifyPersonBindingChanged } from '@/lib/auth/storage';
 
 interface PersonBindings {
   viewer_person_id: number | null;
-  bindings: { user_id: number; person_id: number; email: string }[];
+  can_manage: boolean;
+  accounts: { user_id: number; email: string }[];
+  bindings: { user_id: number; person_id: number; email: string; verified: boolean }[];
 }
 
 export function usePersonBindings() {
@@ -20,9 +22,9 @@ export function usePersonBindings() {
 
 export function useChangePersonBinding() {
   return useMutation({
-    mutationFn: ({ personId, claim }: { personId: number; claim: boolean }) =>
-      claim
-        ? apiClient.post<void>(`/person-bindings/${personId}`)
+    mutationFn: ({ personId, userId }: { personId: number; userId: number | null }) =>
+      userId !== null
+        ? apiClient.post<void>(`/person-bindings/${personId}`, { user_id: userId })
         : apiClient.delete<void>(`/person-bindings/${personId}`),
     retry: false,
     // Start a fresh page and query cache under the new visibility policy.

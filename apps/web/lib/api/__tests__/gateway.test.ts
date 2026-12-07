@@ -1,10 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiClient } from '../client';
+import { setRecipientPreview } from '@/lib/auth/storage';
 import { websocketUrl } from '@/lib/websocket/url';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 it('sends authenticated API requests and filters through the current phone origin', async () => {
@@ -40,4 +42,24 @@ it('preserves an explicit WebSocket host and existing query parameters', () => {
   expect(url.host).toBe('localhost:8030');
   expect(url.searchParams.get('topic')).toBe('demo');
   expect(url.searchParams.get('token')).toBe('sample');
+});
+
+it('uses the preview credential for reads and writes until the owner explicitly exits', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] });
+  vi.stubGlobal('fetch', fetchMock);
+  localStorage.setItem('auth_token', 'owner-token');
+  const client = new ApiClient('/api/v1');
+  setRecipientPreview({ accessToken: 'preview-token', personName: 'Synthetic recipient', expiresAt: Date.now() + 60_000 });
+
+  await client.get('/gifting/occurrences/23/closet');
+  await client.get('/gifting/budgets', { year: 2026 });
+  await client.patch('/gifting/gifts/47', { phase: 'given' });
+  expect(fetchMock.mock.calls.map(([, request]) => request.headers.Authorization))
+    .toEqual(Array(3).fill('Bearer preview-token'));
+  expect(fetchMock.mock.calls.every(([, request]) => request.cache === 'no-store')).toBe(true);
+  expect(localStorage.getItem('auth_token')).toBe('owner-token');
+
+  setRecipientPreview(null);
+  await client.get('/gifting/occurrences/23/closet');
+  expect(fetchMock.mock.lastCall?.[1].headers.Authorization).toBe('Bearer owner-token');
 });

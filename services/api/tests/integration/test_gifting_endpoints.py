@@ -236,9 +236,10 @@ async def test_catalog_status_uses_visible_phases_and_writes_through(
 async def test_event_warnings_count_only_visible_envelopes_and_gifts(
     client, buyer_headers, test_occasion, test_person, test_gift, async_session
 ):
+    from sqlalchemy import select
+
     from app.models.person import Person
     from app.models.person_binding import PersonBinding
-    from sqlalchemy import select
 
     own = await async_session.scalar(select(PersonBinding.person_id))
     second = Person(display_name="Synthetic second recipient")
@@ -282,7 +283,7 @@ async def test_gift_sheet_places_gift_and_hides_it_from_recipient(
     viewer = User(email="synthetic-recipient@example.test", password_hash="unused")
     async_session.add(viewer)
     await async_session.flush()
-    async_session.add(PersonBinding(user_id=viewer.id, person_id=test_person.id))
+    async_session.add(PersonBinding(user_id=viewer.id, person_id=test_person.id, verified=True))
     await async_session.commit()
     viewer_token = auth_service.create_access_token(user_id=viewer.id)
     recipient_headers = {"Authorization": f"Bearer {viewer_token}"}

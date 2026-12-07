@@ -1,72 +1,246 @@
 """Shared SQL policy for recipient-scoped gift reads."""
 
 from collections.abc import Collection
+from functools import wraps
 
-from sqlalchemy import event, exists, or_, select
+from sqlalchemy import event, exists, or_, select, union_all
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, aliased, with_loader_criteria
 from sqlalchemy.sql import CompoundSelect, Select
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.core.config import settings
+from app.core.exceptions import ForbiddenError, NotFoundError
 from app.models.activity import ActivityLog
+from app.models.brand import Brand
 from app.models.comment import Comment
 from app.models.entity_budget import EntityBudget
-from app.models.gift import Gift, GiftStatus
+from app.models.gift import Gift
 from app.models.gift_person import GiftPerson, GiftPersonRole
+from app.models.gift_reveal import GiftPurchaseAccount, GiftRecipientHold, GiftReveal
 from app.models.list import List
 from app.models.list_item import ListItem
 from app.models.occurrence import OccurrenceGift, RecipientEnvelope
-from app.models.store import GiftStore
-from app.repositories.person_binding import recipient_ids_for
-from app.repositories.placement_status import standalone_status
+from app.models.person import Person
+from app.models.person_binding import PersonBinding
+from app.models.store import GiftStore, Store
+from app.models.user import User
+from app.repositories.person_binding import recipient_ids_for, verified_person_ids
 
 
-def visible_gift_predicate(
-    recipient_ids: Collection[int] | Select | CompoundSelect,
-    gift=Gift,
-) -> ColumnElement[bool]:
-    """Select received gifts and gifts unrelated to any protected recipient."""
-    recipients = tuple(recipient_ids) if isinstance(recipient_ids, Collection) else recipient_ids
+def gift_recipients(gift=Gift):
+    """Recipient relationships through direct links, lists and event placements."""
     links = GiftPerson.__table__
     items = ListItem.__table__
     lists = List.__table__
     placements = OccurrenceGift.__table__
     envelopes = RecipientEnvelope.__table__
-    direct = exists(
-        select(1).where(
-            links.c.gift_id == gift.id,
-            links.c.person_id.in_(recipients),
-            links.c.role == GiftPersonRole.RECIPIENT,
-        )
-    ).correlate(gift)
-    list_gifts = (
-        select(1)
-        .select_from(items.join(lists, lists.c.id == items.c.list_id))
-        .where(
-            items.c.gift_id == gift.id,
-            lists.c.person_id.in_(recipients),
-        )
-    )
-    list_owned = exists(list_gifts).correlate(gift)
-    placed = exists(
-        select(1)
-        .select_from(placements.join(envelopes, envelopes.c.id == placements.c.envelope_id))
-        .where(
+    holds = GiftRecipientHold.__table__
+    wish = Gift.__table__.alias()
+    return union_all(
+        select(links.c.person_id).where(
+            links.c.gift_id == gift.id, links.c.role == GiftPersonRole.RECIPIENT,
+        ).correlate(gift),
+        select(lists.c.person_id).select_from(items.join(lists)).where(
+            items.c.gift_id == gift.id, lists.c.person_id.is_not(None),
+        ).correlate(gift),
+        select(envelopes.c.person_id).select_from(placements.join(envelopes)).where(
             placements.c.gift_id == gift.id,
-            envelopes.c.person_id.in_(recipients),
-        )
-    ).correlate(gift)
-    return or_(standalone_status(gift) == GiftStatus.RECEIVED.value, ~(direct | list_owned | placed))
-
-
-def _visible_gift_ids(user_id: int) -> Select:
-    # Criteria target the base mapper, so the aliased policy subquery stays independent.
-    gift = aliased(Gift)
-    return (
-        select(gift.id)
-        .where(visible_gift_predicate(recipient_ids_for(user_id), gift))
-        .correlate(None)
+        ).correlate(gift),
+        select(holds.c.person_id).where(holds.c.gift_id == gift.id).correlate(gift),
+        select(wish.c.creator_wish["person_id"].as_integer()).where(
+            wish.c.id == gift.id, wish.c.creator_wish["person_id"].as_integer().is_not(None),
+        ).correlate(gift),
     )
+
+
+def account_person_ids(user_id: int, person_id: int | None = None):
+    if person_id is not None:
+        return (person_id,)
+    # A retained claim can restrict visibility, but cannot verify purchaser identity.
+    return select(PersonBinding.person_id).where(PersonBinding.user_id == user_id).correlate(None)
+
+
+def visible_gift_predicate(
+    recipient_ids: Collection[int] | Select | CompoundSelect,
+    gift=Gift,
+    *,
+    user_id: int | None = None,
+    person_id: int | None = None,
+) -> ColumnElement[bool]:
+    """Apply recipient protection before considering account provenance."""
+    recipients = tuple(recipient_ids) if isinstance(recipient_ids, Collection) else recipient_ids
+    people = Person.__table__
+    reveals = GiftReveal.__table__
+    protects_person = people.c.id.in_(recipients)
+    if user_id is not None:
+        is_creator = gift.creator_user_id == user_id
+        provenance = or_(
+            is_creator, has_purchase_record(gift, user_id), is_verified_purchaser(gift, user_id),
+        ).is_(True)
+        account_people = account_person_ids(user_id, person_id)
+        is_own_recipient = people.c.id.in_(account_people)
+        if person_id is None:
+            is_own_recipient |= ~exists(account_people) | (is_creator & (
+                people.c.id == gift.creator_wish["person_id"].as_integer()
+            ))
+        protects_person = is_own_recipient | (protects_person & ~provenance)
+    return ~exists(
+        select(1)
+        .where(
+            protects_person,
+            people.c.id.in_(gift_recipients(gift)),
+            ~exists(select(1).where(
+                reveals.c.gift_id == gift.id, reveals.c.person_id == people.c.id,
+            ).correlate(gift, people)),
+        )
+        .correlate(gift)
+    )
+
+
+def has_purchase_record(gift, user_id: int):
+    purchases = GiftPurchaseAccount.__table__
+    return exists(select(1).where(
+        purchases.c.gift_id == gift.id, purchases.c.user_id == user_id,
+    ).correlate(gift))
+
+
+async def record_purchase_account(session: AsyncSession, gift_id: int, user_id: int | None):
+    if user_id is not None:
+        insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+        await session.execute(
+            insert(GiftPurchaseAccount).values(gift_id=gift_id, user_id=user_id)
+            .on_conflict_do_nothing()
+        )
+
+
+def is_verified_purchaser(gift, user_id: int):
+    people = verified_person_ids(user_id)
+    links = GiftPerson.__table__
+    return or_(
+        gift.purchaser_id.in_(people),
+        exists(select(1).where(
+            links.c.gift_id == gift.id,
+            links.c.person_id.in_(people),
+            links.c.role == GiftPersonRole.PURCHASER,
+        ).correlate(gift)),
+    )
+
+
+def viewer_gift_predicate(user_id: int, person_id: int | None, gift=Gift):
+    return visible_gift_predicate(
+        recipient_ids_for(user_id, person_id), gift, user_id=user_id, person_id=person_id
+    )
+
+
+def creator_wish_visible(user_id: int, person_id: int | None, gift=Gift):
+    recipient = gift.creator_wish["person_id"].as_integer()
+    same_viewer = recipient.is_not(None) if person_id is None else recipient == person_id
+    return (
+        (gift.creator_user_id == user_id) & same_viewer
+        & gift.creator_wish["deleted"].as_boolean().is_not(True)
+    )
+
+
+def masked_wish_predicate(user_id: int, person_id: int | None, gift=Gift):
+    return creator_wish_visible(user_id, person_id, gift) & ~viewer_gift_predicate(
+        user_id, person_id, gift
+    )
+
+
+def with_creator_wishes(read):
+    """Opt in only where the response explicitly serializes the creator's projection."""
+    @wraps(read)
+    async def wrapped(self, *args, **kwargs):
+        if "gift_viewer_id" not in self.session.info:
+            return await read(self, *args, **kwargs)
+        previous = self.session.info.get("include_creator_wishes", False)
+        self.session.info["include_creator_wishes"] = True
+        try:
+            return await read(self, *args, **kwargs)
+        finally:
+            self.session.info["include_creator_wishes"] = previous
+    return wrapped
+
+
+def _gift_ids_matching(predicate, user_id: int, person_id: int | None) -> Select:
+    gift = aliased(Gift)
+    return select(gift.id).where(predicate(user_id, person_id, gift)).correlate(None)
+
+
+def _wish_item_visible(item, user_id: int, wish_ids: Select):
+    return (
+        item.creator_wish["user_id"].as_integer() == user_id
+    ) & item.gift_id.in_(wish_ids)
+
+
+async def masked_wish_ids(session: AsyncSession, gift_ids: Collection[int]) -> set[int]:
+    if "gift_viewer_id" not in session.info or not gift_ids:
+        return set()
+    user_id = session.info["gift_viewer_id"]
+    person_id = session.info.get("gift_viewer_person_id")
+    return set(await session.scalars(
+        select(Gift.id).where(
+            Gift.id.in_(gift_ids),
+            masked_wish_predicate(user_id, person_id),
+        ).execution_options(gift_write_receipt=True)
+    ))
+
+
+def catalog_entry_visible(model, user_id: int, gift_ids: Select):
+    if model is Brand:
+        gifts = Gift.__table__
+        used = exists(select(1).where(gifts.c.brand_id == model.id, gifts.c.id.in_(gift_ids)))
+    else:
+        links = GiftStore.__table__
+        used = exists(select(1).where(links.c.store_id == model.id, links.c.gift_id.in_(gift_ids)))
+    return or_(model.shared.is_(True), model.creator_user_id == user_id, used.correlate(model))
+
+
+async def legacy_reveal_candidates(session: AsyncSession):
+    reveals = GiftReveal.__table__
+    return (await session.execute(
+        select(Gift.id, Person.id)
+        .join(Person, Person.id.in_(gift_recipients()))
+        .where(
+            Gift.legacy_reveal_candidate.is_(True),
+            ~exists(select(1).where(
+                reveals.c.gift_id == Gift.id, reveals.c.person_id == Person.id,
+            )),
+        )
+        .order_by(Gift.id, Person.id)
+    )).all()
+
+
+async def reveal_gift(session: AsyncSession, gift_id: int, person_id: int, actor_id: int) -> None:
+    gift = await session.scalar(select(Gift).where(Gift.id == gift_id).with_for_update())
+    if gift is None or not await session.scalar(
+        select(Gift.id).where(Gift.id == gift_id, person_id_in_gift(person_id))
+    ):
+        raise NotFoundError(message="Gift or recipient not found")
+    if actor_id != settings.HOUSEHOLD_OWNER_USER_ID:
+        purchaser = await session.scalar(
+            select(Gift.id).where(
+                Gift.id == gift_id,
+                or_(has_purchase_record(Gift, actor_id), is_verified_purchaser(Gift, actor_id)),
+            )
+        )
+        if purchaser is None:
+            raise ForbiddenError(message="Only the owner or a recorded purchaser can reveal this gift")
+    if await session.get(GiftReveal, (gift_id, person_id)) is None:
+        session.add(GiftReveal(gift_id=gift_id, person_id=person_id))
+        session.add(ActivityLog(
+            action="GIFT_REVEALED", actor_id=actor_id, entity_type="gift", entity_id=gift_id,
+            entity_name=gift.name, extra_data={"person_id": person_id},
+        ))
+    await session.commit()
+
+
+def person_id_in_gift(person_id: int):
+    return exists(select(1).where(Person.__table__.c.id == person_id,
+                                  Person.__table__.c.id.in_(gift_recipients())).correlate(Gift))
 
 
 def gift_reference_visible(gift_ids: Select, kind, identifier) -> ColumnElement[bool]:
@@ -77,8 +251,11 @@ def gift_reference_visible(gift_ids: Select, kind, identifier) -> ColumnElement[
     )
 
 
-def scope_gift_reads(session: AsyncSession, user_id: int) -> None:
+def scope_gift_reads(
+    session: AsyncSession, user_id: int, person_id: int | None = None
+) -> None:
     session.info["gift_viewer_id"] = user_id
+    session.info["gift_viewer_person_id"] = person_id
 
 
 @event.listens_for(Session, "do_orm_execute")
@@ -92,12 +269,36 @@ def filter_gift_reads(state: ORMExecuteState) -> None:
         or state.execution_options.get("gift_write_receipt")
     ):
         return
-    gift_ids = _visible_gift_ids(user_id)
+    person_id = state.session.info.get("gift_viewer_person_id")
+    gift_ids = _gift_ids_matching(viewer_gift_predicate, user_id, person_id)
+    wish_ids = _gift_ids_matching(creator_wish_visible, user_id, person_id)
+    gift_visible = viewer_gift_predicate(user_id, person_id)
+    item_visible = ListItem.gift_id.in_(gift_ids)
+    items = ListItem.__table__
+    visible_item_row = items.c.gift_id.in_(gift_ids)
+    if state.session.info.get("include_creator_wishes"):
+        gift_visible |= creator_wish_visible(user_id, person_id)
+        item_visible |= _wish_item_visible(ListItem, user_id, wish_ids)
+        visible_item_row |= _wish_item_visible(items.c, user_id, wish_ids)
+    visible_items = exists(
+        select(1).where(items.c.list_id == List.id, visible_item_row).correlate(List)
+    )
     state.statement = state.statement.options(
         with_loader_criteria(
-            Gift, visible_gift_predicate(recipient_ids_for(user_id)), propagate_to_loaders=False
+            Gift, gift_visible, propagate_to_loaders=False
         ),
-        with_loader_criteria(ListItem, ListItem.gift_id.in_(gift_ids), propagate_to_loaders=False),
+        with_loader_criteria(
+            Brand, catalog_entry_visible(Brand, user_id, gift_ids), propagate_to_loaders=False
+        ),
+        with_loader_criteria(
+            Store, catalog_entry_visible(Store, user_id, gift_ids), propagate_to_loaders=False
+        ),
+        with_loader_criteria(
+            List,
+            or_(List.generated_for_gift.is_(False), List.user_id == user_id, visible_items),
+            propagate_to_loaders=False,
+        ),
+        with_loader_criteria(ListItem, item_visible, propagate_to_loaders=False),
         with_loader_criteria(
             GiftStore, GiftStore.gift_id.in_(gift_ids), propagate_to_loaders=False
         ),
@@ -108,7 +309,16 @@ def filter_gift_reads(state: ORMExecuteState) -> None:
         ),
         with_loader_criteria(
             Comment,
-            gift_reference_visible(gift_ids, Comment.parent_type, Comment.parent_id),
+            or_(
+                gift_reference_visible(gift_ids, Comment.parent_type, Comment.parent_id),
+                (Comment.author_id == user_id) & or_(
+                    (Comment.parent_type == "gift")
+                    & Comment.parent_id.in_(wish_ids),
+                    (Comment.parent_type == "list_item") & Comment.parent_id.in_(
+                        select(items.c.id).where(_wish_item_visible(items.c, user_id, wish_ids))
+                    ),
+                ),
+            ),
             propagate_to_loaders=False,
         ),
         with_loader_criteria(
@@ -119,14 +329,21 @@ def filter_gift_reads(state: ORMExecuteState) -> None:
     )
 
 
-async def gift_is_visible(session: AsyncSession, gift_id: int, user_id: int) -> bool:
+async def gift_is_visible(
+    session: AsyncSession, gift_id: int, user_id: int, person_id: int | None = None
+) -> bool:
+    viewer_exists = (
+        exists(select(User.id).where(User.id == user_id)) if person_id is None
+        else exists(select(Person.id).where(Person.id == person_id))
+    )
     return bool(
         await session.scalar(
             select(
-                exists(
+                viewer_exists & exists(
                     select(1)
                     .select_from(Gift.__table__)
-                    .where(Gift.id == gift_id, visible_gift_predicate(recipient_ids_for(user_id)))
+                    .where(Gift.id == gift_id,
+                           viewer_gift_predicate(user_id, person_id))
                 )
             ).execution_options(gift_write_receipt=True)
         )

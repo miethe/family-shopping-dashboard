@@ -3,7 +3,16 @@
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    UniqueConstraint,
+    false,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import BaseModel
@@ -25,6 +34,7 @@ class RecipientEnvelope(BaseModel):
     __tablename__ = "recipient_envelopes"
     occurrence_id: Mapped[int] = mapped_column(ForeignKey("occurrences.id"), index=True)
     person_id: Mapped[int] = mapped_column(ForeignKey("persons.id"), index=True)
+    planned: Mapped[bool] = mapped_column(default=False, server_default=false())
     money_allowance: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     count_allowance: Mapped[int | None] = mapped_column(Integer)
     __table_args__ = (

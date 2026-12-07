@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 
+from app.core.config import settings
 from app.models.occasion import Occasion
 
 
@@ -78,9 +79,10 @@ async def test_update_occasion(
 
 @pytest.mark.asyncio
 async def test_delete_occasion(
-    client: AsyncClient, auth_headers: dict[str, str], test_occasion: Occasion
+    client: AsyncClient, auth_headers: dict[str, str], test_occasion: Occasion, test_user, monkeypatch
 ) -> None:
     """Test deleting an occasion."""
+    monkeypatch.setattr(settings, "HOUSEHOLD_OWNER_USER_ID", test_user.id)
     response = await client.delete(
         f"/api/v1/occasions/{test_occasion.id}", headers=auth_headers
     )

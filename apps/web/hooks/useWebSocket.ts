@@ -24,6 +24,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { getRecipientPreview } from '@/lib/auth/storage';
 import { useAuth } from './useAuth';
 import { websocketUrl } from '@/lib/websocket/url';
 import type {
@@ -54,7 +55,8 @@ export interface UseWebSocketReturn {
 }
 
 export function useWebSocket(options: WSOptions = {}): UseWebSocketReturn {
-  const { token, isAuthenticated } = useAuth();
+  const { token: authToken, isAuthenticated } = useAuth();
+  const token = getRecipientPreview()?.accessToken ?? authToken;
   const config = { ...DEFAULT_OPTIONS, ...options };
 
   const [state, setState] = useState<WSConnectionState>('disconnected');

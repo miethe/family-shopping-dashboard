@@ -1,10 +1,11 @@
 """List management API routes for gift lists."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, get_gift_db
 from app.core.exceptions import NotFoundError, ValidationError
+from app.repositories.list import ListRepository
 from app.schemas.base import PaginatedResponse
 from app.schemas.list import ListCreate, ListResponse, ListUpdate, ListWithItems
 from app.schemas.list_item import ListItemCreate, ListItemResponse, ListItemWithGift
@@ -307,6 +308,10 @@ async def update_list(
     """
     service = ListService(db)
 
+    await ListRepository(db).prepare_owner_change(
+        list_id, current_user_id,
+        remove_recipient=data.person_id is not None, replacement_id=data.person_id,
+    )
     try:
         updated_list = await service.update(list_id, data)
 
@@ -359,9 +364,9 @@ async def delete_list(
     Note:
         - Cascades delete to all list items
         - Operation is permanent and cannot be undone
-        - No authorization checks
     """
     service = ListService(db)
+    await ListRepository(db).prepare_owner_change(list_id, current_user_id, remove_recipient=True)
     deleted = await service.delete(list_id)
 
     if not deleted:
@@ -431,7 +436,6 @@ async def get_list_items(
     Note:
         - Requires authentication via Bearer token
         - Returns items ordered by creation date (newest first)
-        - No authorization checks
     """
     list_service = ListService(db)
 

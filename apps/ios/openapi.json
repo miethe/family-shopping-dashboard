@@ -368,6 +368,38 @@
         "title": "AssignmentUpdate",
         "type": "object"
       },
+      "BindingAccount": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "email"
+        ],
+        "title": "BindingAccount",
+        "type": "object"
+      },
+      "BindingChange": {
+        "properties": {
+          "user_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "BindingChange",
+        "type": "object"
+      },
       "Body_upload_image_api_v1_upload_image_post": {
         "properties": {
           "file": {
@@ -4049,6 +4081,24 @@
         "title": "JewelrySizes",
         "type": "object"
       },
+      "LegacyRevealCandidate": {
+        "properties": {
+          "gift_id": {
+            "title": "Gift Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gift_id",
+          "person_id"
+        ],
+        "title": "LegacyRevealCandidate",
+        "type": "object"
+      },
       "ListCreate": {
         "properties": {
           "name": {
@@ -5526,24 +5576,41 @@
           "user_id": {
             "title": "User Id",
             "type": "integer"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
           }
         },
         "required": [
           "user_id",
           "person_id",
-          "email"
+          "email",
+          "verified"
         ],
         "title": "PersonClaim",
         "type": "object"
       },
       "PersonClaims": {
         "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/BindingAccount"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
           "bindings": {
             "items": {
               "$ref": "#/components/schemas/PersonClaim"
             },
             "title": "Bindings",
             "type": "array"
+          },
+          "can_manage": {
+            "default": false,
+            "title": "Can Manage",
+            "type": "boolean"
           },
           "viewer_person_id": {
             "anyOf": [
@@ -7049,6 +7116,76 @@
         "title": "StoreUpdate",
         "type": "object"
       },
+      "StoreWithGiftCount": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "gift_count": {
+            "default": 0,
+            "title": "Gift Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "mark_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark Url"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name",
+          "id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "StoreWithGiftCount",
+        "type": "object"
+      },
       "StyleAndAccessories": {
         "additionalProperties": false,
         "properties": {
@@ -7495,6 +7632,24 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "ViewerPreview": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_in"
+        ],
+        "title": "ViewerPreview",
         "type": "object"
       },
       "YearRollup": {
@@ -10475,6 +10630,36 @@
         ]
       }
     },
+    "/api/v1/gifts/legacy-reveal-candidates": {
+      "get": {
+        "operationId": "list_legacy_reveal_candidates_api_v1_gifts_legacy_reveal_candidates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LegacyRevealCandidate"
+                  },
+                  "title": "Response List Legacy Reveal Candidates Api V1 Gifts Legacy Reveal Candidates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Legacy Reveal Candidates",
+        "tags": [
+          "gifts"
+        ]
+      }
+    },
     "/api/v1/gifts/linked-to-person/{person_id}": {
       "get": {
         "operationId": "get_gifts_by_linked_person_api_v1_gifts_linked_to_person__person_id__get",
@@ -11151,6 +11336,55 @@
           }
         ],
         "summary": "Detach a person from a gift",
+        "tags": [
+          "gifts"
+        ]
+      }
+    },
+    "/api/v1/gifts/{gift_id}/reveal/{person_id}": {
+      "post": {
+        "operationId": "reveal_for_recipient_api_v1_gifts__gift_id__reveal__person_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gift_id",
+            "required": true,
+            "schema": {
+              "title": "Gift Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "title": "Person Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reveal For Recipient",
         "tags": [
           "gifts"
         ]
@@ -12726,7 +12960,7 @@
     },
     "/api/v1/person-bindings/{person_id}": {
       "delete": {
-        "operationId": "undo_claim_api_v1_person_bindings__person_id__delete",
+        "operationId": "unbind_person_api_v1_person_bindings__person_id__delete",
         "parameters": [
           {
             "in": "path",
@@ -12758,13 +12992,13 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Undo Claim",
+        "summary": "Unbind Person",
         "tags": [
           "person-bindings"
         ]
       },
       "post": {
-        "operationId": "claim_person_api_v1_person_bindings__person_id__post",
+        "operationId": "bind_person_api_v1_person_bindings__person_id__post",
         "parameters": [
           {
             "in": "path",
@@ -12776,6 +13010,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindingChange"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
             "description": "No Content"
@@ -12796,7 +13040,54 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Claim Person",
+        "summary": "Bind Person",
+        "tags": [
+          "person-bindings"
+        ]
+      }
+    },
+    "/api/v1/person-bindings/{person_id}/preview": {
+      "post": {
+        "operationId": "preview_person_api_v1_person_bindings__person_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "title": "Person Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewerPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Person",
         "tags": [
           "person-bindings"
         ]
@@ -13547,7 +13838,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StoreResponse"
+                  "$ref": "#/components/schemas/StoreWithGiftCount"
                 }
               }
             },
