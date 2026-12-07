@@ -71,17 +71,37 @@ private enum PagePhase: Equatable {
 }
 
 @MainActor
-private final class DictationRequest: Identifiable {
-    let id = UUID()
+final class DictationRequest: ObservableObject, Identifiable {
+    let id: UUID
+    let url: URL
+    @Published private(set) var isPresenting = false
+    private var finished = false
     private var reply: CheckedContinuation<String?, Never>?
 
-    init(_ reply: CheckedContinuation<String?, Never>) {
-        self.reply = reply
+    init(id: UUID, url: URL) {
+        self.id = id
+        self.url = url
+    }
+
+    func present(_ show: () -> Void) async -> String? {
+        await withCheckedContinuation { reply in
+            guard !finished, self.reply == nil else {
+                reply.resume(returning: nil)
+                return
+            }
+            self.reply = reply
+            isPresenting = true
+            show()
+        }
     }
 
     func finish(_ text: String?) {
-        reply?.resume(returning: text)
+        guard !finished else { return }
+        finished = true
+        isPresenting = false
+        let continuation = reply
         reply = nil
+        continuation?.resume(returning: text)
     }
 }
 
@@ -125,12 +145,10 @@ private struct SessionPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sheet(item: $dictation) { request in
-            ChatDictationSheet { text in
-                request.finish(text)
-                dictation = nil
-            }
-            .onDisappear { request.finish(nil) }
+        .sheet(item: Binding(get: { dictation }, set: { [presented = dictation] next in
+            if next == nil, let presented { finish(presented, text: nil) }
+        })) { request in
+            DictationPresentation(request: request) { finish(request, text: $0) }
         }
         .onChange(of: phase) {
             if phase != .loaded { cancelDictation() }
@@ -139,8 +157,24 @@ private struct SessionPage: View {
     }
 
     private func cancelDictation() {
-        dictation?.finish(nil)
-        dictation = nil
+        if let request = dictation { finish(request, text: nil) }
+    }
+
+    private func finish(_ request: DictationRequest, text: String?) {
+        request.finish(text)
+        if dictation === request { dictation = nil }
+    }
+}
+
+private struct DictationPresentation: View {
+    @ObservedObject var request: DictationRequest
+    let finish: (String?) -> Void
+
+    var body: some View {
+        if request.isPresenting {
+            ChatDictationSheet { finish($0) }
+                .onDisappear { finish(nil) }
+        }
     }
 }
 
@@ -171,8 +205,6 @@ private struct WebPage: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
-        private static let bridge = "familyGiftingSession"
-        private static let dictationBridge = "confettiDictation"
         private static let loadError = "Check your connection and try again."
         private static let registrationError = "Registration is unavailable in the app."
 
@@ -181,6 +213,8 @@ private struct WebPage: UIViewRepresentable {
         private let dictation: Binding<DictationRequest?>
         private weak var activeWebView: WKWebView?
         private var initialLoad: Task<Void, Never>?
+        private var credentialExpiry: Task<Void, Never>?
+        private var activeRequest: DictationRequest?
         var onSessionExpired: @MainActor () -> Void
 
         init(session: WebSession, phase: Binding<PagePhase>, dictation: Binding<DictationRequest?>, onSessionExpired: @escaping @MainActor () -> Void) {
@@ -192,10 +226,10 @@ private struct WebPage: UIViewRepresentable {
 
         func makeWebView(configuration: WKWebViewConfiguration) -> WKWebView {
             let content = configuration.userContentController
-            let script = sessionScript()
+            let script = WebSessionScript.source(origin: session.origin, token: session.token, expiresAt: session.expiresAt)
             if let script {
-                content.add(self, name: Self.bridge)
-                content.addScriptMessageHandler(self, contentWorld: .page, name: Self.dictationBridge)
+                content.add(self, name: WebSessionScript.bridge)
+                content.addScriptMessageHandler(self, contentWorld: .page, name: WebSessionScript.dictationBridge)
                 content.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
 
@@ -204,6 +238,15 @@ private struct WebPage: UIViewRepresentable {
             webView.navigationDelegate = self
             webView.uiDelegate = self
 
+            credentialExpiry = Task { [weak self, expiry = session.expiresAt] in
+                var remaining = expiry.timeIntervalSinceNow
+                while remaining > 0 {
+                    do { try await Task.sleep(for: .seconds(remaining)) }
+                    catch { return }
+                    remaining = expiry.timeIntervalSinceNow
+                }
+                if !Task.isCancelled { self?.expireSession() }
+            }
             initialLoad = Task { [weak self, weak webView] in
                 guard let self, let webView, !Task.isCancelled else { return }
                 guard !session.token.isEmpty, session.expiresAt > Date() else {
@@ -221,13 +264,14 @@ private struct WebPage: UIViewRepresentable {
 
         func tearDown(_ webView: WKWebView) {
             initialLoad?.cancel()
-            dictation.wrappedValue?.finish(nil)
+            credentialExpiry?.cancel()
+            cancelDictation()
             activeWebView = nil
             webView.navigationDelegate = nil
             webView.uiDelegate = nil
             webView.stopLoading()
-            webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.bridge)
-            webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.dictationBridge, contentWorld: .page)
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: WebSessionScript.bridge)
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: WebSessionScript.dictationBridge, contentWorld: .page)
             webView.configuration.userContentController.removeAllUserScripts()
         }
 
@@ -286,7 +330,13 @@ private struct WebPage: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            if webView === activeWebView, phase.wrappedValue != .expired { phase.wrappedValue = .loading }
+            guard webView === activeWebView, phase.wrappedValue != .expired else { return }
+            cancelDictation()
+            phase.wrappedValue = .loading
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            if webView === activeWebView { cancelDictation() }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -302,12 +352,14 @@ private struct WebPage: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            if webView === activeWebView, phase.wrappedValue != .expired { phase.wrappedValue = .failed(Self.loadError) }
+            guard webView === activeWebView, phase.wrappedValue != .expired else { return }
+            cancelDictation()
+            phase.wrappedValue = .failed(Self.loadError)
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let activeWebView, message.webView === activeWebView,
-                  message.name == Self.bridge, message.frameInfo.isMainFrame,
+                  message.name == WebSessionScript.bridge, message.frameInfo.isMainFrame,
                   session.contains(message.frameInfo.request.url),
                   let payload = message.body as? [String: String], let event = payload["event"]
             else { return }
@@ -329,15 +381,48 @@ private struct WebPage: UIViewRepresentable {
         // Opening this sheet never starts the microphone; recording requires a native tap.
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) async -> (Any?, String?) {
-            guard message.name == Self.dictationBridge, message.body as? String == "compose",
+            guard message.name == WebSessionScript.dictationBridge,
+                  let payload = message.body as? [String: String], let action = payload["action"],
+                  let id = payload["id"].flatMap(UUID.init(uuidString:)),
                   message.frameInfo.isMainFrame, session.contains(message.frameInfo.request.url),
-                  let webView = message.webView, canDictate(in: webView), dictation.wrappedValue == nil
+                  let webView = message.webView, webView === activeWebView
             else { return (NSNull(), nil) }
-            let text: String? = await withCheckedContinuation { reply in
-                dictation.wrappedValue = DictationRequest(reply)
+
+            if action == "cancel" {
+                if activeRequest?.id == id { cancelDictation() }
+                return (NSNull(), nil)
             }
-            guard canDictate(in: webView), let text else { return (NSNull(), nil) }
+            guard action == "compose", activeRequest == nil, let url = webView.url, canDictate(in: webView)
+            else { return (NSNull(), nil) }
+            let request = DictationRequest(id: id, url: url)
+            activeRequest = request
+            defer {
+                if activeRequest === request { cancelDictation() }
+            }
+            guard await ownsRequest(request, in: webView) else { return (NSNull(), nil) }
+            let text = await request.present { dictation.wrappedValue = request }
+            guard let text, await ownsRequest(request, in: webView) else { return (NSNull(), nil) }
             return (text, nil)
+        }
+
+        private func ownsRequest(_ request: DictationRequest, in webView: WKWebView) async -> Bool {
+            guard activeRequest === request, canDictate(in: webView), webView.url == request.url else { return false }
+            // Verify the nonce against the live document and its current credential. The frame
+            // metadata on the original message can survive a same-document history transition.
+            let current = try? await webView.callAsyncJavaScript(
+                "return window.confettiDictation?.ownsRequest(id) === true",
+                arguments: ["id": request.id.uuidString.lowercased()],
+                in: nil,
+                contentWorld: .page
+            ) as? Bool
+            return current == true && activeRequest === request && canDictate(in: webView) && webView.url == request.url
+        }
+
+        private func cancelDictation() {
+            guard let request = activeRequest else { return }
+            activeRequest = nil
+            request.finish(nil)
+            if dictation.wrappedValue === request { dictation.wrappedValue = nil }
         }
 
         private func canDictate(in webView: WKWebView) -> Bool {
@@ -374,6 +459,8 @@ private struct WebPage: UIViewRepresentable {
 
         private func expireSession() {
             guard phase.wrappedValue != .expired, activeWebView != nil else { return }
+            cancelDictation()
+            credentialExpiry?.cancel()
             phase.wrappedValue = .expired
             onSessionExpired()
         }
@@ -385,107 +472,159 @@ private struct WebPage: UIViewRepresentable {
             else { return }
             phase.wrappedValue = .failed(Self.loadError)
         }
+    }
+}
 
-        private func sessionScript() -> String? {
-            let milliseconds = session.expiresAt.timeIntervalSince1970 * 1_000
-            guard let expiry = Int64(exactly: milliseconds.rounded(.down)),
-                  let json = try? JSONEncoder().encode([
-                      "origin": session.origin.absoluteString,
-                      "token": session.token,
-                      "expiry": String(expiry),
-                  ])
-            else { return nil }
+enum WebSessionScript {
+    static let bridge = "familyGiftingSession"
+    static let dictationBridge = "confettiCompose"
 
-            return """
-            (() => {
-                const session = \(String(decoding: json, as: UTF8.self));
-                const origin = new URL(session.origin).origin;
-                if (window !== window.top || location.origin !== origin) return;
+    static func source(origin: URL, token: String, expiresAt: Date) -> String? {
+        let milliseconds = expiresAt.timeIntervalSince1970 * 1_000
+        guard let expiry = Int64(exactly: milliseconds.rounded(.down)),
+              let json = try? JSONEncoder().encode([
+                  "origin": origin.absoluteString,
+                  "token": token,
+                  "expiry": String(expiry),
+              ])
+        else { return nil }
 
-                const notify = (event, url = "") => {
-                    window.webkit?.messageHandlers?.\(Self.bridge)?.postMessage({ event, url });
-                };
-                const clearToken = () => {
-                    localStorage.removeItem("auth_token");
-                    localStorage.removeItem("auth_token_expiry");
-                };
-                const authRoute = value => {
-                    try {
-                        const url = new URL(value, document.baseURI);
-                        if (url.origin !== origin) return null;
-                        const route = decodeURI(url.pathname).split("/").filter(Boolean)[0];
-                        return route === "login" || route === "register" ? route : null;
-                    } catch {
-                        return null;
-                    }
-                };
-                const blockAuthRoute = value => {
-                    const route = authRoute(value);
-                    if (!route) return false;
-                    if (route === "login") clearToken();
-                    notify(route);
-                    return true;
-                };
-                if (blockAuthRoute(location.href)) return;
-                if (Date.now() >= Number(session.expiry)) {
-                    clearToken();
-                    notify("login");
-                    return;
+        return """
+        (() => {
+            const session = \(String(decoding: json, as: UTF8.self));
+            const origin = new URL(session.origin).origin;
+            if (window !== window.top || location.origin !== origin) return;
+
+            const notify = (event, url = "") => {
+                window.webkit?.messageHandlers?.\(Self.bridge)?.postMessage({ event, url });
+            };
+            const bridge = window.webkit?.messageHandlers?.\(Self.dictationBridge);
+            let pending = null;
+            const ownsCredential = () => Date.now() < Number(session.expiry)
+                && localStorage.getItem("auth_token") === session.token
+                && localStorage.getItem("auth_token_expiry") === session.expiry
+                && !sessionStorage.getItem("confetti_recipient_preview");
+            const ownsRequest = id => pending?.id === id && pending.url === location.href && ownsCredential();
+            const cancelDictation = (id = pending?.id) => {
+                if (!pending || id !== pending.id) return;
+                clearInterval(pending.watch);
+                pending = null;
+                bridge.postMessage({ action: "cancel", id }).catch(() => {});
+            };
+            if (bridge) Object.defineProperty(window, "confettiDictation", {
+                value: Object.freeze({
+                    ownsRequest,
+                    cancel: cancelDictation,
+                    async compose(id) {
+                        if (pending || !ownsCredential() || !["/chat", "/chat/"].includes(location.pathname)) return null;
+                        const request = { id, url: location.href, watch: setInterval(() => {
+                            if (!ownsRequest(id)) cancelDictation(id);
+                        }, 100) };
+                        pending = request;
+                        try {
+                            const text = await bridge.postMessage({ action: "compose", id });
+                            return ownsRequest(id) ? text : null;
+                        } finally {
+                            if (pending === request) {
+                                clearInterval(request.watch);
+                                pending = null;
+                            }
+                        }
+                    },
+                }),
+            });
+            const clearToken = () => {
+                cancelDictation();
+                localStorage.removeItem("auth_token");
+                localStorage.removeItem("auth_token_expiry");
+            };
+            const authRoute = value => {
+                try {
+                    const url = new URL(value, document.baseURI);
+                    if (url.origin !== origin) return null;
+                    const route = decodeURI(url.pathname).split("/").filter(Boolean)[0];
+                    return route === "login" || route === "register" ? route : null;
+                } catch {
+                    return null;
                 }
-                localStorage.setItem("auth_token", session.token);
-                localStorage.setItem("auth_token_expiry", session.expiry);
+            };
+            const blockAuthRoute = value => {
+                const route = authRoute(value);
+                if (!route) return false;
+                if (route === "login") clearToken();
+                notify(route);
+                return true;
+            };
+            if (blockAuthRoute(location.href)) return;
+            if (Date.now() >= Number(session.expiry)) {
+                clearToken();
+                notify("login");
+                return;
+            }
+            localStorage.setItem("auth_token", session.token);
+            localStorage.setItem("auth_token_expiry", session.expiry);
 
-                // Next.js routes can change without a WebKit navigation delegate callback.
-                for (const method of ["pushState", "replaceState"]) {
-                    const updateHistory = history[method];
-                    history[method] = function(state, title, url) {
-                        if (url != null && blockAuthRoute(url)) return;
-                        return Reflect.apply(updateHistory, this, arguments);
-                    };
-                }
-                window.addEventListener("popstate", () => blockAuthRoute(location.href));
-
-                const apiURL = value => {
-                    try {
-                        const url = new URL(value, document.baseURI);
-                        if (url.origin !== origin || url.username || url.password) return null;
-                        return url.pathname === "/api" || url.pathname.startsWith("/api/") ? url : null;
-                    } catch {
-                        return null;
-                    }
-                };
-                const reportUnauthorized = (status, url) => {
-                    if (status !== 401 || !url) return;
-                    const endpoint = apiURL(url);
-                    if (!endpoint) return;
-                    clearToken();
-                    notify("unauthorized", endpoint.origin + endpoint.pathname);
-                };
-
-                // Require both the original request and its final response to stay within the API.
-                const fetch = window.fetch;
-                window.fetch = function(input) {
-                    const requestedAPI = apiURL(input instanceof Request ? input.url : input);
-                    return Reflect.apply(fetch, this, arguments).then(response => {
-                        if (requestedAPI) reportUnauthorized(response.status, response.url);
-                        return response;
-                    });
-                };
-
-                const requestScopes = new WeakMap();
-                const open = XMLHttpRequest.prototype.open;
-                XMLHttpRequest.prototype.open = function(method, url) {
-                    const result = Reflect.apply(open, this, arguments);
-                    if (!requestScopes.has(this)) {
-                        this.addEventListener("loadend", function() {
-                            if (requestScopes.get(this)) reportUnauthorized(this.status, this.responseURL);
-                        });
-                    }
-                    requestScopes.set(this, apiURL(url));
+            // Next.js routes can change without a WebKit navigation delegate callback.
+            for (const method of ["pushState", "replaceState"]) {
+                const updateHistory = history[method];
+                history[method] = function(state, title, url) {
+                    if (url != null && blockAuthRoute(url)) return;
+                    const previous = location.href;
+                    const result = Reflect.apply(updateHistory, this, arguments);
+                    if (method === "pushState" || location.href !== previous) cancelDictation();
                     return result;
                 };
-            })();
-            """
-        }
+            }
+            window.addEventListener("popstate", () => {
+                cancelDictation();
+                blockAuthRoute(location.href);
+            });
+            window.addEventListener("hashchange", () => cancelDictation());
+            window.addEventListener("pagehide", () => cancelDictation());
+            window.addEventListener("storage", () => {
+                if (pending && !ownsCredential()) cancelDictation();
+            });
+
+            const apiURL = value => {
+                try {
+                    const url = new URL(value, document.baseURI);
+                    if (url.origin !== origin || url.username || url.password) return null;
+                    return url.pathname === "/api" || url.pathname.startsWith("/api/") ? url : null;
+                } catch {
+                    return null;
+                }
+            };
+            const reportUnauthorized = (status, url) => {
+                if (status !== 401 || !url) return;
+                const endpoint = apiURL(url);
+                if (!endpoint) return;
+                clearToken();
+                notify("unauthorized", endpoint.origin + endpoint.pathname);
+            };
+
+            // Require both the original request and its final response to stay within the API.
+            const fetch = window.fetch;
+            window.fetch = function(input) {
+                const requestedAPI = apiURL(input instanceof Request ? input.url : input);
+                return Reflect.apply(fetch, this, arguments).then(response => {
+                    if (requestedAPI) reportUnauthorized(response.status, response.url);
+                    return response;
+                });
+            };
+
+            const requestScopes = new WeakMap();
+            const open = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function(method, url) {
+                const result = Reflect.apply(open, this, arguments);
+                if (!requestScopes.has(this)) {
+                    this.addEventListener("loadend", function() {
+                        if (requestScopes.get(this)) reportUnauthorized(this.status, this.responseURL);
+                    });
+                }
+                requestScopes.set(this, apiURL(url));
+                return result;
+            };
+        })();
+        """
     }
 }

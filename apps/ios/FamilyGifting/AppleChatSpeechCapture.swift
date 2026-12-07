@@ -1,14 +1,21 @@
 import AVFAudio
 import Foundation
 import Speech
+import Synchronization
 
 @MainActor
 final class AppleChatSpeechCapture: ChatSpeechCapture {
+    private final class CaptureState: Sendable {
+        let configurationChanged = Atomic(false)
+    }
+
     private var recognizer: SFSpeechRecognizer?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var engine: AVAudioEngine?
     private var restoreAudioSession: (() -> Void)?
+    private var capture: CaptureState?
+    private var audioObservers: [NSObjectProtocol] = []
 
     isolated deinit { cancel() }
 
@@ -66,7 +73,19 @@ final class AppleChatSpeechCapture: ChatSpeechCapture {
             request.taskHint = .dictation
             self.request = request
             self.recognizer = recognizer
-            recognitionTask = recognizer.recognitionTask(with: request, resultHandler: Self.resultHandler(onResult))
+            let capture = CaptureState()
+            self.capture = capture
+            let deliver: @MainActor @Sendable (ChatSpeechResult) -> Void = { [weak self] result in
+                guard let self, self.capture === capture else { return }
+                if capture.configurationChanged.load(ordering: .relaxed) {
+                    self.cancel()
+                    onResult(ChatSpeechResult(audioConfigurationChanged: true))
+                } else {
+                    onResult(result)
+                }
+            }
+            observeAudioChanges(engine: engine, session: session, capture: capture, deliver: deliver)
+            recognitionTask = recognizer.recognitionTask(with: request, resultHandler: Self.resultHandler(deliver))
             input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.audioTap(request))
             self.engine = engine
             engine.prepare()
@@ -83,6 +102,7 @@ final class AppleChatSpeechCapture: ChatSpeechCapture {
     }
 
     func cancel() {
+        capture = nil
         stopAudio()
         recognitionTask?.cancel()
         recognitionTask = nil
@@ -90,6 +110,10 @@ final class AppleChatSpeechCapture: ChatSpeechCapture {
     }
 
     private func stopAudio() {
+        for observer in audioObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        audioObservers.removeAll()
         if let engine {
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)
@@ -99,6 +123,37 @@ final class AppleChatSpeechCapture: ChatSpeechCapture {
         request = nil
         restoreAudioSession?()
         restoreAudioSession = nil
+    }
+
+    private func observeAudioChanges(
+        engine: AVAudioEngine,
+        session: AVAudioSession,
+        capture: CaptureState,
+        deliver: @escaping @MainActor @Sendable (ChatSpeechResult) -> Void
+    ) {
+        let configurationChanged: @Sendable () -> Void = {
+            // Mark before hopping queues so an already queued Speech reply cannot win.
+            capture.configurationChanged.store(true, ordering: .relaxed)
+            // AVAudioEngine can deadlock if torn down inside its notification callback.
+            DispatchQueue.main.async { deliver(ChatSpeechResult(audioConfigurationChanged: true)) }
+        }
+        let center = NotificationCenter.default
+        audioObservers = [
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in
+                configurationChanged()
+            },
+            center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil) { notification in
+                if notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                    == AVAudioSession.RouteChangeReason.categoryChange.rawValue {
+                    // The session's own setup can post this after observation begins.
+                    let session = AVAudioSession.sharedInstance()
+                    if session.category == .record, session.mode == .measurement, session.categoryOptions.isEmpty {
+                        return
+                    }
+                }
+                configurationChanged()
+            }
+        ]
     }
 
     // The audio tap runs on a realtime thread. Forward buffers directly to Speech.

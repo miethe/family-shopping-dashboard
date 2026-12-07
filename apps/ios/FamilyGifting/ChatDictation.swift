@@ -91,6 +91,10 @@ final class ChatDictation: ObservableObject {
 
     private func receive(_ result: ChatSpeechResult, attempt id: UUID) {
         guard attempt == id else { return }
+        if result.audioConfigurationChanged {
+            discard(message: "Audio input changed. Tap Record to start again.")
+            return
+        }
         if let text = result.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
             transcript = text
         }
@@ -123,6 +127,7 @@ struct ChatSpeechResult: Sendable {
     var text: String?
     var isFinal = false
     var failed = false
+    var audioConfigurationChanged = false
 }
 
 enum ChatSpeechStartError: Error {
