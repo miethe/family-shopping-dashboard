@@ -21,7 +21,8 @@ final class AppleChatSpeechCapture: ChatSpeechCapture {
 
     func requestSpeechPermission() async -> Bool {
         await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { status in
+            // Speech can invoke this callback off the main queue.
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in
                 continuation.resume(returning: status == .authorized)
             }
         }
