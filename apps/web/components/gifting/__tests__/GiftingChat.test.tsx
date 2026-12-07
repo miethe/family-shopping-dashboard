@@ -97,6 +97,52 @@ afterEach(() => {
 });
 
 describe('signed-in gifting chat', () => {
+  it('inserts dictated text at the selection and waits for Send', async () => {
+    const postMessage = vi.fn(async () => 'a “puzzle”');
+    vi.stubGlobal('webkit', { messageHandlers: { confettiDictation: { postMessage } } });
+    const user = userEvent.setup();
+    mount(42);
+    const field = await screen.findByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    await user.type(field, 'I bought something for Jo');
+    field.setSelectionRange(9, 18);
+    await user.click(await screen.findByRole('button', { name: 'Dictate message' }));
+    await waitFor(() => expect(field).toHaveValue('I bought a “puzzle” for Jo'));
+    expect(postMessage).toHaveBeenCalledWith('compose');
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
+    replyToPost = () => respond('Received');
+    await user.click(button('Send'));
+    expect(calls.find(call => call.path === messagePath)?.body?.message).toBe('I bought a “puzzle” for Jo');
+  });
+
+  it('discards an outstanding transcript after changing events', async () => {
+    let complete!: (value: string) => void;
+    const postMessage = () => new Promise<string>(resolve => { complete = resolve; });
+    vi.stubGlobal('webkit', { messageHandlers: { confettiDictation: { postMessage } } });
+    const user = userEvent.setup();
+    mount(42);
+    await user.click(await screen.findByRole('button', { name: 'Dictate message' }));
+    await user.selectOptions(screen.getByLabelText('Event'), '43');
+    complete('a private draft');
+    await waitFor(() => expect(button('Dictate message')).toBeEnabled());
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
+  });
+
+  it('keeps the typed draft after cancelling and hides the mic in ordinary browsers', async () => {
+    const view = mount(42);
+    await screen.findByRole('button', { name: 'Who still needs gifts?' });
+    expect(screen.queryByRole('button', { name: 'Dictate message' })).toBeNull();
+    view.unmount();
+    vi.stubGlobal('webkit', { messageHandlers: { confettiDictation: { postMessage: async () => null } } });
+    const user = userEvent.setup();
+    mount(42);
+    const field = await screen.findByRole('textbox', { name: 'Message' });
+    await user.type(field, 'Keep this');
+    await user.click(await screen.findByRole('button', { name: 'Dictate message' }));
+    expect(field).toHaveValue('Keep this');
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(0);
+  });
+
   function mockFirstGift(gift: ChatPreview) {
     if (gift.action.type !== 'save_idea' && gift.action.type !== 'record_purchase') throw new Error('Expected gift');
     const plan: ChatPreview = {

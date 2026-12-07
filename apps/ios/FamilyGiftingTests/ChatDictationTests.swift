@@ -1,0 +1,96 @@
+import XCTest
+@testable import FamilyGifting
+
+@MainActor
+final class ChatDictationTests: XCTestCase {
+    func testStopKeepsPartialAndTranscriptCanOnlyBeTakenOnce() async {
+        let speech = TestChatSpeechCapture()
+        let dictation = ChatDictation(speech: speech)
+        await dictation.record(locale: .current)
+
+        speech.callbacks[0](.init(text: " Paper stars "))
+        XCTAssertEqual(dictation.transcript, "Paper stars")
+        XCTAssertNil(dictation.takeTranscript())
+
+        dictation.stop()
+        XCTAssertEqual(dictation.phase, .finishing)
+        XCTAssertEqual(speech.finishCount, 1)
+        speech.callbacks[0](.init(text: "", isFinal: true))
+        speech.callbacks[0](.init(text: "Duplicate final", isFinal: true))
+
+        XCTAssertEqual(dictation.takeTranscript(), "Paper stars")
+        XCTAssertNil(dictation.takeTranscript())
+        XCTAssertTrue(dictation.transcript.isEmpty)
+    }
+
+    func testInterruptionDiscardsPartialAndOldCallbacksCannotAffectRetry() async {
+        let speech = TestChatSpeechCapture()
+        let dictation = ChatDictation(speech: speech)
+        await dictation.record(locale: .current)
+        speech.callbacks[0](.init(text: "Old draft"))
+        dictation.stop()
+        dictation.discard(message: "Interrupted")
+
+        XCTAssertTrue(dictation.transcript.isEmpty)
+        XCTAssertEqual(speech.cancelCount, 1)
+        await dictation.record(locale: .current)
+        speech.callbacks[0](.init(text: "Old final", isFinal: true))
+        XCTAssertEqual(dictation.phase, .recording)
+        XCTAssertTrue(dictation.transcript.isEmpty)
+
+        speech.callbacks[1](.init(text: "Fresh draft", isFinal: true))
+        XCTAssertEqual(dictation.takeTranscript(), "Fresh draft")
+    }
+
+    func testDismissalWhilePermissionIsPendingPreventsCapture() async {
+        let speech = TestChatSpeechCapture()
+        let dictation = ChatDictation(speech: speech)
+        speech.onMicrophonePermission = { [weak dictation] in dictation?.close() }
+
+        await dictation.record(locale: .current)
+
+        XCTAssertTrue(speech.callbacks.isEmpty)
+        XCTAssertEqual(dictation.phase, .closed)
+        XCTAssertNil(dictation.takeTranscript())
+    }
+
+    func testSilenceOffersRetryAndRecognitionFailureKeepsUsefulText() async {
+        let speech = TestChatSpeechCapture()
+        let dictation = ChatDictation(speech: speech)
+        await dictation.record(locale: .current)
+        dictation.stop()
+        speech.callbacks[0](.init(text: " \n", isFinal: true))
+        XCTAssertTrue(dictation.canRecord)
+        XCTAssertFalse(dictation.canInsert)
+
+        await dictation.record(locale: .current)
+        speech.callbacks[1](.init(text: "Gift ribbon"))
+        speech.callbacks[1](.init(failed: true))
+        XCTAssertEqual(dictation.takeTranscript(), "Gift ribbon")
+    }
+}
+
+@MainActor
+private final class TestChatSpeechCapture: ChatSpeechCapture {
+    var callbacks: [@MainActor @Sendable (ChatSpeechResult) -> Void] = []
+    var finishCount = 0
+    var cancelCount = 0
+    var onMicrophonePermission: (() -> Void)?
+
+    func requestSpeechPermission() async -> Bool { true }
+
+    func requestMicrophonePermission() async -> Bool {
+        onMicrophonePermission?()
+        return true
+    }
+
+    func start(
+        locale: Locale,
+        onResult: @escaping @MainActor @Sendable (ChatSpeechResult) -> Void
+    ) throws(ChatSpeechStartError) {
+        callbacks.append(onResult)
+    }
+
+    func finish() { finishCount += 1 }
+    func cancel() { cancelCount += 1 }
+}

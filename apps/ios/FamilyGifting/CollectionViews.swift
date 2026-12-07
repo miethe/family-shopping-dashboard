@@ -11,6 +11,7 @@ struct MoreView: View {
                 Text("A little more").font(ConfettiFont.display)
                 Text("Everything in your family space.").font(ConfettiFont.detail)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: size.isAccessibilitySize ? 1 : 2), spacing: 12) {
+                    tile("Web Planner", icon: "globe") { model.open("/dashboard", title: "Web Planner") }
                     tile("Ideas", icon: "lightbulb") { model.showIdeas = true }
                     tile("Budget", icon: "creditcard") { model.open("/budgets", title: "Budget") }
                     tile("Lists", icon: "checklist") { model.open("/lists", title: "Lists") }

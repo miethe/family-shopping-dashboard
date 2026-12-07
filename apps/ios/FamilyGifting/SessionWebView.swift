@@ -70,17 +70,33 @@ private enum PagePhase: Equatable {
     case expired
 }
 
+@MainActor
+private final class DictationRequest: Identifiable {
+    let id = UUID()
+    private var reply: CheckedContinuation<String?, Never>?
+
+    init(_ reply: CheckedContinuation<String?, Never>) {
+        self.reply = reply
+    }
+
+    func finish(_ text: String?) {
+        reply?.resume(returning: text)
+        reply = nil
+    }
+}
+
 private struct SessionPage: View {
     let session: WebSession
     let onSessionExpired: @MainActor () -> Void
 
     @State private var phase = PagePhase.loading
     @State private var attempt = 0
+    @State private var dictation: DictationRequest?
 
     var body: some View {
         ZStack {
             if phase != .expired {
-                WebPage(session: session, phase: $phase, onSessionExpired: onSessionExpired)
+                WebPage(session: session, phase: $phase, dictation: $dictation, onSessionExpired: onSessionExpired)
                     .id(attempt)
                     .opacity(phase == .loaded ? 1 : 0)
                     .allowsHitTesting(phase == .loaded)
@@ -109,16 +125,33 @@ private struct SessionPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(item: $dictation) { request in
+            ChatDictationSheet { text in
+                request.finish(text)
+                dictation = nil
+            }
+            .onDisappear { request.finish(nil) }
+        }
+        .onChange(of: phase) {
+            if phase != .loaded { cancelDictation() }
+        }
+        .onDisappear { cancelDictation() }
+    }
+
+    private func cancelDictation() {
+        dictation?.finish(nil)
+        dictation = nil
     }
 }
 
 private struct WebPage: UIViewRepresentable {
     let session: WebSession
     @Binding var phase: PagePhase
+    @Binding var dictation: DictationRequest?
     let onSessionExpired: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(session: session, phase: $phase, onSessionExpired: onSessionExpired)
+        Coordinator(session: session, phase: $phase, dictation: $dictation, onSessionExpired: onSessionExpired)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -137,20 +170,23 @@ private struct WebPage: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
         private static let bridge = "familyGiftingSession"
+        private static let dictationBridge = "confettiDictation"
         private static let loadError = "Check your connection and try again."
         private static let registrationError = "Registration is unavailable in the app."
 
         private let session: WebSession
         private let phase: Binding<PagePhase>
+        private let dictation: Binding<DictationRequest?>
         private weak var activeWebView: WKWebView?
         private var initialLoad: Task<Void, Never>?
         var onSessionExpired: @MainActor () -> Void
 
-        init(session: WebSession, phase: Binding<PagePhase>, onSessionExpired: @escaping @MainActor () -> Void) {
+        init(session: WebSession, phase: Binding<PagePhase>, dictation: Binding<DictationRequest?>, onSessionExpired: @escaping @MainActor () -> Void) {
             self.session = session
             self.phase = phase
+            self.dictation = dictation
             self.onSessionExpired = onSessionExpired
         }
 
@@ -159,6 +195,7 @@ private struct WebPage: UIViewRepresentable {
             let script = sessionScript()
             if let script {
                 content.add(self, name: Self.bridge)
+                content.addScriptMessageHandler(self, contentWorld: .page, name: Self.dictationBridge)
                 content.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
 
@@ -184,11 +221,13 @@ private struct WebPage: UIViewRepresentable {
 
         func tearDown(_ webView: WKWebView) {
             initialLoad?.cancel()
+            dictation.wrappedValue?.finish(nil)
             activeWebView = nil
             webView.navigationDelegate = nil
             webView.uiDelegate = nil
             webView.stopLoading()
             webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.bridge)
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.dictationBridge, contentWorld: .page)
             webView.configuration.userContentController.removeAllUserScripts()
         }
 
@@ -284,6 +323,30 @@ private struct WebPage: UIViewRepresentable {
             default:
                 break
             }
+        }
+
+        // WebKit returns the value to the requesting document's Promise.
+        // Opening this sheet never starts the microphone; recording requires a native tap.
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) async -> (Any?, String?) {
+            guard message.name == Self.dictationBridge, message.body as? String == "compose",
+                  message.frameInfo.isMainFrame, session.contains(message.frameInfo.request.url),
+                  let webView = message.webView, canDictate(in: webView), dictation.wrappedValue == nil
+            else { return (NSNull(), nil) }
+            let text: String? = await withCheckedContinuation { reply in
+                dictation.wrappedValue = DictationRequest(reply)
+            }
+            guard canDictate(in: webView), let text else { return (NSNull(), nil) }
+            return (text, nil)
+        }
+
+        private func canDictate(in webView: WKWebView) -> Bool {
+            guard webView === activeWebView, phase.wrappedValue == .loaded,
+                  session.expiresAt > Date(), let url = webView.url, session.contains(url),
+                  url.path == "/chat" || url.path == "/chat/",
+                  url.scheme == "https" || ["localhost", "127.0.0.1", "::1"].contains(url.host ?? "")
+            else { return false }
+            return true
         }
 
         private func openExternalLink(_ url: URL, action: WKNavigationAction) {

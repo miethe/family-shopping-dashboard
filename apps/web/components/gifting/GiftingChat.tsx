@@ -14,6 +14,7 @@ import type { ChatConfirmation, ChatMessage, ChatPreview, ChatReceipt, ChatReply
 import type { Occurrence } from '@/lib/api/gifting';
 import { readChatEvent, rememberChatEvent } from '@/lib/auth/chat-event';
 import { getRecipientPreview, getToken } from '@/lib/auth/storage';
+import { DictateButton } from './DictateButton';
 import { chatRecovery } from './chat-recovery';
 import { dateLabel, money } from './shared';
 import styles from './gifting-chat.module.css';
@@ -222,7 +223,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    send(draft.trim());
+    if (draft.length <= 1000) send(draft.trim());
   }
 
   function confirmChange(change: ChatConfirmation, review?: ChatPreview) {
@@ -358,8 +359,13 @@ function Conversation({ viewer, token, initialEvent, events }: {
         <textarea id="chat-message" ref={composer} value={draft} onChange={e => setDraft(e.target.value)}
           rows={2} maxLength={1000} inputMode={followup?.kind === 'target' ? 'numeric' : 'text'} disabled={composerDisabled} readOnly={Boolean(pending)}
           placeholder={followup?.kind === 'target' ? 'Enter a number' : choosing ? 'Choose a reply above' : 'I bought a puzzle for Jo for $18'} />
-        <Button type="submit" disabled={Boolean(pending || composerDisabled || !draft.trim())}>Send</Button>
+        <div className={styles.composerActions}>
+          {!pending && !composerDisabled && followup?.kind !== 'target' &&
+            <DictateButton key={event?.id ?? 'no-event'} composer={composer} isCurrent={isCurrent} onInsert={setDraft} onError={setError} />}
+          <Button type="submit" disabled={Boolean(pending || composerDisabled || !draft.trim() || draft.length > 1000)}>Send</Button>
+        </div>
       </div>
+      {draft.length > 1000 && <p role="status">Shorten your message by {draft.length - 1000} characters to send.</p>}
     </form>
   </section>;
 }
