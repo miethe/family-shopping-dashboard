@@ -77,6 +77,8 @@ class GiftingRepository:
                 select(
                     RecipientEnvelope, Person, self.own_person(user_id),
                 ).join(Person, Person.id == RecipientEnvelope.person_id)
+                # Envelope creation can come from a gift this viewer cannot see.
+                .order_by(Person.id)
             )
         ).all()
 
@@ -220,15 +222,17 @@ class GiftingRepository:
                 "CONFLICT", "An occurrence already exists for this date", 409
             ) from None
 
-    async def allowance(self, occurrence_id, person_id, data):
+    async def lock_occurrence(self, occurrence_id):
         occurrence = await self.session.scalar(
-            select(Occurrence).where(Occurrence.id == occurrence_id).with_for_update()
+            select(Occurrence).where(Occurrence.id == occurrence_id)
+            .with_for_update().execution_options(populate_existing=True)
         )
+
         if occurrence is None:
             raise NotFoundError(message="Occurrence not found")
-        if data.start_planning and occurrence.closed:
-            raise AppException("CONFLICT", "Reopen the event to add recipients", 409)
-        await self.require(Person, person_id)
+        return occurrence
+
+    async def ensure_envelope(self, occurrence_id, person_id):
         row = await self.session.scalar(
             select(RecipientEnvelope).where(
                 RecipientEnvelope.occurrence_id == occurrence_id,
@@ -237,11 +241,26 @@ class GiftingRepository:
         )
         if row is None:
             row = RecipientEnvelope(occurrence_id=occurrence_id, person_id=person_id)
-        row.planned = True
+            self.session.add(row)
+        return row
+
+    async def start_planning(self, occurrence_id, person_id):
+        row = await self.ensure_envelope(occurrence_id, person_id)
+        if not row.planned and row.money_allowance is None and row.count_allowance is None:
+            row.planned = True
+            row.count_allowance = 1
+        return row
+
+    async def allowance(self, occurrence_id, person_id, data):
+        occurrence = await self.lock_occurrence(occurrence_id)
+        if data.start_planning and occurrence.closed:
+            raise AppException("CONFLICT", "Reopen the event to add recipients", 409)
+        await self.require(Person, person_id)
         if data.start_planning:
-            if row.count_allowance is None and row.money_allowance is None:
-                row.count_allowance = 1
+            row = await self.start_planning(occurrence_id, person_id)
         else:
+            row = await self.ensure_envelope(occurrence_id, person_id)
+            row.planned = True
             row.money_allowance = data.money_allowance
             row.count_allowance = data.count_allowance
         return await self.save(row)
@@ -416,7 +435,7 @@ class GiftingRepository:
         if data.person_id is not None:
             await self.require(Person, data.person_id)
         if data.occurrence_id is not None:
-            await self.require(Occurrence, data.occurrence_id)
+            await self.lock_occurrence(data.occurrence_id)
         await require_brand(self.session, data.brand_id)
         await require_stores(self.session, data.store_ids)
         gift = Gift(
@@ -467,18 +486,8 @@ class GiftingRepository:
                 await self.session.flush()
                 remember_wish_item(item, user_id)
         if data.occurrence_id is not None and data.person_id is not None:
-            envelope = await self.session.scalar(
-                select(RecipientEnvelope).where(
-                    RecipientEnvelope.occurrence_id == data.occurrence_id,
-                    RecipientEnvelope.person_id == data.person_id,
-                )
-            )
-            if envelope is None:
-                envelope = RecipientEnvelope(
-                    occurrence_id=data.occurrence_id, person_id=data.person_id
-                )
-                self.session.add(envelope)
-                await self.session.flush()
+            envelope = await self.ensure_envelope(data.occurrence_id, data.person_id)
+            await self.session.flush()
             self.session.add(
                 OccurrenceGift(envelope_id=envelope.id, gift_id=gift.id, unit_price=data.price)
             )

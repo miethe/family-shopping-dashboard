@@ -1,34 +1,66 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
 import { GiftImage } from "@/components/common/GiftImage";
-import { StickerAvatar } from "@/components/ui/sticker-avatar";
 import { useGiftingMutation } from "@/hooks/useGifting";
 import { giftingApi } from "@/lib/api/gifting";
 import type { MatchReceipt, RollCallData, RollCallPerson, UnmatchedIdea } from "@/lib/api/gifting";
-import { dateLabel, money, QueryState } from "./shared";
+import { money, QueryState } from "./shared";
+import { OccurrenceHeader } from "./OccurrenceHeader";
+import { RecipientAvatar } from "./RecipientAvatar";
+import { firstName, recipientColor } from "./recipients";
+import { coverage, distinctIdeas } from "./roll-call";
 import styles from "./roll-call.module.css";
 
 const colors = ["butter", "mint", "pink", "lavender", "blue"];
 const dragType = "application/x-confetti-idea";
 const wide = () => window.matchMedia?.("(min-width: 1280px)").matches;
 
-function Pips({ person }: { person: RollCallPerson }) {
-  // Full counts remain available to assistive tech and through the pip tooltip.
-  const slots = Math.max(person.bought, person.target);
-  const rings = Math.min(person.remaining, person.ideas);
+const sectionOrder = ["kids", "us", "extended family"];
+const sectionRank = (name: string) => {
+  const index = sectionOrder.indexOf(name.toLowerCase());
+  return index === -1 ? sectionOrder.length : index;
+};
+
+function groupRows(people: RollCallPerson[]) {
+  const groups = new Map<string, RollCallPerson[]>();
+  for (const person of people) {
+    const group = person.group ?? "";
+    const rows = groups.get(group) ?? [];
+    rows.push(person);
+    groups.set(group, rows);
+  }
+  const sections = [...groups].sort(([a], [b]) => {
+    if (!a || !b) return a ? -1 : b ? 1 : 0;
+    return sectionRank(a) - sectionRank(b) || a.localeCompare(b);
+  });
+  return sections;
+}
+
+function Pips({ person, dots, overflow }: {
+  person: RollCallPerson;
+  dots: ReturnType<typeof coverage>["dots"];
+  overflow: number;
+}) {
   const summary = `${person.bought} bought, ${person.ideas} ideas, target ${person.target}`;
-  return (
-    <span className={styles.pips} role="img" aria-label={summary} title={summary}>
-      {Array.from({ length: Math.min(slots, 8) }, (_, i) => (
-        <i key={i} data-kind={i < person.bought ? "bought" : i < person.bought + rings ? "idea" : "needed"} />
-      ))}
-      {slots > 8 && <small aria-hidden="true">+{slots - 8}</small>}
-    </span>
-  );
+  const compactOverflow = person.target - 5;
+  return <span className={styles.pips} role="img" aria-label={summary} title={summary}>
+    {dots.map((kind, index) => <i key={index} data-kind={kind} />)}
+    {compactOverflow > 0 && <small className={styles.compactOverflow} aria-hidden="true">+{compactOverflow}</small>}
+    {overflow > 0 && <small className={styles.wideOverflow} aria-hidden="true">+{overflow}</small>}
+  </span>;
+}
+
+function DotLegend() {
+  return <div className={styles.legend} role="group" aria-label="Gift progress legend">
+    <span><i data-kind="bought" />Bought or wrapped</span>
+    <span><i data-kind="idea" />Idea chosen</span>
+    <span><i data-kind="needed" />Still open</span>
+  </div>;
 }
 
 function IdeaArt({ idea }: { idea: UnmatchedIdea }) {
@@ -41,6 +73,7 @@ function IdeaArt({ idea }: { idea: UnmatchedIdea }) {
 
 function RollCall({ id, data }: { id: number; data: RollCallData }) {
   const [selectedId, setSelectedId] = useState<number>();
+  const heading = useRef<HTMLHeadingElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [dragging, setDragging] = useState<number>();
   const [dropTarget, setDropTarget] = useState<number>();
@@ -50,10 +83,28 @@ function RollCall({ id, data }: { id: number; data: RollCallData }) {
   const undo = useGiftingMutation((match: MatchReceipt) => giftingApi.undoMatch(id, match));
   const selected = data.ideas.find(idea => idea.id === selectedId);
   const matching = Boolean(selected || dragging);
-  const busy = undo.isPending || match.isPending;
+  useEffect(() => {
+    if (selectedId !== undefined) heading.current?.focus();
+  }, [selectedId]);
+  const plan = useGiftingMutation(() => giftingApi.planEveryone(id));
+  const add = useGiftingMutation((person: RollCallPerson) =>
+    giftingApi.allowance(id, person.person_id, { start_planning: true }));
+  const busy = undo.isPending || match.isPending || plan.isPending || add.isPending;
   const remaining = data.people.filter(person => person.remaining > 0).length;
-  const trayTitle = `${data.ideas.length} ${data.ideas.length === 1 ? "idea" : "ideas"} with no one`;
-  const canMatch = !data.closed && remaining > 0;
+  const ideaCount = data.ideas.length;
+  const ideaNoun = ideaCount === 1 ? "idea" : "ideas";
+  const suggestions = data.suggested_people ?? [];
+  const canMatch = !data.closed && (remaining > 0 || suggestions.length > 0);
+  const suggested = data.roster === "suggested";
+  const sections = groupRows(data.people).map(([name, people]) => ({ name, people, unplanned: false }));
+  if (suggestions.length) sections.push({ name: "Not planned yet", people: suggestions, unplanned: true });
+  const names = new Map<string, number>();
+  for (const person of [...data.people, ...suggestions]) {
+    const name = firstName(person.person_name).toLowerCase();
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
+  const ideas = distinctIdeas(data.ideas);
+  const shown = expanded ? ideas : ideas.slice(0, 4);
 
   async function assign(idea: UnmatchedIdea, person: RollCallPerson) {
     if (!canMatch || person.remaining === 0 || busy) return;
@@ -70,33 +121,39 @@ function RollCall({ id, data }: { id: number; data: RollCallData }) {
 
   return (
     <>
-      <header className={styles.heading}>
-        <p className={styles.event}><strong>{data.name}</strong><time dateTime={data.date}>{dateLabel(data.date)}</time></p>
-        <div className={styles.stripe} aria-hidden="true" />
-        <nav className={styles.tabs} aria-label="Event views">
-          <Link href={`/events/${id}`}>Plan</Link>
-          <Link href={`/events/${id}/who`} aria-current="page">Who</Link>
-          <Link href={`/events/${id}/closet`}>Closet</Link>
-          <Link href={`/events/${id}/groups`}>Groups</Link>
-        </nav>
-        <h1>Who needs gifts?</h1>
-        <p><strong>{remaining} {remaining === 1 ? "person still needs a gift" : "people still need gifts"}</strong> · {data.people.length - remaining} done</p>
-        <p className={styles.note}>Surprises for you stay hidden.</p>
-      </header>
+      <OccurrenceHeader id={id} name={data.name} date={data.date} view="who" />
+      <div className={styles.heading}>
+        <div className={styles.summary}>
+          <h1>Who needs gifts?</h1>
+          {data.people.length > 0 && <p><strong>{remaining} {remaining === 1 ? "person still needs gifts" : "people still need gifts"}</strong> · {data.people.length - remaining} done</p>}
+        </div>
+        <p className={styles.note}>not counting surprises for you</p>
+      </div>
       <div className={styles.layout}>
         <section className={styles.roll} aria-labelledby="roll-call-people">
-          <h2 id="roll-call-people" data-matching={matching}>{matching ? "Who is it for?" : "Gift roll call"}</h2>
-          <ul>
-            {data.people.map(person => {
-              const eligible = matching && person.remaining > 0 && canMatch;
-              const state = person.remaining === 0 ? "Done" : person.bought || person.ideas ? `${person.remaining} to go` : "Nothing yet";
+          <div className={styles.rollHeading} data-matching={matching}>
+            <h2 id="roll-call-people" ref={heading} tabIndex={-1}>{matching ? "Who is it for?" : suggested ? "Gift roll call" : "Who still needs something"}</h2>
+            {suggestions.length > 0 && <Button type="button" disabled={busy || data.closed} onClick={() => plan.mutate(undefined)}>
+              {plan.isPending ? "Adding…" : suggested ? "Plan for everyone" : "Add the rest"}
+            </Button>}
+          </div>
+          {plan.error && <p role="alert" className={styles.error}>{plan.error.message}</p>}
+          {add.error && <p role="alert" className={styles.error}>{add.error.message}</p>}
+          {sections.map(({ name, people, unplanned }) => <div className={styles.group}
+              key={unplanned ? "unplanned" : `group:${name}`} data-unplanned={unplanned}>
+            <h3>{name || "Everyone else"}</h3>
+            <ul aria-label={name || "Everyone else"}>{people.map(person => {
+              const { dots, overflow, label, remaining } = coverage(person);
+              const eligible = matching && remaining > 0 && canMatch;
+              const short = firstName(person.person_name);
+              const personName = (names.get(short.toLowerCase()) ?? 0) > 1 ? person.person_name : short;
               const contents = <>
-                <span className={styles.personName} style={{ "--sticker": `var(--${colors[person.person_id % colors.length]})` } as CSSProperties}>
-                  <StickerAvatar name={person.person_name} photo={person.photo_url ?? undefined} />
-                  <strong>{person.person_name}</strong>
+                <span className={styles.personName} style={recipientColor(person.person_id)}>
+                  <RecipientAvatar person={person} />
+                  <strong>{personName}</strong>
                 </span>
-                <Pips person={person} />
-                <span className={styles.state} data-done={person.remaining === 0}>{state}</span>
+                <Pips person={person} dots={dots} overflow={overflow} />
+                <span className={styles.state} data-done={remaining === 0}>{unplanned ? "Add" : label}</span>
               </>;
               return (
                 <li key={person.person_id}
@@ -123,34 +180,44 @@ function RollCall({ id, data }: { id: number; data: RollCallData }) {
                   {eligible
                     ? <button type="button" className={styles.row} disabled={!selected || busy}
                         onClick={() => { if (selected) void assign(selected, person); }}>{contents}</button>
-                    : <div className={styles.row}>{contents}</div>}
+                    : unplanned && !matching && !data.closed
+                      ? <button type="button" className={styles.row} disabled={busy}
+                          onClick={() => add.mutate(person)}>{contents}</button>
+                      : <div className={styles.row}>{contents}</div>}
                 </li>
               );
-            })}
-          </ul>
-          {!data.people.length && <p className={styles.empty}>Add recipients in the event plan to start your roll call.</p>}
+            })}</ul>
+          </div>)}
+          {data.people.length > 0 && <DotLegend />}
+          {sections.length === 0 && <div className={styles.empty}>
+            {suggested
+              ? <Button asChild><Link href="/people/new">Add people</Link></Button>
+              : <Button asChild variant="outline"><Link href={`/events/${id}`}>Open Plan</Link></Button>}
+          </div>}
         </section>
         <aside className={styles.dock} aria-label="Ideas and matching">
-          <section className={styles.tray} data-selected={Boolean(selected)} data-expanded={expanded}
-              data-compact={canMatch && !selected && !expanded && data.ideas.length > 0}>
+          <section className={styles.tray} data-selected={Boolean(selected)} data-expanded={expanded}>
             <div className={styles.trayHeading}>
-              <h2>{trayTitle}</h2>
-              {data.ideas.length > 0 && !selected && <button type="button" className={styles.expand}
+              <h2>
+                <span className={styles.trayTitle}>{ideaCount} {ideaNoun} with no one</span>
+                <span className={styles.trayTitleCompact}>{ideaCount} unplaced {ideaNoun}</span>
+              </h2>
+              {ideas.length > 0 && !selected && <button type="button" className={styles.expand}
                   aria-expanded={expanded} aria-controls="ideas-list"
                   onClick={() => setExpanded(!expanded)} aria-label={expanded ? "Collapse ideas" : "Expand ideas"}>
-                <span aria-hidden="true">{expanded ? "⌄" : "⌃"}</span>
+                <span className="material-symbols-outlined" aria-hidden="true">{expanded ? "expand_less" : "expand_more"}</span>
               </button>}
             </div>
-            <p className={styles.dragHint} data-disabled={!canMatch}>{canMatch ? "Drag an idea onto a person, or click to match." : data.closed ? "Reopen the event plan to match ideas." : "Everyone is covered."}</p>
+            {expanded && !selected && <p className={styles.dragHint}>{canMatch ? "Choose an idea, then choose a person." : data.closed ? "Reopen the event to match ideas." : "Everyone is covered."}</p>}
             {selected && <div className={styles.selection}>
               <IdeaArt idea={selected} />
               <div><strong>{selected.name}</strong>{selected.price != null && <span>{money(selected.price)}</span>}</div>
               <button type="button" disabled={busy} aria-label="Cancel matching" onClick={() => { setSelectedId(undefined); match.reset(); }}>×</button>
             </div>}
-            {data.ideas.length > 0 && <ul className={styles.ideas} id="ideas-list">
-              {data.ideas.map(idea => (
+            {!selected && shown.length > 0 && <ul className={styles.ideas} id="ideas-list">
+              {shown.map(({ idea, count }) => (
                 <li key={idea.id}>
-                  <button type="button" aria-label={`Match ${idea.name}`} aria-pressed={selectedId === idea.id}
+                  <button type="button" aria-label={`Match ${idea.name}${count > 1 ? `, ${count} copies` : ""}`} aria-pressed={selectedId === idea.id}
                     disabled={busy || !canMatch} draggable={canMatch && !busy}
                     onClick={() => { match.reset(); setSelectedId(selectedId === idea.id ? undefined : idea.id); }}
                     onDragStart={event => {
@@ -163,6 +230,7 @@ function RollCall({ id, data }: { id: number; data: RollCallData }) {
                     }}
                     onDragEnd={() => { setDragging(undefined); setDropTarget(undefined); }}>
                     <IdeaArt idea={idea} />
+                    {count > 1 && <span className={styles.badge}>×{count}</span>}
                     <span className={styles.ideaDetails}><strong>{idea.name}</strong>{idea.price != null && <span>{money(idea.price)}</span>}</span>
                   </button>
                 </li>

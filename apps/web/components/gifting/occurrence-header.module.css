@@ -1,0 +1,35 @@
+.header { margin-bottom: 14px; }
+.event, .navigation { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.event { flex-wrap: wrap; overflow-wrap: anywhere; }
+.event time { color: rgb(var(--muted)); font-size: .875rem; }
+.event time[data-upcoming="true"] { color: rgb(var(--cranberry)); }
+.stripe {
+  height: 6px;
+  margin-block: 8px;
+  border-radius: 8px;
+  background: repeating-linear-gradient(120deg, rgb(var(--accent)) 0 14px, rgb(var(--butter)) 14px 28px, rgb(var(--mint)) 28px 42px);
+}
+:global(html[data-holiday-theme="christmas"]) .stripe {
+  background: repeating-linear-gradient(120deg, rgb(var(--cranberry)) 0 14px, rgb(var(--butter)) 14px 28px, rgb(var(--green)) 28px 42px);
+}
+.tabs {
+  display: flex;
+  flex: 1;
+  max-width: 420px;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 16px;
+  border: 1px solid rgb(var(--line));
+  background: rgb(var(--white));
+}
+.tabs a, .plan {
+  min-height: 44px;
+  min-width: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  font-weight: 700;
+}
+.tabs a { flex: 1; padding-inline: 3px; }
+.tabs [aria-current] { background: rgb(var(--accent-soft)); color: rgb(var(--accent)); }
+.plan { padding-inline: 10px; border: 1px solid rgb(var(--line)); background: rgb(var(--white)); }

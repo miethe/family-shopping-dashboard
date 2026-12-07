@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
-from app.models.person import Person
+from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
 from app.models.user import User
 
@@ -236,13 +236,13 @@ async def test_roll_call_is_invariant_and_own_budget_fields_are_blank(
     await plan_gift(async_session, envelopes[0], phase="given", received=True)
 
     path = f"{BASE}/occurrences/{event.id}/roll-call"
+    implicit_person = Person(display_name="Synthetic bystander")
+    async_session.add(implicit_person)
+    await async_session.commit()
     before = await read(client, path, buyer_headers)
     assert [person["person_id"] for person in before["people"]] == [friend.id]
     assert before["ideas"] == []
     surprise = await plan_gift(async_session, envelopes[0], phase="bought")
-    implicit_person = Person(display_name="Synthetic bystander")
-    async_session.add(implicit_person)
-    await async_session.flush()
     implicit = RecipientEnvelope(occurrence_id=event.id, person_id=implicit_person.id)
     async_session.add(implicit)
     await async_session.flush()
@@ -270,3 +270,129 @@ async def test_roll_call_is_invariant_and_own_budget_fields_are_blank(
     )
     assert budget["spent"] == budget["allocated"] == "0"
     assert budget["purchased_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_unplanned_roll_call_suggests_household_and_enrols_one_match(
+    client, buyer_headers, async_session, test_occasion, test_user, target_date
+):
+    own = await async_session.scalar(
+        select(PersonBinding.person_id).where(PersonBinding.user_id == test_user.id)
+    )
+    wren = Person(display_name="Wren Hartwell", birthdate=date(2018, 6, 5))
+    milo = Person(display_name="Milo Hartwell", birthdate=date(2016, 8, 12))
+    idea = Gift(name="Hartwell craft kit")
+    event, _ = await event_with_people(async_session, test_occasion.id, target_date, [])
+    async_session.add_all([wren, milo, idea])
+    await async_session.commit()
+    path = f"{BASE}/occurrences/{event.id}/roll-call"
+    before = await read(client, path, buyer_headers)
+    assert before["roster"] == "suggested"
+    assert before["people"] == []
+    rows = {person["person_id"]: person for person in before["suggested_people"]}
+    household = set(await async_session.scalars(select(Person.id)))
+    assert rows.keys() == household - {own}
+    assert rows[wren.id]["group"] == "Kids"
+    assert {(p["bought"], p["ideas"], p["remaining"], p["target"]) for p in rows.values()} == {
+        (0, 0, 1, 1)
+    }
+    assert not await async_session.scalar(select(RecipientEnvelope.id))
+
+    for person_id, expected in ((own, 404), (wren.id, 201)):
+        result = await client.post(
+            f"{path}/matches", headers=buyer_headers,
+            json={"gift_id": idea.id, "person_id": person_id},
+        )
+        assert result.status_code == expected, result.text
+
+    after = await read(client, path, buyer_headers)
+    assert after["roster"] == "planned"
+    assert [(p["person_id"], p["ideas"]) for p in after["people"]] == [(wren.id, 1)]
+    assert {p["person_id"] for p in after["suggested_people"]} == household - {own, wren.id}
+
+    second_idea = Gift(name="Hartwell paper kite")
+    async_session.add(second_idea)
+    await async_session.commit()
+    match = await client.post(
+        f"{path}/matches", headers=buyer_headers,
+        json={"gift_id": second_idea.id, "person_id": milo.id},
+    )
+    assert match.status_code == 201, match.text
+    mixed = await read(client, path, buyer_headers)
+    assert {p["person_id"] for p in mixed["people"]} == {wren.id, milo.id}
+    assert {p["person_id"] for p in mixed["suggested_people"]} == household - {own, wren.id, milo.id}
+
+
+@pytest.mark.asyncio
+async def test_plan_everyone_adds_the_rest_and_own_person_once(
+    client, buyer_headers, async_session, test_occasion, target_date, auth_service
+):
+    own = await async_session.scalar(select(PersonBinding).where(PersonBinding.verified))
+    planned = Person(display_name="Juno Hartwell")
+    unplanned = Person(display_name="Sam Hartwell")
+    observer = User(email="observer@example.test", password_hash="unused")
+    event, _ = await event_with_people(async_session, test_occasion.id, target_date, [(planned, 3)])
+    async_session.add_all([unplanned, observer])
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=observer.id, person_id=unplanned.id, verified=True))
+    await async_session.commit()
+    path = f"{BASE}/occurrences/{event.id}/roll-call"
+    before = await read(client, path, buyer_headers)
+    assert before["roster"] == "planned"
+    assert {p["person_id"] for p in before["suggested_people"]} == {unplanned.id}
+    for _ in range(2):
+        response = await client.post(f"{path}/plan-everyone", headers=buyer_headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["suggested_people"] == []
+        assert {p["person_id"]: p["target"] for p in response.json()["people"]} == {
+            planned.id: 3, unplanned.id: 1,
+        }
+    envelopes = (await async_session.scalars(select(RecipientEnvelope))).all()
+    assert {e.person_id: e.count_allowance for e in envelopes} == {
+        own.person_id: 1, planned.id: 3, unplanned.id: 1,
+    }
+    assert all(e.planned for e in envelopes if e.person_id != planned.id)
+
+    observer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(observer.id)}"}
+    observed = await read(client, path, observer_headers)
+    assert {p["person_id"] for p in observed["people"]} == {own.person_id, planned.id}
+    event.closed = True
+    await async_session.commit()
+    assert (await client.post(f"{path}/plan-everyone", headers=buyer_headers)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_linked_unplanned_people_lead_suggestions_and_can_be_added(
+    client, buyer_headers, async_session, test_occasion, target_date
+):
+    own = await async_session.scalar(select(PersonBinding).where(PersonBinding.verified))
+    birthday_person = Person(display_name="Cedar Hartwell")
+    guest = Person(display_name="Avery Hartwell")
+    event, _ = await event_with_people(async_session, test_occasion.id, target_date, [])
+    async_session.add_all([birthday_person, guest])
+    await async_session.flush()
+    async_session.add_all(
+        PersonOccasion(occasion_id=test_occasion.id, person_id=person_id)
+        for person_id in (birthday_person.id, own.person_id)
+    )
+    await async_session.commit()
+
+    path = f"{BASE}/occurrences/{event.id}"
+    rows = await read(client, f"{path}/roll-call", buyer_headers)
+    assert rows["roster"] == "suggested"
+    assert rows["people"] == []
+    assert [(row["person_id"], row["linked"]) for row in rows["suggested_people"]] == [
+        (birthday_person.id, True), (guest.id, False),
+    ]
+    linked = rows["suggested_people"][0]
+    assert (linked["bought"], linked["ideas"], linked["target"]) == (0, 0, 1)
+    assert (await async_session.scalars(select(RecipientEnvelope))).all() == []
+
+    response = await client.put(
+        f"{path}/people/{birthday_person.id}", headers=buyer_headers, json={"start_planning": True},
+    )
+    assert response.status_code == 200, response.text
+    rows = await read(client, f"{path}/roll-call", buyer_headers)
+    assert rows["roster"] == "planned"
+    assert [row["person_id"] for row in rows["people"]] == [birthday_person.id]
+    assert [row["person_id"] for row in rows["suggested_people"]] == [guest.id]

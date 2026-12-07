@@ -26,7 +26,7 @@ export function Home() {
   useEffect(()=>{const timer=setInterval(()=>setNow(new Date()),60000);return ()=>clearInterval(timer);},[]);
   const upcoming=upcomingEvents(events.data || [],now);
   const major=majorEvent(events.data || [],occasions.data?.items || [],holidays.data || [],now);
-  const event=major || upcoming[0];
+  const event=upcoming[0];
   const birthday=nextBirthday(people.data?.items || [],now);
   const person=birthday?.person;
   const nudge=people.data?.items.find(p=>!p.interests?.length || (!p.size_profile?.length && !Object.keys(p.sizes || {}).length));
@@ -40,8 +40,13 @@ export function Home() {
     <div className="home-hero-grid">
       <section className="home-event-hero">
         {loading ? <p role="status">Finding your next celebration…</p> : error ? <div role="alert"><h2>Your celebrations will be back.</h2><p>We couldn’t load the plan.</p><button className="home-white" onClick={()=>{events.refetch();occasions.refetch();holidays.refetch();}}>Try again</button></div> : event ? <>
-          <div className="hero-row"><div><div className="home-eyebrow"><span className="everyday-only">{major ? 'The big one is coming' : 'Your next celebration'}</span><span className="christmas-only">Let the merry begin</span></div><h2>{event.name}</h2><p>{format(parseISO(event.date),'EEE, MMM d')}{event.envelopes.length>0 ? ` · ${event.envelopes.length} people to celebrate` : ' · Make a little magic'}</p></div><CountdownDoor days={daysUntil(event.date,now)}/></div>
-          <div className="hero-foot"><StatsCards compact ideas={event.phases.considering} toBuy={0} purchased={event.purchased_count} total={Object.values(event.phases).reduce((a,b)=>a+b,0)}/><Link className="home-white" href={`/events/${event.id}`}>Open plan →</Link></div>
+          <div className="hero-row"><div><div className="home-eyebrow"><span className="everyday-only">{major?.id === event.id ? 'The big one is coming' : 'Your next celebration'}</span><span className="christmas-only">Let the merry begin</span></div><h2>{event.name}</h2><p>{format(parseISO(event.date),'EEE, MMM d')}{event.envelopes.length>0 ? ` · ${event.envelopes.length} people to celebrate` : ' · Make a little magic'}</p></div><CountdownDoor days={daysUntil(event.date,now)}/></div>
+          <div className="hero-foot"><StatsCards compact ideas={event.phases.considering} toBuy={0} purchased={event.purchased_count} total={Object.values(event.phases).reduce((a,b)=>a+b,0)}/></div>
+          <nav className="hero-event-links" aria-label="Next occasion">
+            <Link className="home-white" href={`/events/${event.id}/who`}>Who needs gifts</Link>
+            <Link className="home-white" href={`/events/${event.id}/closet`}>Closet</Link>
+            <Link className="home-white" href={`/events/${event.id}/groups`}>Groups</Link>
+          </nav>
         </> : <><div className="home-eyebrow">The good days start here</div><h2>Something to look forward to.</h2><p>A birthday, a holiday, or just because. Make room for your first celebration.</p><div className="hero-foot"><span aria-hidden="true">🎁</span><Link className="home-white" href="/events">Add an event →</Link></div></>}
       </section>
       <section className={`home-birthday ${birthday ? 'has-birthday' : ''}`}>

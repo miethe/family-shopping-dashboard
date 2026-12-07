@@ -158,6 +158,8 @@ class RollCallPerson(BaseSchema):
     person_name: str
     photo_url: str | None
     is_child: bool
+    linked: bool
+    group: str | None = None
     bought: int
     ideas: int
     remaining: int
@@ -175,7 +177,9 @@ class RollCallView(BaseSchema):
     name: str
     date: date
     closed: bool
+    roster: Literal["planned", "suggested"]
     people: list[RollCallPerson]
+    suggested_people: list[RollCallPerson]
     ideas: list[UnmatchedIdea]
 
 

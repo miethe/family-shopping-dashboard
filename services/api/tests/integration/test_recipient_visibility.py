@@ -19,6 +19,7 @@ from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.gift_reveal import GiftRecipientHold, GiftReveal
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem
+from app.models.occasion import Occasion, OccasionType
 from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
@@ -48,6 +49,78 @@ def assert_same_snapshot(expected, actual):
 def without_gift_predicate(mutation):
     for module in (gift_visibility, catalog, creator_wish, media):
         mutation.setattr(module, "viewer_gift_predicate", lambda *_args, **_kwargs: true())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("joint", [False, True], ids=["own-surprise", "joint-surprise"])
+async def test_plan_everyone_cannot_disclose_an_incidental_envelope(
+    joint, client, async_session, auth_service, auth_headers, test_user, test_person
+):
+    buyer = User(email="fixture-buyer@example.test", password_hash="unused")
+    partner = Person(display_name="Synthetic joint recipient")
+    async_session.add_all([buyer, partner])
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id, verified=True))
+    await async_session.commit()
+    buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
+
+    def normalize(value):
+        if isinstance(value, dict):
+            return {
+                key: normalize(item)
+                for key, item in value.items()
+                if key not in {"id", "occurrence_id", "occasion_id", "created_at", "updated_at"}
+            }
+        if isinstance(value, list):
+            return [normalize(item) for item in value]
+        return value
+
+    async def run(with_surprise):
+        occasion = Occasion(
+            name="Synthetic birthday", type=OccasionType.RECURRING, date=date(2026, 12, 25)
+        )
+        async_session.add(occasion)
+        await async_session.flush()
+        event = Occurrence(occasion_id=occasion.id, date=occasion.date)
+        # The other household member is linked in both runs.
+        async_session.add_all([
+            event, PersonOccasion(occasion_id=occasion.id, person_id=partner.id),
+        ])
+        await async_session.commit()
+        path = f"/gifting/occurrences/{event.id}"
+        if with_surprise:
+            target = partner if joint else test_person
+            capture = await client.post(
+                f"{BASE}/gifting/ideas", headers=buyer_headers,
+                json={"name": TITLE, "person_id": target.id, "occurrence_id": event.id},
+            )
+            assert capture.status_code == 201, capture.text
+            gift_id = capture.json()["id"]
+            if joint:
+                async_session.add(GiftPerson(
+                    gift_id=gift_id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT,
+                ))
+                await async_session.commit()
+            hidden = await client.get(f"{BASE}/gifts/{gift_id}", headers=auth_headers)
+            assert hidden.status_code == 404
+
+        planned = await client.post(f"{BASE}{path}/roll-call/plan-everyone", headers=auth_headers)
+        assert planned.status_code == 200, planned.text
+        return {
+            "plan-everyone": normalize(planned.json()),
+            **{
+                surface: normalize(await get_json(client, path + suffix, auth_headers))
+                for surface, suffix in (
+                    ("occurrence", ""), ("budgets", "/budgets"), ("roll-call", "/roll-call"),
+                )
+            },
+        }
+
+    without_surprise = await run(False)
+    assert {row["person_id"] for row in without_surprise["occurrence"]["envelopes"]} == {
+        test_person.id, partner.id,
+    }
+    assert_same_snapshot(without_surprise, await run(True))
 
 
 @pytest.mark.asyncio
@@ -121,7 +194,8 @@ async def test_paired_household_and_mutation(
     ])
     await async_session.flush()
     second_recipient = Person(display_name="Synthetic second recipient")
-    async_session.add(second_recipient)
+    unplanned_recipient = Person(display_name="Synthetic unplanned recipient")
+    async_session.add_all([second_recipient, unplanned_recipient])
     await async_session.flush()
     second_envelope = RecipientEnvelope(
         occurrence_id=occurrence.id, person_id=second_recipient.id, planned=True,
@@ -130,6 +204,16 @@ async def test_paired_household_and_mutation(
     (tmp_path / "avatar.png").write_bytes(b"synthetic avatar")
     test_person.photo_url = "/uploads/avatar.png"
     await async_session.commit()
+
+    empty_occasion = Occasion(name="Synthetic winter gathering", type=OccasionType.HOLIDAY,
+                             date=date(2026, 12, 26))
+    async_session.add(empty_occasion)
+    await async_session.flush()
+    empty_event = Occurrence(occasion_id=empty_occasion.id, date=empty_occasion.date)
+    async_session.add(empty_event)
+    await async_session.commit()
+    suggested_path = f"/gifting/occurrences/{empty_event.id}/roll-call"
+    planned_path = f"/gifting/occurrences/{occurrence.id}/roll-call"
 
     list_id, occasion_id, person_id = test_list.id, test_occasion.id, test_person.id
     paths = [
@@ -166,7 +250,8 @@ async def test_paired_household_and_mutation(
         f"/gifting/occurrences/{occurrence.id}/closet",
         f"/gifting/occurrences/{occurrence.id}/groups",
         f"/gifting/occurrences/{occurrence.id}/budgets",
-        f"/gifting/occurrences/{occurrence.id}/roll-call",
+        planned_path,
+        suggested_path,
         "/stores/recents",
         "/brands/recents",
         "/persons",
@@ -190,6 +275,16 @@ async def test_paired_household_and_mutation(
 
     before = await snapshot(recipient_headers)
     buyer_before = await snapshot(buyer_headers)
+    assert before[suggested_path]["roster"] == "suggested"
+    assert before[suggested_path]["people"] == []
+    assert {row["person_id"] for row in before[suggested_path]["suggested_people"]} == {
+        buyer_person.id, second_recipient.id, unplanned_recipient.id,
+    }
+    assert before[planned_path]["roster"] == "planned"
+    assert [row["person_id"] for row in before[planned_path]["people"]] == [second_recipient.id]
+    assert [row["person_id"] for row in before[planned_path]["suggested_people"]] == [
+        buyer_person.id, unplanned_recipient.id,
+    ]
     assert_same_snapshot(before, {path: await get_json(client, path, preview_headers) for path in paths})
     def normalize_error(response):
         data = response.json()
@@ -247,10 +342,16 @@ async def test_paired_household_and_mutation(
         brand_id=entries["brands"],
     )
     envelope = RecipientEnvelope(id=63, occurrence_id=occurrence.id, person_id=test_person.id)
-    async_session.add_all([surprise, envelope])
+    incidental = RecipientEnvelope(occurrence_id=empty_event.id, person_id=second_recipient.id)
+    incidental_planned = RecipientEnvelope(
+        occurrence_id=occurrence.id, person_id=unplanned_recipient.id,
+    )
+    async_session.add_all([surprise, envelope, incidental, incidental_planned])
     await async_session.flush()
     async_session.add_all(
         [
+            OccurrenceGift(envelope_id=incidental.id, gift_id=47, phase="considering"),
+            OccurrenceGift(envelope_id=incidental_planned.id, gift_id=47, phase="considering"),
             GiftStore(gift_id=47, store_id=store.id),
             GiftStore(gift_id=47, store_id=entries["stores"]),
             GiftPerson(gift_id=47, person_id=person_id, role=GiftPersonRole.RECIPIENT),
@@ -391,6 +492,13 @@ async def test_paired_household_and_mutation(
             without_gift_predicate(mutation)
             leaked = await get_json(client, path, recipient_headers)
         assert leaked != before[path], f"Mutation escaped {path}"
+        if path in (suggested_path, planned_path):
+            assert leaked["people"] != before[path]["people"], path
+            assert leaked["suggested_people"] != before[path]["suggested_people"], path
+            assert all(
+                row["person_id"] != person_id
+                for row in leaked["people"] + leaked["suggested_people"]
+            ), path
 
     buyer_direct_after = await direct_snapshot(read_probes, buyer_headers)
     for method, path, body in read_probes:

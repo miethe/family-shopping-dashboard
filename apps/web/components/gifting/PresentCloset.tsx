@@ -1,15 +1,16 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
-import type { CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { GiftImage } from "@/components/common/GiftImage";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { StickerAvatar } from "@/components/ui/sticker-avatar";
 import { giftingApi } from "@/lib/api/gifting";
 import type { ClosetData, ClosetGift, ClosetShelf, ClosetState } from "@/lib/api/gifting";
-import { dateLabel, money, QueryState, StoreLink } from "./shared";
+import { money, QueryState, StoreLink } from "./shared";
+import { OccurrenceHeader } from "./OccurrenceHeader";
+import { RecipientAvatar } from "./RecipientAvatar";
+import { firstName, recipientColor } from "./recipients";
 import styles from "./closet.module.css";
 
 const stateInfo = {
@@ -21,8 +22,7 @@ const stateInfo = {
 } satisfies Record<ClosetState, unknown>;
 
 const shelfFilters = ["to_buy", "bought", "wrapped"] as const;
-const colors = ["pink", "mint", "butter", "lavender", "blue"] as const;
-const ownNote = "Surprises for you stay hidden.";
+const ownNote = "not counting surprises for you";
 function Icon({ name, className }: { name: string; className?: string }) {
   return <span aria-hidden="true" className={`material-symbols-outlined ${className ?? ""}`}>{name}</span>;
 }
@@ -35,10 +35,6 @@ function subscribeToDesktop(onChange: () => void) {
   return () => query?.removeEventListener("change", onChange);
 }
 
-function shelfColor(person: ClosetShelf): CSSProperties {
-  return { "--recipient": `var(--${colors[person.person_id % colors.length]})` } as CSSProperties;
-}
-
 function totals(gifts: ClosetGift[]) {
   const count = gifts.reduce((sum, gift) => sum + gift.quantity, 0);
   const cents = gifts.reduce((sum, gift) => sum + Math.round(Number(gift.price) * 100) * gift.quantity, 0);
@@ -49,11 +45,13 @@ function price(gift: ClosetGift) {
   return gift.price == null ? "Price unknown" : money(gift.price);
 }
 
-function Artwork({ gift, grid = false }: { gift: ClosetGift; grid?: boolean }) {
+function Artwork({ gift, mode }: { gift: ClosetGift; mode: "shelf" | "grid" | "detail" }) {
+  const parcel = mode !== "grid" && ["bought", "wrapped", "given"].includes(gift.state);
   return <span className={styles.art} aria-hidden="true">
-    <GiftImage src={gift.image_url} alt="" brand={gift.brand} status={gift.state}
-      sizes={grid ? "(max-width: 600px) 45vw, 320px" : "74px"} />
-    {!grid && gift.state === "to_buy" && <span className={styles.cart}><Icon name="shopping_cart" /></span>}
+    <GiftImage src={parcel ? undefined : gift.image_url} alt="" brand={gift.brand}
+      status={parcel ? "wrapped" : gift.state}
+      sizes={mode === "shelf" ? "74px" : "(max-width: 600px) 45vw, 320px"} />
+    {mode === "shelf" && gift.state === "to_buy" && <span className={styles.cart}><Icon name="shopping_cart" /></span>}
   </span>;
 }
 
@@ -63,15 +61,15 @@ function StateStrip({ state }: { state: ClosetState }) {
 }
 
 function PersonTag({ person }: { person: ClosetShelf }) {
-  return <div className={styles.personTag} style={shelfColor(person)}>
-    <StickerAvatar name={person.person_name} photo={person.photo_url ?? undefined} />
-    <span>{person.person_name}</span>
+  return <div className={styles.personTag} style={recipientColor(person.person_id)}>
+    <RecipientAvatar person={person} />
+    <span>{firstName(person.person_name)}</span>
   </div>;
 }
 
 function PresentDetail({ gift, person }: { gift: ClosetGift; person: ClosetShelf }) {
-  return <div className={styles.detailContent} style={shelfColor(person)}>
-    <Artwork gift={gift} />
+  return <div className={styles.detailContent} style={recipientColor(person.person_id)}>
+    <Artwork gift={gift} mode="detail" />
     <h3>{gift.name}</h3>
     <div className={styles.meta}><PersonTag person={person} /><span>{price(gift)}</span></div>
     <StateStrip state={gift.state} />
@@ -80,7 +78,34 @@ function PresentDetail({ gift, person }: { gift: ClosetGift; person: ClosetShelf
   </div>;
 }
 
-export function ClosetContents({ data }: { data: ClosetData }) {
+function GiftShelf({ person, selectedId, onSelect }: {
+  person: ClosetShelf;
+  selectedId?: number;
+  onSelect: (id: number) => void;
+}) {
+  const rows = Array.from({ length: Math.max(1, Math.ceil(person.gifts.length / 4)) }, (_, index) =>
+    person.gifts.slice(index * 4, index * 4 + 4));
+  return <section className={styles.shelf} style={recipientColor(person.person_id)} aria-label={`${person.person_name}’s shelf`}>
+    <div className={styles.shelfHeader}>
+      <div className={styles.shelfPerson}>
+        <RecipientAvatar person={person} />
+        <h2>{firstName(person.person_name)}</h2>
+      </div>
+      <p>{person.is_own ? ownNote : totals(person.gifts)}</p>
+    </div>
+    {rows.map((row, index) => <div className={styles.presents} key={row[0]?.id ?? index}>
+      {row.map(gift => <button key={gift.id} type="button" className={styles.present} aria-pressed={gift.id === selectedId}
+        onClick={() => onSelect(gift.id)}>
+        <Artwork gift={gift} mode="shelf" />
+        <strong>{gift.name}{gift.quantity > 1 && ` × ${gift.quantity}`}</strong>
+        <span className={styles.price}>{price(gift)}</span>
+        <span className="sr-only">{stateInfo[gift.state].label}</span>
+      </button>)}
+    </div>)}
+  </section>;
+}
+
+export function ClosetContents({ data, id }: { data: ClosetData; id?: number }) {
   const [view, setView] = useState<"shelves" | "grid">("shelves");
   const [state, setState] = useState<ClosetState | "all">("all");
   const [personId, setPersonId] = useState("all");
@@ -103,12 +128,14 @@ export function ClosetContents({ data }: { data: ClosetData }) {
   }
 
   return <>
-    <header className={styles.heading}>
-      <p>{data.name} <span>{dateLabel(data.date)}</span></p>
+    {id && <OccurrenceHeader id={id} name={data.name} date={data.date} view="closet" />}
+    <div className={styles.heading}>
       <h1>Present Closet</h1>
-      {!!otherShelves.length && <strong>{totals(otherShelves.flatMap(person => person.gifts))}</strong>}
-      {onlyOwn && <p>{ownNote}</p>}
-    </header>
+      <div className={styles.summary}>
+        {!onlyOwn && <strong>{totals(otherShelves.flatMap(person => person.gifts))}</strong>}
+        <span>{ownNote}</span>
+      </div>
+    </div>
     <div className={styles.toolbar}>
       {view === "shelves" ? <div className={styles.chips} aria-label="Filter shelves by state" role="group">
         {(["all", ...shelfFilters] as const).map(filter => <button
@@ -136,29 +163,14 @@ export function ClosetContents({ data }: { data: ClosetData }) {
     </div>
     <div className={styles.layout}>
       {view === "shelves" ? <div className={styles.shelves}>
-        {shelves.filter(person => state === "all" || person.is_own || person.gifts.length > 0).map(person => <section
-          key={person.person_id} className={styles.shelf} style={shelfColor(person)} aria-label={`${person.person_name}’s shelf`}
-        >
-          <div className={styles.shelfHeader}>
-            <div className={styles.shelfPerson}><StickerAvatar name={person.person_name} photo={person.photo_url ?? undefined} /><h2>{person.person_name}</h2></div>
-            <p>{person.is_own ? ownNote : totals(person.gifts)}</p>
-          </div>
-          {!!person.gifts.length && <div className={styles.presents}>{person.gifts.map(gift =>
-            <button key={gift.id} type="button" className={styles.present} aria-pressed={gift.id === selectedId}
-              onClick={() => setSelectedId(gift.id)}>
-              <Artwork gift={gift} />
-              <span className={styles.shelfLine} />
-              <strong>{gift.name}{gift.quantity > 1 && ` × ${gift.quantity}`}</strong>
-              <span className={styles.price}>{price(gift)}</span>
-              <span className="sr-only">{stateInfo[gift.state].label}</span>
-            </button>)}</div>}
-        </section>)}
+        {shelves.filter(person => state === "all" || person.is_own || person.gifts.length > 0).map(person =>
+          <GiftShelf key={person.person_id} person={person} selectedId={selectedId} onSelect={setSelectedId} />)}
         {!shelves.length && <p>No recipients yet.</p>}
         {state !== "all" && !presents.length && <p>No presents match this filter.</p>}
       </div> : <div className={styles.grid}>
         {presents.map(({ person, gift }) => <button key={gift.id} className={styles.gridCard} type="button"
-          style={shelfColor(person)} aria-pressed={gift.id === selectedId} onClick={() => setSelectedId(gift.id)}>
-          <Artwork gift={gift} grid />
+          style={recipientColor(person.person_id)} aria-pressed={gift.id === selectedId} onClick={() => setSelectedId(gift.id)}>
+          <Artwork gift={gift} mode="grid" />
           <strong>{gift.name}{gift.quantity > 1 && ` × ${gift.quantity}`}</strong>
           <div className={styles.meta}><PersonTag person={person} /><span>{price(gift)}</span></div>
           <StateStrip state={gift.state} />
@@ -190,10 +202,8 @@ export function PresentCloset({ id }: { id: number }) {
     staleTime: 0,
   });
   return <div className={styles.page}>
-    <Link className={styles.back} href={valid ? `/events/${id}` : "/events"}>← {valid ? "Event plan" : "Events"}</Link>
-    {valid && <Link className={styles.back} style={{ marginInlineStart: 16 }} href={`/events/${id}/who`}>Who needs gifts?</Link>}
-    {!valid && <p role="alert">Event plan unavailable.</p>}
+    {!valid && <><Link className={styles.back} href="/events">← Events</Link><p role="alert">Event plan unavailable.</p></>}
     {valid && <QueryState loading={query.isLoading} error={query.error} retry={() => query.refetch()} />}
-    {query.data && !query.error && <ClosetContents key={id} data={query.data} />}
+    {query.data && !query.error && <ClosetContents key={id} data={query.data} id={id} />}
   </div>;
 }

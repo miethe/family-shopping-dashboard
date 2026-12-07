@@ -134,6 +134,7 @@ public struct RollCallPerson: Decodable, Identifiable, Sendable {
     public let personId: Int
     public let personName: String
     public let photoUrl: String?
+    public let linked: Bool?
     public let bought: Int
     public let ideas: Int
     public let remaining: Int
@@ -151,7 +152,9 @@ public struct GiftRollCall: Decodable, Sendable {
     public let name: String
     public let date: CalendarDate
     public let closed: Bool
+    public let roster: String?
     public let people: [RollCallPerson]
+    public let suggestedPeople: [RollCallPerson]?
     public let ideas: [UnmatchedIdea]
 }
 
