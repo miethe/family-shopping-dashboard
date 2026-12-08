@@ -649,3 +649,26 @@ async def test_match_undo_writes_no_hold_outside_unrevealed_legacy_non_owner(
     assert await held(async_session, gift.id, second.id) == 0
     assert await count(async_session, OccurrenceGift, OccurrenceGift.gift_id == gift.id) == 0
     assert (await client.get(scene["gift_path"], headers=scene["second_headers"])).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_match_undo_after_holiday_move_leaves_the_moved_placement(
+    client, async_session, auth_service, test_person, test_occasion, household,
+):
+    scene = await matched_idea(client, async_session, auth_service, test_person, test_occasion)
+    receipt = await match(client, scene, scene["editor_headers"])
+    later = Occurrence(occasion_id=test_occasion.id, date=date(2027, 12, 24))
+    async_session.add(later)
+    await async_session.commit()
+    moved = await client.patch(scene["gift_path"], headers=scene["editor_headers"],
+                               json={"occurrence_id": later.id})
+    assert moved.status_code == 200, moved.text
+    undone = await undo(client, scene, receipt, scene["editor_headers"])
+    assert undone.status_code == 404, undone.text
+    events = (await async_session.scalars(
+        select(RecipientEnvelope.occurrence_id)
+        .join(OccurrenceGift, OccurrenceGift.envelope_id == RecipientEnvelope.id)
+        .where(OccurrenceGift.gift_id == scene["gift"].id)
+    )).all()
+    assert events == [later.id]
+    assert await held(async_session, scene["gift"].id, scene["second"].id) == 0

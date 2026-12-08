@@ -30,6 +30,8 @@ from app.models.gift_reveal import (
     GiftRevealKeep,
     LegacyRevealReview,
 )
+from app.models.list import List, ListType, ListVisibility
+from app.models.list_item import ListItem
 from app.models.occasion import Occasion, OccasionType
 from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person
@@ -37,7 +39,9 @@ from app.models.person_binding import PersonBinding
 from app.models.user import User
 from app.repositories import gift_visibility
 from app.repositories.gift import GiftRepository
+from app.repositories.gifting import GiftingRepository
 from app.repositories.gift_visibility import decide_legacy_reveal, scope_gift_reads
+from app.repositories.list import ListRepository
 from app.schemas.gifting import QuickMatch, UndoMatch
 from app.services.gifting import GiftingService
 
@@ -378,3 +382,81 @@ async def test_match_undo_waiting_for_owner_decision_preserves_concealment(scene
         "visible": not kept, "placements": 0, "keeps": int(kept), "reveals": int(not kept),
         "holds": int(kept),
     }
+
+
+async def test_match_undo_and_wishlist_owner_change_share_one_lock_order(scene, monkeypatch):
+    """Undo holds the gift lock, then a wishlist owner change for the same person writes its
+    hold. The list writer must queue for the gift before inserting, not deadlock with undo."""
+    ids, receipt = await matched_by_editor(scene, monkeypatch)
+    async with scene["sessions"]() as session:
+        wishlist = List(name="Sample wishlist", type=ListType.wishlist,
+                        visibility=ListVisibility.family, user_id=ids["second_user"],
+                        person_id=ids["second"])
+        session.add(wishlist)
+        await session.flush()
+        session.add(ListItem(gift_id=scene["gift"], list_id=wishlist.id))
+        await session.commit()
+        list_id = wishlist.id
+
+    async def owner_change():
+        async with scene["sessions"]() as session:
+            scope_gift_reads(session, ids["second_user"])
+            await ListRepository(session).prepare_owner_change(
+                list_id, ids["second_user"], remove_recipient=True,
+            )
+            await session.execute(update(List.__table__).where(List.__table__.c.id == list_id)
+                                  .values(person_id=None))
+            await session.commit()
+
+    undo = scene["sessions"]()
+    try:
+        scope_gift_reads(undo, ids["editor"])
+        repo = GiftingRepository(undo)
+        await repo.lock_gift(scene["gift"])
+        async with running(owner_change()) as (attempt,):
+            await wait_until_blocked(undo, 1)
+            assert await repo.remove_considering_placement(receipt.placement_id, scene["gift"])
+            await asyncio.wait_for(attempt, 30)
+    finally:
+        await undo.rollback()
+        await undo.close()
+    state = await second_person_state(scene, ids)
+    assert (state["placements"], state["holds"], state["visible"]) == (0, 1, False)
+    async with scene["sessions"]() as session:
+        assert await session.scalar(select(List.person_id).where(List.id == list_id)) is None
+
+
+async def test_match_undo_waiting_behind_holiday_move_keeps_the_moved_placement(scene, monkeypatch):
+    """A holiday move commits while the old event's undo waits for the gift lock. The undo
+    must not delete the placement from its new event."""
+    ids, receipt = await matched_by_editor(scene, monkeypatch)
+    async with scene["sessions"]() as session:
+        occasion_id = await session.scalar(
+            select(Occurrence.occasion_id).where(Occurrence.id == ids["event"]))
+        later = Occurrence(occasion_id=occasion_id, date=date(2027, 12, 24))
+        session.add(later)
+        await session.commit()
+        later_id = later.id
+
+    mover = scene["sessions"]()
+    try:
+        scope_gift_reads(mover, ids["editor"])
+        repo = GiftRepository(mover)
+        gift = await repo.lock_for_update(scene["gift"])
+        async with running(undo_as_editor(scene, ids, receipt)) as (attempt,):
+            await wait_until_blocked(mover, 1)
+            await repo.set_gift_holiday(gift, later_id, [])
+            await mover.commit()
+            with pytest.raises(AppException):
+                await asyncio.wait_for(attempt, 30)
+    finally:
+        await mover.rollback()
+        await mover.close()
+    async with scene["sessions"]() as session:
+        events = (await session.scalars(
+            select(RecipientEnvelope.occurrence_id)
+            .join(OccurrenceGift, OccurrenceGift.envelope_id == RecipientEnvelope.id)
+            .where(OccurrenceGift.gift_id == scene["gift"])
+        )).all()
+    assert events == [later_id]
+    assert (await second_person_state(scene, ids))["holds"] == 0
