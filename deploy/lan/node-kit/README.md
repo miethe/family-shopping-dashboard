@@ -73,7 +73,12 @@ same arguments. Clients resolve `mark_url` against their configured API base.
   throwaway container `<pod>-restoretest`, compares the alembic head and the
   users/gifts counts with the live database, checks the uploads tar lists, and
   always writes `~/family-gifting/restore-test.status` (0600; counts only, never row
-  contents) plus `restore-test.log`. Any mismatch exits non-zero. A head mismatch is
+  contents) plus `restore-test.log`. Each dump gets a `.counts` sidecar
+  when taken (head and users/gifts counts before and after pg_dump); the restore must match that
+  baseline, and a dump without a sidecar reports `no-baseline` (not ok). With no argument it tests
+  the newest NIGHTLY dump by the timestamp in its name; the systemd units pass
+  `--require-nightly-today`, which needs the success marker `backup-nightly.ok` written by
+  today's nightly backup. Any mismatch exits non-zero. A head mismatch is
   a failure, so an older dump taken before a migration fails until the next nightly.
   `family-gifting-restoretest.timer` runs it daily at 03:45, and `redeploy` runs it on
   its own pre-redeploy dump before any container is replaced.
