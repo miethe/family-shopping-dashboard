@@ -29,8 +29,20 @@ export function LegacyRevealReview() {
   });
   const openers = useRef(new Map<string, HTMLButtonElement>());
   const heading = useRef<HTMLHeadingElement>(null);
-  // Position of a decided item, so focus can move to the item that takes its place.
-  const focusAfter = useRef<{ key: string; index: number } | null>(null);
+  // A decided item waiting for the list refetch, so focus can follow it once that settles.
+  const focusAfter = useRef<{ key: string; index: number; since: number } | null>(null);
+  const indexOf = (key: string) =>
+    Math.max(0, candidates.data?.findIndex(item => keyOf(item) === key) ?? 0);
+
+  /** Opener if still mounted, else the item now at its position (or the one before), else the heading. */
+  const focusNear = (key: string, index: number) => {
+    const opener = openers.current.get(key);
+    if (opener?.isConnected) return opener.focus();
+    const items = queryClient.getQueryData<LegacyRevealCandidate[]>(legacyRevealKey) ?? [];
+    const next = items[index] ?? items[index - 1];
+    const target = next ? openers.current.get(keyOf(next)) : undefined;
+    (target?.isConnected ? target : heading.current)?.focus();
+  };
   const decide = useMutation({
     mutationFn: ({ candidate, decision }: { candidate: LegacyRevealCandidate; decision: Decision }) =>
       apiClient.post<void>(
@@ -39,26 +51,28 @@ export function LegacyRevealReview() {
       ),
     retry: false,
     onSuccess: (_, { candidate }) => {
-      const index = candidates.data?.findIndex(item => keyOf(item) === keyOf(candidate)) ?? -1;
-      focusAfter.current = { key: keyOf(candidate), index: Math.max(index, 0) };
+      focusAfter.current = { key: keyOf(candidate), index: indexOf(keyOf(candidate)), since: Date.now() };
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: legacyRevealKey }),
   });
   const [confirming, setConfirming] = useState<LegacyRevealCandidate | null>(null);
+  const confirmingIndex = useRef(0);
   const busy = decide.isPending ? decide.variables?.candidate : undefined;
   // While the confirm dialog is open its own content carries the reveal error.
   const error = candidates.error || (confirming ? null : decide.error);
   const revealError = confirming && decide.variables?.decision === 'reveal' ? decide.error : null;
 
+  // Once the refetch after a decision settles (success or failure), place focus again: the
+  // decided item may have gone, or a failed refetch may have left it in place.
+  const { dataUpdatedAt, errorUpdatedAt, isFetching } = candidates;
   useEffect(() => {
     const pending = focusAfter.current;
-    const data = candidates.data;
-    if (!pending || !data || candidates.isFetching) return;
-    if (data.some(item => keyOf(item) === pending.key)) return;
+    if (!pending || isFetching || Math.max(dataUpdatedAt, errorUpdatedAt) < pending.since) return;
     focusAfter.current = null;
-    const next = data[pending.index] ?? data[pending.index - 1];
-    (next ? openers.current.get(keyOf(next)) : heading.current)?.focus();
-  }, [candidates.data, candidates.isFetching]);
+    const active = document.activeElement;
+    if (confirming || (active && active !== document.body && active.isConnected)) return;
+    focusNear(pending.key, pending.index);
+  });
 
   return (
     <section aria-labelledby="legacy-reveal-heading" className="space-y-2 border-b pb-4">
@@ -91,7 +105,11 @@ export function LegacyRevealReview() {
                   <Button disabled={decide.isPending} isLoading={pending && decide.variables?.decision === 'reveal'}
                     ref={node => { if (node) openers.current.set(key, node); else openers.current.delete(key); }}
                     aria-label={`Reveal ${candidate.gift_name} to ${candidate.person_name}`}
-                    onClick={() => { decide.reset(); setConfirming(candidate); }}>
+                    onClick={() => {
+                      decide.reset();
+                      confirmingIndex.current = indexOf(key);
+                      setConfirming(candidate);
+                    }}>
                     Reveal
                   </Button>
                   <Button variant="outline" disabled={decide.isPending}
@@ -112,8 +130,7 @@ export function LegacyRevealReview() {
           onOpenChange={open => { if (!open) setConfirming(null); }}
           onCloseAutoFocus={event => {
             event.preventDefault();
-            // After a successful reveal the effect above moves focus to the next item.
-            if (!focusAfter.current) openers.current.get(keyOf(confirming))?.focus();
+            focusNear(keyOf(confirming), confirmingIndex.current);
           }}
           title={`Reveal to ${confirming.person_name}?`}
           description={<>

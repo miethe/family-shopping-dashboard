@@ -8,7 +8,10 @@ from app.core.config import settings
 from app.models.activity import ActivityLog
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
-from app.models.gift_reveal import GiftReveal, GiftRevealKeep, LegacyRevealReview
+from app.models.gift_reveal import GiftPurchaseAccount, GiftReveal, GiftRevealKeep, LegacyRevealReview
+from app.models.person import Person
+from app.models.person_binding import PersonBinding
+from app.models.user import User
 from tests.integration.test_recipient_visibility import BASE, bind_wish_household, get_json
 
 LIST = "/gifts/legacy-reveal-candidates"
@@ -223,4 +226,91 @@ async def test_reveal_and_keep_are_never_both_stored_through_either_route(
                                   json={"decision": "reveal"})).status_code == 204
     assert await count(async_session, GiftReveal) == 1
     assert await count(async_session, GiftRevealKeep) == 0
+    # A legacy pair is revealed privately through either route: no household activity.
+    assert await count(async_session, ActivityLog) == 0
+    assert await audit(async_session) == ["keep_hidden", "reveal"]
+
+
+async def bound_account(async_session, auth_service, label):
+    user = User(email=f"{label}@example.test", password_hash="unused")
+    person = Person(display_name=f"Sample {label.title()}")
+    async_session.add_all([user, person])
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=user.id, person_id=person.id, verified=True))
+    await async_session.commit()
+    return user, person, {"Authorization": f"Bearer {auth_service.create_access_token(user.id)}"}
+
+
+async def audit(async_session):
+    return list(await async_session.scalars(
+        select(LegacyRevealReview.decision).order_by(LegacyRevealReview.id)))
+
+
+@pytest.mark.asyncio
+async def test_only_the_owner_decides_legacy_pairs_through_either_route(
+    client, async_session, auth_service, test_person, household,
+):
+    _, _, owner_headers = household
+    buyer, _, buyer_headers = await bound_account(async_session, auth_service, "purchaser")
+    kite = await legacy_gift(async_session, "Invented kite", test_person.id)
+    plain = Gift(name="Invented ordinary scarf", status=GiftStatus.PURCHASED)
+    async_session.add(plain)
+    await async_session.flush()
+    async_session.add_all([
+        GiftPerson(gift_id=plain.id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT),
+        GiftPurchaseAccount(gift_id=kite.id, user_id=buyer.id),
+        GiftPurchaseAccount(gift_id=plain.id, user_id=buyer.id),
+    ])
+    await async_session.commit()
+    kept = await client.post(decide_path(kite.id, test_person.id), headers=owner_headers,
+                             json={"decision": "keep_hidden"})
+    assert kept.status_code == 204
+
+    existing_route = f"{BASE}/gifts/{kite.id}/reveal/{test_person.id}"
+    assert (await client.post(existing_route, headers=buyer_headers)).status_code == 403
+    assert (await client.post(decide_path(kite.id, test_person.id), headers=buyer_headers,
+                              json={"decision": "reveal"})).status_code == 403
+    assert await count(async_session, GiftRevealKeep) == 1
+    assert await count(async_session, GiftReveal) == 0
+    assert await audit(async_session) == ["keep_hidden"]
+
+    # Ordinary gifts keep purchaser authorization and their household activity.
+    ordinary = await client.post(f"{BASE}/gifts/{plain.id}/reveal/{test_person.id}", headers=buyer_headers)
+    assert ordinary.status_code == 204, ordinary.text
+    assert await count(async_session, GiftReveal, GiftReveal.gift_id == plain.id) == 1
     assert await count(async_session, ActivityLog, ActivityLog.action == "GIFT_REVEALED") == 1
+
+    # The owner may still reveal the legacy pair through the existing route, privately.
+    assert (await client.post(existing_route, headers=owner_headers)).status_code == 204
+    assert await count(async_session, GiftRevealKeep) == 0
+    assert await count(async_session, GiftReveal, GiftReveal.gift_id == kite.id) == 1
+    assert await audit(async_session) == ["keep_hidden", "reveal"]
+    assert await count(async_session, ActivityLog, ActivityLog.action == "GIFT_REVEALED") == 1
+
+
+@pytest.mark.parametrize("route", ["existing", "review"])
+@pytest.mark.asyncio
+async def test_legacy_reveal_by_either_route_leaves_no_gap_for_a_still_concealed_viewer(
+    client, async_session, auth_service, test_person, household, route,
+):
+    owner, owner_person, owner_headers = household
+    _, jules, jules_headers = await bound_account(async_session, auth_service, "jules")
+    shared = await legacy_gift(async_session, "Invented shared kite", test_person.id)
+    async_session.add(GiftPerson(gift_id=shared.id, person_id=jules.id, role=GiftPersonRole.RECIPIENT))
+    await async_session.commit()
+    last = await visible_event(async_session, owner.id, owner_person.id)
+    feed = f"{BASE}/activity?limit=50"
+    before = await client.get(feed, headers=jules_headers)
+    assert before.status_code == 200 and before.json()["events"], before.text
+
+    if route == "existing":
+        revealed = await client.post(f"{BASE}/gifts/{shared.id}/reveal/{test_person.id}",
+                                     headers=owner_headers)
+    else:
+        revealed = await client.post(decide_path(shared.id, test_person.id), headers=owner_headers,
+                                     json={"decision": "reveal"})
+    assert revealed.status_code == 204, revealed.text
+    assert (await client.get(f"{BASE}/gifts/{shared.id}", headers=jules_headers)).status_code == 404
+    assert (await client.get(feed, headers=jules_headers)).content == before.content
+    assert await visible_event(async_session, owner.id, owner_person.id) == last + 1
+    assert await audit(async_session) == ["reveal"]

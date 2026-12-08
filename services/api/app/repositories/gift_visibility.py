@@ -236,8 +236,7 @@ async def decide_legacy_reveal(
     """
     await _lock_visible_pair(session, gift_id, person_id, candidate_only=True)
     if reveal:
-        if await _apply_reveal(session, gift_id, person_id):
-            _audit_review(session, gift_id, person_id, actor_id, "reveal")
+        await _review_reveal(session, gift_id, person_id, actor_id)
     elif await _pair_revealed(session, gift_id, person_id):
         raise AppException(
             code="ALREADY_REVEALED", status_code=409,
@@ -255,7 +254,15 @@ async def decide_legacy_reveal(
 
 
 async def reveal_gift(session: AsyncSession, gift_id: int, person_id: int, actor_id: int) -> None:
-    name = await _lock_visible_pair(session, gift_id, person_id)
+    name, legacy = await _lock_visible_pair(session, gift_id, person_id)
+    if legacy:
+        # A legacy candidate is the owner's review decision, whichever route asks for it,
+        # and it stays private: no household activity, so no id moves in anyone's feed.
+        if actor_id != settings.HOUSEHOLD_OWNER_USER_ID:
+            raise ForbiddenError(message="Only the household owner can reveal this older gift")
+        await _review_reveal(session, gift_id, person_id, actor_id)
+        await session.commit()
+        return
     if actor_id != settings.HOUSEHOLD_OWNER_USER_ID:
         purchaser = await session.scalar(
             select(Gift.id).where(
@@ -276,7 +283,9 @@ async def reveal_gift(session: AsyncSession, gift_id: int, person_id: int, actor
 def _visible_pair(gift_id: int, person_id: int, *, candidate_only: bool):
     """One statement under the viewer's gift scope: a missing gift, a gift hidden from the
     viewer and a non-recipient all return no row through this same query."""
-    query = select(Gift.name).where(Gift.id == gift_id, person_id_in_gift(person_id))
+    query = select(Gift.name, Gift.legacy_reveal_candidate).where(
+        Gift.id == gift_id, person_id_in_gift(person_id)
+    )
     if candidate_only:
         query = query.where(Gift.legacy_reveal_candidate.is_(True))
     return query
@@ -284,21 +293,28 @@ def _visible_pair(gift_id: int, person_id: int, *, candidate_only: bool):
 
 async def _lock_visible_pair(
     session: AsyncSession, gift_id: int, person_id: int, *, candidate_only: bool = False,
-) -> str:
+) -> tuple[str, bool]:
     """Resolve the pair through the viewer's scope first, then lock the gift and recheck.
 
     The recheck is a fresh statement after the lock, so on PostgreSQL it reads recipient
     links committed by a concurrent detach while this request waited for the lock.
+
+    The lock is FOR NO KEY UPDATE: it still conflicts with the FOR UPDATE that detach and
+    other gift writers take, but not with the key-share lock a foreign-key check takes, so a
+    recipient's own list change that inserts a privacy hold never waits on a decision.
+    Returns the gift name and whether it is a legacy reveal candidate.
     """
     pair = _visible_pair(gift_id, person_id, candidate_only=candidate_only)
-    if await session.scalar(pair) is None:
+    if (await session.execute(pair)).first() is None:
         raise NotFoundError(message="Gift or recipient not found")
     gifts = Gift.__table__
-    await session.execute(select(gifts.c.id).where(gifts.c.id == gift_id).with_for_update())
-    name = await session.scalar(pair)
-    if name is None:
+    await session.execute(
+        select(gifts.c.id).where(gifts.c.id == gift_id).with_for_update(key_share=True)
+    )
+    row = (await session.execute(pair)).first()
+    if row is None:
         raise NotFoundError(message="Gift or recipient not found")
-    return name
+    return row.name, row.legacy_reveal_candidate
 
 
 async def _pair_revealed(session: AsyncSession, gift_id: int, person_id: int) -> bool:
@@ -324,6 +340,12 @@ async def _apply_reveal(session: AsyncSession, gift_id: int, person_id: int) -> 
         insert(GiftReveal.__table__).values(gift_id=gift_id, person_id=person_id)
     )
     return True
+
+
+async def _review_reveal(session: AsyncSession, gift_id: int, person_id: int, actor_id: int):
+    """Private reveal of a legacy pair: shared transition plus the review audit only."""
+    if await _apply_reveal(session, gift_id, person_id):
+        _audit_review(session, gift_id, person_id, actor_id, "reveal")
 
 
 def _audit_review(session: AsyncSession, gift_id: int, person_id: int, actor_id: int, decision):

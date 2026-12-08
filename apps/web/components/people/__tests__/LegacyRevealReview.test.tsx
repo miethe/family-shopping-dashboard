@@ -123,4 +123,33 @@ describe('LegacyRevealReview', () => {
     await screen.findByText('No older gifts left to review.');
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Older received gifts' })).toHaveFocus());
   });
+
+  it('focuses the nearest remaining item when a failed reveal refetch removed the opener', async () => {
+    mocks.get.mockResolvedValueOnce([kite, lamp]).mockResolvedValue([lamp]);
+    mocks.post.mockRejectedValue(new Error('Gift or recipient not found'));
+    renderReview();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reveal Invented kite to Sample Robin' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reveal' }));
+    await within(dialog).findByRole('alert');
+    await waitFor(() => expect(screen.queryByText('Invented kite', { exact: true })).not.toBeInTheDocument());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Not now' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(
+      screen.getByRole('button', { name: 'Reveal Invented lamp to Sample Jules' }),
+    ).toHaveFocus());
+  });
+
+  it('returns focus to the still-mounted opener when the refetch after a reveal fails', async () => {
+    mocks.get.mockResolvedValueOnce([kite, lamp]).mockRejectedValue(new Error('Network down'));
+    mocks.post.mockResolvedValue(undefined);
+    renderReview();
+    const opener = await screen.findByRole('button', { name: 'Reveal Invented kite to Sample Robin' });
+    fireEvent.click(opener);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reveal' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
 });

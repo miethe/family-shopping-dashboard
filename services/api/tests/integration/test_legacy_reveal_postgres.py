@@ -6,6 +6,7 @@ Invented household data only.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import os
 import subprocess
 import sys
@@ -14,18 +15,24 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, insert, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.exceptions import AppException, NotFoundError
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
-from app.models.gift_reveal import GiftReveal, GiftRevealKeep, LegacyRevealReview
+from app.models.gift_reveal import (
+    GiftRecipientHold,
+    GiftReveal,
+    GiftRevealKeep,
+    LegacyRevealReview,
+)
 from app.models.person import Person
 from app.models.person_binding import PersonBinding
 from app.models.user import User
 from app.repositories import gift_visibility
+from app.repositories.gift import GiftRepository
 from app.repositories.gift_visibility import decide_legacy_reveal, scope_gift_reads
 
 URL = os.environ.get("TEST_LEGACY_REVEAL_POSTGRES_URL")
@@ -82,7 +89,8 @@ async def scene(engine):
         await s.flush()
         s.add(GiftPerson(gift_id=gift.id, person_id=robin.id, role=GiftPersonRole.RECIPIENT))
         await s.commit()
-        return {"sessions": sessions, "owner": owner.id, "gift": gift.id, "person": robin.id}
+        return {"sessions": sessions, "owner": owner.id, "owner_person": owner_person.id,
+                "gift": gift.id, "person": robin.id}
 
 
 async def decide(scene, decision):
@@ -104,10 +112,44 @@ async def state(scene):
         }
 
 
-async def hold_gift_lock(scene):
+@asynccontextmanager
+async def holding(scene):
+    """A separate session holding the gift row lock the way detach does (FOR UPDATE)."""
     holder = scene["sessions"]()
-    await holder.execute(text("SELECT id FROM gifts WHERE id = :id FOR UPDATE"), {"id": scene["gift"]})
-    return holder
+    try:
+        await holder.execute(text("SELECT id FROM gifts WHERE id = :id FOR UPDATE"), {"id": scene["gift"]})
+        yield holder
+    finally:
+        await holder.rollback()
+        await holder.close()
+
+
+@asynccontextmanager
+async def decision_holding(scene):
+    """A separate session holding exactly the lock a decision takes, mid-transaction."""
+    holder = scene["sessions"]()
+    try:
+        scope_gift_reads(holder, scene["owner"])
+        await gift_visibility._lock_visible_pair(
+            holder, scene["gift"], scene["person"], candidate_only=True
+        )
+        yield holder
+    finally:
+        await holder.rollback()
+        await holder.close()
+
+
+@asynccontextmanager
+async def running(*coroutines):
+    """Start tasks; on any exit cancel the unfinished ones and await them all."""
+    pending = [asyncio.create_task(c) for c in coroutines]
+    try:
+        yield pending
+    finally:
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 async def wait_until_blocked(holder, count):
@@ -125,12 +167,11 @@ async def wait_until_blocked(holder, count):
 
 
 async def test_concurrent_decisions_on_one_pair_store_exactly_one(scene):
-    holder = await hold_gift_lock(scene)
-    attempts = [asyncio.create_task(decide(scene, d)) for d in ("reveal", "keep_hidden", "reveal")]
-    await wait_until_blocked(holder, 3)
-    await holder.rollback()
-    await holder.close()
-    results = await asyncio.gather(*attempts, return_exceptions=True)
+    async with holding(scene) as holder:
+        async with running(*(decide(scene, d) for d in ("reveal", "keep_hidden", "reveal"))) as attempts:
+            await wait_until_blocked(holder, 3)
+            await holder.rollback()
+            results = await asyncio.wait_for(asyncio.gather(*attempts, return_exceptions=True), 30)
     final = await state(scene)
     assert final["reveals"] == 1 and final["keeps"] == 0, (results, final)
     keep_result = results[1]
@@ -144,18 +185,41 @@ async def test_concurrent_decisions_on_one_pair_store_exactly_one(scene):
 
 
 async def test_recipient_detached_while_waiting_for_lock_persists_nothing(scene):
-    holder = await hold_gift_lock(scene)
-    attempt = asyncio.create_task(decide(scene, "reveal"))
-    await wait_until_blocked(holder, 1)
-    async with scene["sessions"]() as detacher:
-        await detacher.execute(delete(GiftPerson).where(
-            GiftPerson.gift_id == scene["gift"], GiftPerson.person_id == scene["person"]))
-        await detacher.commit()
-    await holder.rollback()
-    await holder.close()
-    with pytest.raises(NotFoundError):
-        await attempt
+    async with holding(scene) as holder:
+        async with running(decide(scene, "reveal")) as (attempt,):
+            await wait_until_blocked(holder, 1)
+            async with scene["sessions"]() as detacher:
+                await detacher.execute(delete(GiftPerson).where(
+                    GiftPerson.gift_id == scene["gift"], GiftPerson.person_id == scene["person"]))
+                await detacher.commit()
+            await holder.rollback()
+            with pytest.raises(NotFoundError):
+                await asyncio.wait_for(attempt, 30)
     assert await state(scene) == {"reveals": 0, "keeps": 0, "audit": []}
+
+
+async def test_privacy_hold_insert_does_not_wait_on_a_decision_lock(scene):
+    """A recipient's own list change inserts a hold (FK key-share on the gift row). It must
+    not queue behind a decision, or its latency would reveal that a decision is running."""
+    async with decision_holding(scene):
+        async with scene["sessions"]() as recipient:
+            await recipient.execute(text("SET LOCAL lock_timeout = '3s'"))
+            await recipient.execute(insert(GiftRecipientHold.__table__).values(
+                gift_id=scene["gift"], person_id=scene["owner_person"]))
+            await recipient.commit()
+
+
+async def test_decision_lock_still_serializes_with_detach(scene):
+    async def detach():
+        async with scene["sessions"]() as session:
+            return await GiftRepository(session).detach_person(scene["gift"], scene["person"])
+
+    async with decision_holding(scene) as holder:
+        async with running(detach()) as (attempt,):
+            await wait_until_blocked(holder, 1)
+            assert not attempt.done()
+            await holder.rollback()
+            assert await asyncio.wait_for(attempt, 30) is True
 
 
 @pytest.mark.parametrize("prior_keep", [False, True])
