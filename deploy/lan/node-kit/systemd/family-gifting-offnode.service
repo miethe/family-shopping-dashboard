@@ -1,8 +1,8 @@
 # Copy new dumps + uploads tars to the destination declared in ~/.config/family-gifting/offnode.env (FG_OFFNODE_DIR, a NAS path on another device).
-# With no destination declared it records state=unconfigured and exits 0; it never mounts or guesses. Requires today's successful nightly backup.
+# Started by family-gifting-backup.service on success (OnSuccess=). With no destination declared it records state=unconfigured and exits 0; it never
+# mounts or guesses. Requires today's successful nightly marker and reports ok only when that marked set is verified at the destination.
 [Unit]
 Description=Family Gifting off-node backup copy
-After=family-gifting-backup.service
 
 [Service]
 Type=oneshot
