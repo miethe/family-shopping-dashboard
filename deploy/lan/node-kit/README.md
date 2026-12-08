@@ -63,3 +63,14 @@ uploads volume under `/tmp/uploads/catalog-marks`, which is included in its
 existing backups. For a standalone API, set `CATALOG_MARKS_DIR` to an absolute,
 writable directory outside the checkout and run `uv run import-mark` with the
 same arguments. Clients resolve `mark_url` against their configured API base.
+
+## Redeploys are manual
+
+A redeploy (`deploy.sh redeploy <git-sha>`) runs only when a person starts it. None of the
+kit's systemd units runs it; the timers run `backup nightly` and `watchdog`.
+`deploy.sh` has no check for whether anyone is using the app, and `redeploy` replaces the
+API and web containers. A separate script that looks for recent writes in gateway logs sees
+nothing, because the gateway runs with `access_log off`. Before a redeploy, ask whether
+anyone is using the app. If a redeploy fails and the migration downgrade also fails, the
+rollback drops and recreates the database from the dump taken at the start of that
+redeploy, which discards anything saved after it. A real idle guard is planned.
