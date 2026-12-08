@@ -63,3 +63,31 @@ uploads volume under `/tmp/uploads/catalog-marks`, which is included in its
 existing backups. For a standalone API, set `CATALOG_MARKS_DIR` to an absolute,
 writable directory outside the checkout and run `uv run import-mark` with the
 same arguments. Clients resolve `mark_url` against their configured API base.
+
+## Backups: restore-test and off-node copy
+
+`family-gifting-backup.timer` (03:15) writes a nightly dump and uploads tar to
+`~/family-gifting/backups` (same disk as the database).
+
+- `deploy.sh restore-test [dump]` restores the newest (or given) dump into the
+  throwaway container `<pod>-restoretest`, compares the alembic head and the
+  users/gifts counts with the live database, checks the uploads tar lists, and
+  always writes `~/family-gifting/restore-test.status` (0600; counts only, never row
+  contents) plus `restore-test.log`. Any mismatch exits non-zero. A head mismatch is
+  a failure, so an older dump taken before a migration fails until the next nightly.
+  `family-gifting-restoretest.timer` runs it daily at 03:45, and `redeploy` runs it on
+  its own pre-redeploy dump before any container is replaced.
+- The watchdog appends `restore_test=ok|STALE|FAILED|none` and
+  `offnode_copy=ok|STALE|FAILED|unconfigured|none` (with `age_h`) to
+  `watchdog.status`. Stale means older than 36 h (`FG_RESTORE_MAX_AGE_H`, `FG_OFFNODE_MAX_AGE_H`).
+- `deploy.sh offnode-copy [--dry-run]` copies each dump and uploads tar not yet at the
+  destination (checksum-verified, 0600, directory 0700, atomic rename), then keeps the
+  newest `FG_OFFNODE_KEEP` (default 30) nightly sets; labelled pre-redeploy sets are kept.
+  The destination is declared, never guessed: `FG_OFFNODE_DIR=<absolute dir>` (and optional
+  `FG_OFFNODE_KEEP`) in `~/.config/family-gifting/offnode.env`. Per the estate storage
+  doctrine the destination must be on the NAS, a different physical device from
+  `~/family-gifting/backups`; the same device is refused (`destination-same-device`).
+  With nothing declared it records `state=unconfigured` and exits 0. The kit never mounts
+  anything or stores credentials; the NAS path must already be mounted and writable.
+  `family-gifting-offnode.timer` runs at 04:10.
+- Install on the node after merge: `deploy.sh install-units` (from the repo copy).

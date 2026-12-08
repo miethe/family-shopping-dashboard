@@ -8,7 +8,8 @@
 #   deploy.sh up                      create pod/volumes/containers if absent (first deploy)
 #   deploy.sh redeploy <git-sha>      backup -> build -> replace api+web containers -> health
 #   deploy.sh backup [label]          pg_dump (custom format) + uploads tar to node-local disk
-#   deploy.sh restore-test [dump]     restore newest (or given) dump into a throwaway container, compare counts
+#   deploy.sh restore-test [dump]     restore newest (or given) dump into a throwaway container, compare schema head + counts, write restore-test.status
+#   deploy.sh offnode-copy [--dry-run] copy new dumps + uploads tars to the dir declared in ~/.config/family-gifting/offnode.env, with retention
 #   deploy.sh install-units           install systemd --user units (pod start at boot, nightly backup)
 #   deploy.sh status | health
 #
@@ -27,9 +28,12 @@ kit_init() {
   ROOT="${FG_ROOT:-$HOME/family-gifting}"
   SRC="$ROOT/src"
   BACKUPS="$ROOT/backups"
+  RESTORE_STATUS="$ROOT/restore-test.status"
+  OFFNODE_STATUS="$ROOT/offnode.status"
   CONF_DIR="$HOME/.config/family-gifting"
   ENV_FILE="$CONF_DIR/env"
   FLAGS_FILE="$CONF_DIR/flags.env"
+  OFFNODE_CONF="$CONF_DIR/offnode.env"
   FLAG_NAMES=(
     FAMILY_RECORD_INTERESTS_ENABLED CATALOG_MARKS_ENABLED
     LOOKUP_PROVIDER LOOKUP_ESTATE_SEARCH_URL LOOKUP_PREMIUM_REQUIRED
@@ -247,7 +251,7 @@ sustained_health() {
 }
 
 watch_status() {
-  printf "timestamp=%s\nstate=%s\nlast_action=%s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" > "$ROOT/watchdog.status.tmp"
+  { printf "timestamp=%s\nstate=%s\nlast_action=%s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2"; watch_receipts; } > "$ROOT/watchdog.status.tmp"
   mv "$ROOT/watchdog.status.tmp" "$ROOT/watchdog.status"
 }
 
@@ -459,24 +463,173 @@ do_backup() {
   echo "${base}.dump"
 }
 
-do_restore_test() {
-  local dump="${1:-}"
-  [ -n "$dump" ] || dump="$(ls -1t "$BACKUPS"/${POD}-*.dump | head -1)"
-  [ -s "$dump" ] || { echo "no dump to test" >&2; exit 1; }
-  local c="${POD}-restoretest"
-  podman container exists "$c" && podman rm -f "$c" >/dev/null
-  trap 'podman rm -f "${POD}-restoretest" >/dev/null 2>&1 || true' EXIT
+# ---- receipts (status files the watchdog reads; counts only, never row contents) ----
+# write_receipt <file> key=value...  atomic, 0600, always carries timestamp + epoch.
+write_receipt() {
+  local f="$1" tmp; shift
+  mkdir -p "$ROOT" || return 1
+  tmp="${f}.tmp.$$"
+  ( umask 077; { printf 'timestamp=%s\nepoch=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(date +%s)"; printf '%s\n' "$@"; } > "$tmp" ) || return 1
+  mv -f "$tmp" "$f"
+}
+
+receipt_log() {
+  local log="$1"; shift
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$log" || return 0
+  tail -n 200 "$log" > "${log}.tmp" && mv -f "${log}.tmp" "$log"
+  chmod 600 "$log" 2>/dev/null || :
+}
+
+receipt_field() { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; }
+
+# One status line per receipt for the watchdog: state, plus age in hours.
+receipt_summary() {
+  local name="$1" f="$2" max="$3" st ep age reason now
+  now="$(date +%s)"
+  [ -f "$f" ] || { echo "${name}=none"; return 0; }
+  st="$(receipt_field "$f" state)"; ep="$(receipt_field "$f" epoch)"
+  [[ "$ep" =~ ^[0-9]+$ ]] || { echo "${name}=UNREADABLE"; return 0; }
+  age=$(( (now - ep) / 3600 ))
+  reason="$(receipt_field "$f" reason)"
+  case "$st" in
+    ok) if [ "$age" -gt "$max" ]; then echo "${name}=STALE age_h=${age}"; else echo "${name}=ok age_h=${age}"; fi ;;
+    unconfigured) echo "${name}=unconfigured age_h=${age}" ;;
+    *) echo "${name}=FAILED reason=${reason:-unknown} age_h=${age}" ;;
+  esac
+}
+
+watch_receipts() {
+  receipt_summary restore_test "$RESTORE_STATUS" "${FG_RESTORE_MAX_AGE_H:-36}"
+  receipt_summary offnode_copy "$OFFNODE_STATUS" "${FG_OFFNODE_MAX_AGE_H:-36}"
+}
+
+# ---- scheduled restore-test ----
+restore_fail() { # <dump> <reason> [key=value...]
+  local dump="$1" reason="$2"; shift 2
+  write_receipt "$RESTORE_STATUS" state=failed "reason=$reason" "dump=$(basename "${dump:-none}")" "$@" || :
+  receipt_log "$ROOT/restore-test.log" "FAILED $reason dump=$(basename "${dump:-none}")"
+  echo "RESTORE-TEST FAILED: $reason (dump=$(basename "${dump:-none}"))" >&2
+  return 1
+}
+
+restore_test_run() {
+  local dump="$1" c="$2" qc rc=0 ready=0 rhead lhead rc_counts lc_counts ru lu tarf entries=missing
+  qc="select (select count(*) from users)||','||(select count(*) from gifts)"
+  podman rm -f "$c" >/dev/null 2>&1 || :
   spawn_podman run -d --name "$c" --memory 512m --cpus 1.0 -e POSTGRES_PASSWORD=restoretest \
-    -e POSTGRES_USER=gifting -e POSTGRES_DB=family_gifting "$PG_IMAGE" >/dev/null
-  for _ in $(seq 1 60); do podman exec "$c" pg_isready -U gifting -d family_gifting >/dev/null 2>&1 && break; sleep 2; done
+    -e POSTGRES_USER=gifting -e POSTGRES_DB=family_gifting "$PG_IMAGE" >/dev/null || { restore_fail "$dump" container-start-failed; return 1; }
+  for _ in $(seq 1 60); do
+    # TCP, not the socket: the image's init-time server listens on the socket only, so a socket check can pass before the final restart.
+    if podman exec "$c" pg_isready -h 127.0.0.1 -U gifting -d family_gifting >/dev/null 2>&1; then ready=1; break; fi
+    sleep 2
+  done
+  [ "$ready" = 1 ] || { restore_fail "$dump" throwaway-not-ready; return 1; }
   sleep 2
-  podman exec -i "$c" pg_restore -U gifting -d family_gifting --no-owner < "$dump"
-  local q="select (select count(*) from users)||','||(select count(*) from gifts)||','||(select count(*) from alembic_version)"
-  local restored live
-  restored="$(podman exec "$c" psql -U gifting -d family_gifting -Atc "$q")"
-  live="$(pg psql -U gifting -d family_gifting -Atc "$q")"
-  echo "restore-test dump=$(basename "$dump") restored(users,gifts,alembic)=${restored} live=${live}"
-  [ -n "$restored" ] || { echo "RESTORE FAILED" >&2; return 1; }
+  podman exec -i "$c" pg_restore -U gifting -d family_gifting --no-owner < "$dump" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || { restore_fail "$dump" "pg_restore-exit-$rc"; return 1; }
+  rhead="$(podman exec "$c" psql -X -U gifting -d family_gifting -Atc "select count(*)||':'||coalesce(max(version_num),'') from alembic_version" 2>/dev/null)" || rhead=""
+  rc_counts="$(podman exec "$c" psql -X -U gifting -d family_gifting -Atc "$qc" 2>/dev/null)" || rc_counts=""
+  lhead="$(pg psql -X -U gifting -d family_gifting -Atc "select count(*)||':'||coalesce(max(version_num),'') from alembic_version" 2>/dev/null)" || lhead=""
+  lc_counts="$(pg psql -X -U gifting -d family_gifting -Atc "$qc" 2>/dev/null)" || lc_counts=""
+  tarf="${dump%.dump}.uploads.tar"
+  if [ -s "$tarf" ] && entries="$(tar -tf "$tarf" 2>/dev/null | wc -l | tr -d ' ')"; then :; else entries=unreadable; fi
+  local -a kv=("restored_head=${rhead}" "live_head=${lhead}" "restored_counts=${rc_counts}" "live_counts=${lc_counts}" "uploads_entries=${entries}")
+  [ -n "$rc_counts" ] || { restore_fail "$dump" restored-counts-unreadable "${kv[@]}"; return 1; }
+  [[ "$rhead" =~ ^1:[a-zA-Z0-9_]+$ ]] || { restore_fail "$dump" restored-head-invalid "${kv[@]}"; return 1; }
+  [[ "$lhead" =~ ^1:[a-zA-Z0-9_]+$ ]] || { restore_fail "$dump" live-head-unreadable "${kv[@]}"; return 1; }
+  [ "$rhead" = "$lhead" ] || { restore_fail "$dump" head-mismatch "${kv[@]}"; return 1; }
+  ru="${rc_counts%%,*}"; lu="${lc_counts%%,*}"
+  if [[ "$lu" =~ ^[0-9]+$ ]] && [[ "$ru" =~ ^[0-9]+$ ]] && [ "$ru" -eq 0 ] && [ "$lu" -gt 0 ]; then
+    restore_fail "$dump" restored-users-empty "${kv[@]}"; return 1
+  fi
+  [[ "$entries" =~ ^[0-9]+$ ]] || { restore_fail "$dump" "uploads-tar-${entries}" "${kv[@]}"; return 1; }
+  write_receipt "$RESTORE_STATUS" state=ok reason=none "dump=$(basename "$dump")" "${kv[@]}" || return 1
+  receipt_log "$ROOT/restore-test.log" "ok dump=$(basename "$dump") head=${rhead#1:} restored=${rc_counts} live=${lc_counts}"
+  echo "restore-test dump=$(basename "$dump") restored(users,gifts)=${rc_counts} live=${lc_counts} head=${rhead#1:} uploads_entries=${entries}"
+}
+
+# Restores a dump into a throwaway container named ${POD}-restoretest (never a live name), compares
+# schema head and counts with the live database, and always writes $RESTORE_STATUS. Non-zero on failure.
+do_restore_test() {
+  local dump="${1:-}" c="${POD}-restoretest" rc=0
+  [ -n "$dump" ] || dump="$(ls -1t "$BACKUPS"/${POD}-*.dump 2>/dev/null | head -n 1 || true)"
+  if [ -z "$dump" ] || [ ! -s "$dump" ]; then restore_fail "$dump" no-dump-to-test; return 1; fi
+  restore_test_run "$dump" "$c" || rc=$?
+  podman rm -f "$c" >/dev/null 2>&1 || :
+  return "$rc"
+}
+
+# ---- off-node copy (storage doctrine tenets 4, 5, 7, 8) ----
+# The destination is an explicit, operator-declared directory on a DIFFERENT physical device
+# (the NAS): FG_OFFNODE_DIR in $OFFNODE_CONF (or the environment). Nothing is mounted or
+# configured here; an undeclared destination is state=unconfigured, never a guess.
+offnode_dev() { stat -c %d -- "$1" 2>/dev/null; }
+
+offnode_fail() { # <reason> [key=value...]
+  local reason="$1"; shift
+  if [ "${OFFNODE_DRY:-0}" != 1 ]; then
+    write_receipt "$OFFNODE_STATUS" state=failed "reason=$reason" "$@" || :
+    receipt_log "$ROOT/offnode.log" "FAILED $reason"
+  fi
+  echo "OFFNODE-COPY FAILED: $reason" >&2
+  return 1
+}
+
+# Copy one file to the destination via a .part file, verify by checksum, 0600, atomic rename.
+offnode_put() { # <src> <destdir>
+  local src="$1" sub="$2" part
+  part="$sub/$(basename "$src").part"
+  ( umask 077; cp -- "$src" "$part" ) || return 1
+  [ "$(sha256sum < "$src")" = "$(sha256sum < "$part")" ] || { : > "$part"; return 3; }
+  chmod 600 "$part" && mv -f -- "$part" "$sub/$(basename "$src")"
+}
+
+# deploy.sh offnode-copy [--dry-run]
+do_offnode_copy() {
+  OFFNODE_DRY=0
+  case "${1:-}" in --dry-run) OFFNODE_DRY=1 ;; "") ;; *) echo "usage: offnode-copy [--dry-run]" >&2; return 2 ;; esac
+  local dest="${FG_OFFNODE_DIR:-}" keep="${FG_OFFNODE_KEEP:-30}" line
+  if [ -z "$dest" ] && [ -f "$OFFNODE_CONF" ]; then
+    line="$(grep -E '^FG_OFFNODE_DIR=' "$OFFNODE_CONF" | tail -n 1 || true)"; dest="${line#FG_OFFNODE_DIR=}"
+    line="$(grep -E '^FG_OFFNODE_KEEP=' "$OFFNODE_CONF" | tail -n 1 || true)"; [ -z "$line" ] || keep="${line#FG_OFFNODE_KEEP=}"
+  fi
+  [[ "$keep" =~ ^[1-9][0-9]*$ ]] || { offnode_fail invalid-keep; return 1; }
+  if [ -z "$dest" ]; then
+    [ "$OFFNODE_DRY" = 1 ] || write_receipt "$OFFNODE_STATUS" state=unconfigured reason=no-destination-declared || :
+    echo "offnode-copy: no destination declared (set FG_OFFNODE_DIR in $OFFNODE_CONF); nothing copied" >&2
+    return 0
+  fi
+  [[ "$dest" == /* ]] && [[ "$dest" != *..* ]] || { offnode_fail destination-not-absolute; return 1; }
+  [ -d "$dest" ] || { offnode_fail destination-missing; return 1; }
+  [ -w "$dest" ] || { offnode_fail destination-not-writable; return 1; }
+  # Doctrine tenet 5: a second path on the same physical device is not a backup.
+  if [ "${FG_OFFNODE_ALLOW_SAME_DEVICE:-0}" != 1 ] && [ "$(offnode_dev "$dest")" = "$(offnode_dev "$BACKUPS")" ]; then
+    offnode_fail destination-same-device; return 1
+  fi
+  local sub="$dest/${POD}" f base t copied=0 present=0 pruned=0 rc
+  if [ "$OFFNODE_DRY" != 1 ]; then
+    { mkdir -p "$sub" && chmod 700 "$sub"; } || { offnode_fail destination-mkdir-failed; return 1; }
+  fi
+  for f in $(ls -1t "$BACKUPS"/${POD}-*.dump 2>/dev/null); do
+    base="$(basename "${f%.dump}")"; t="${f%.dump}.uploads.tar"
+    [ -s "$f" ] && [ -s "$t" ] || continue
+    if [ -s "$sub/$base.dump" ] && [ -s "$sub/$base.uploads.tar" ]; then present=$((present + 1)); continue; fi
+    if [ "$OFFNODE_DRY" = 1 ]; then echo "dry-run: would copy $base.dump + $base.uploads.tar to $sub"; copied=$((copied + 1)); continue; fi
+    rc=0; offnode_put "$f" "$sub" || rc=$?
+    [ "$rc" -ne 0 ] || offnode_put "$t" "$sub" || rc=$?
+    if [ "$rc" -ne 0 ]; then offnode_fail "$([ "$rc" -eq 3 ] && echo checksum-mismatch || echo copy-failed)" "last=$base"; return 1; fi
+    copied=$((copied + 1))
+  done
+  # Retention at the destination: nightly sets beyond the newest $keep; labelled (pre-redeploy) sets are kept.
+  for f in $(ls -1t "$sub"/${POD}-*-nightly.dump 2>/dev/null | tail -n +"$((keep + 1))"); do
+    pruned=$((pruned + 1))
+    if [ "$OFFNODE_DRY" = 1 ]; then echo "dry-run: would prune $(basename "$f")"; continue; fi
+    rm -f -- "$f" "${f%.dump}.uploads.tar"
+  done
+  if [ "$OFFNODE_DRY" = 1 ]; then echo "dry-run: would_copy=$copied already_present=$present would_prune=$pruned dest=$sub"; return 0; fi
+  write_receipt "$OFFNODE_STATUS" state=ok reason=none "copied=$copied" "already_present=$present" "pruned=$pruned" "keep=$keep" || return 1
+  receipt_log "$ROOT/offnode.log" "ok copied=$copied present=$present pruned=$pruned"
+  echo "offnode-copy copied=$copied already_present=$present pruned=$pruned"
 }
 
 # A single revision is required: ambiguous or unreadable state must never trigger an image-only rollback.
@@ -526,6 +679,8 @@ do_redeploy() {
   bk="$(do_backup "pre-redeploy-${sha:0:12}")" || { echo "pre-redeploy backup failed; containers untouched" >&2; exit 1; }
   validate_dump "$bk" || { echo "pre-redeploy backup invalid; containers untouched" >&2; exit 1; }
   echo "pre-redeploy backup: $bk"
+  do_restore_test "$bk" >/dev/null || { echo "pre-redeploy backup failed restore-test; containers untouched; backup: $bk" >&2; exit 1; }
+  echo "pre-redeploy restore-test: ok"
   old_head="$(db_head)" || { echo "cannot determine a single live database head; containers untouched" >&2; exit 1; }
   echo "pre-redeploy alembic head: $old_head"
   old_api="$(podman image inspect --format '{{.Id}}' "localhost/${POD}-api:current")" || exit 1
@@ -598,13 +753,13 @@ do_init_secrets() {
 
 do_install_units() {
   mkdir -p "$HOME/.config/systemd/user"
-  for u in family-gifting.service family-gifting-backup.service family-gifting-backup.timer family-gifting-watchdog.service family-gifting-watchdog.timer; do
+  for u in family-gifting.service family-gifting-backup.service family-gifting-backup.timer family-gifting-watchdog.service family-gifting-watchdog.timer family-gifting-restoretest.service family-gifting-restoretest.timer family-gifting-offnode.service family-gifting-offnode.timer; do
     install -m 0644 "$HERE/systemd/$u" "$HOME/.config/systemd/user/$u"
   done
   install -m 0755 "$HERE/deploy.sh" "$ROOT/deploy.sh"
   systemctl --user daemon-reload
-  systemctl --user enable family-gifting.service family-gifting-backup.timer family-gifting-watchdog.timer
-  systemctl --user start family-gifting.service family-gifting-backup.timer family-gifting-watchdog.timer
+  systemctl --user enable family-gifting.service family-gifting-backup.timer family-gifting-watchdog.timer family-gifting-restoretest.timer family-gifting-offnode.timer
+  systemctl --user start family-gifting.service family-gifting-backup.timer family-gifting-watchdog.timer family-gifting-restoretest.timer family-gifting-offnode.timer
 }
 
 kit_main() {
@@ -624,6 +779,7 @@ kit_main() {
   redeploy) lock_operations; shift; do_redeploy "$@" ;;
   backup) lock_operations; shift; do_backup "$@" ;;
   restore-test) lock_operations; shift; do_restore_test "$@" ;;
+  offnode-copy) lock_operations; shift; do_offnode_copy "$@" ;;
   install-units) do_install_units ;;
   watchdog) do_watchdog ;;
   health) health ;;
@@ -631,7 +787,7 @@ kit_main() {
     podman pod ps --filter "name=^${POD}\$"
     podman ps --filter "pod=${POD}" --format '{{.Names}} {{.Status}}'
     echo "deployed: $(cat "$ROOT/DEPLOYED_SHA" 2>/dev/null || echo unknown)" ;;
-  *) sed -n '2,14p' "$0"; exit 2 ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac
 
 }
