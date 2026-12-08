@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import NotFoundError
+from app.models.gift import Gift
 from app.models.gift_reveal import GiftRecipientHold, GiftReveal
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem
@@ -69,6 +70,15 @@ class ListRepository(BaseRepository[List]):
             ~select(1).where(
                 reveals.c.gift_id == items.c.gift_id, reveals.c.person_id == person_id,
             ).exists(),
+        )
+        # Every hold writer takes the gift row first, in gift id order. KEY SHARE is the lock the
+        # hold's foreign-key check takes anyway; taking it before the insert keeps this list change
+        # from holding an uncommitted hold while it waits on a gift writer (match undo, detach).
+        # It still never waits on an owner decision, which takes FOR NO KEY UPDATE.
+        gifts = Gift.__table__
+        await self.session.execute(
+            select(gifts.c.id).where(gifts.c.id.in_(select(pairs.subquery().c.gift_id)))
+            .order_by(gifts.c.id).with_for_update(key_share=True)
         )
         insert = sqlite_insert if self.session.get_bind().dialect.name == "sqlite" else pg_insert
         await self.session.execute(

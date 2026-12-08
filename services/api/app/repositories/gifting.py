@@ -341,14 +341,20 @@ class GiftingRepository:
             query = query.where(Gift.id == gift_id)
         return (await self.session.scalars(query.order_by(Gift.id.desc()))).all()
 
-    async def remove_considering_placement(self, identifier: int, gift_id: int) -> bool:
+    async def remove_considering_placement(
+        self, identifier: int, gift_id: int, *, envelope_id: int | None = None,
+    ) -> bool:
         gift = await self.lock_gift(gift_id)
+        # The caller validated the placement before the lock; a move committed while it waited
+        # changes the envelope, so pin the delete to the envelope it validated.
+        pinned = () if envelope_id is None else (OccurrenceGift.envelope_id == envelope_id,)
         removed = (await self.session.execute(
             delete(OccurrenceGift)
             .where(
                 OccurrenceGift.id == identifier,
                 OccurrenceGift.phase == "considering",
                 OccurrenceGift.source_list_item_id.is_(None),
+                *pinned,
             )
             .returning(OccurrenceGift.id, OccurrenceGift.envelope_id)
         )).first()
