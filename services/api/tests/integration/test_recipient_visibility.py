@@ -9,7 +9,9 @@ from unittest.mock import AsyncMock
 import pytest
 from httpx import ASGITransport, AsyncClient
 from jose import jwt
-from sqlalchemy import select, true
+from sqlalchemy import event as event_module
+from sqlalchemy import func, select, true
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -39,9 +41,12 @@ from app.models.person_binding import PersonBinding
 from app.models.store import GiftStore, Store
 from app.models.user import User
 from app.repositories import catalog, creator_wish, gift_visibility, media
+from app.repositories.envelope_handles import insert_envelope
+from app.repositories.gifting import GiftingRepository
 from app.schemas.gift_lookup import GiftLookupResults
 from app.services.auth import VIEWER_AUDIENCE
 from app.services.ws_manager import manager
+from tests.integration.handle_checks import assert_uniform_handles
 
 BASE = "/api/v1"
 TITLE = "Quartz sentinel telescope"
@@ -111,6 +116,134 @@ def test_production_envelope_handles_are_random_and_non_sequential():
     assert len(set(handles)) == len(handles)
     assert all(len(value) == 22 and not value.isdecimal() for value in handles)
     assert all(set(value) <= set(ascii_letters + digits + "-_") for value in handles)
+    # The ORM source; the PostgreSQL default and backfill are checked against the same
+    # contract in test_gifting_actions_postgres.py.
+    assert_uniform_handles([occurrence_model.envelope_public_id_factory(None) for _ in range(3000)], "orm")
+
+
+@pytest.mark.asyncio
+async def test_a_handle_collision_is_retried_with_a_fresh_handle(
+    async_session, test_person, test_occasion, monkeypatch
+):
+    other = Person(display_name="Synthetic collision recipient")
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 24))
+    async_session.add_all([other, event])
+    await async_session.flush()
+    taken = RecipientEnvelope(
+        occurrence_id=event.id, person_id=test_person.id, public_id="takenHandleFixture0000"
+    )
+    async_session.add(taken)
+    await async_session.commit()
+    issued = iter(["takenHandleFixture0000", "freshHandleFixture0000"])
+    calls = []
+
+    def colliding_factory(context):
+        calls.append(context)
+        return next(issued)
+
+    monkeypatch.setattr(occurrence_model, "envelope_public_id_factory", colliding_factory)
+    row = await GiftingRepository(async_session).ensure_envelope(event.id, other.id)
+    await async_session.commit()
+    assert len(calls) == 2
+    assert row.public_id == "freshHandleFixture0000"
+    assert await async_session.scalar(
+        select(func.count()).select_from(RecipientEnvelope).where(RecipientEnvelope.occurrence_id == event.id)
+    ) == 2
+
+    # Any other conflict is not retried: a second envelope for the same person is a 409.
+    def unused_factory(_context):
+        calls.append("again")
+        return f"neverTakenHandle{len(calls):06d}"
+
+    monkeypatch.setattr(occurrence_model, "envelope_public_id_factory", unused_factory)
+    before = len(calls)
+    with pytest.raises(IntegrityError):
+        await insert_envelope(async_session, occurrence_id=event.id, person_id=other.id)
+    assert len(calls) == before + 1
+    await async_session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_hidden_and_unknown_handles_run_identical_sql(
+    client, async_session, auth_service, auth_headers, test_user, test_person, test_occasion,
+    monkeypatch,
+):
+    buyer = User(email="handle-buyer@example.test", password_hash="unused")
+    async_session.add(buyer)
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id, verified=True))
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 23))
+    visible_gift = Gift(name="Synthetic visible lamp")
+    shown = Person(display_name="Synthetic planned recipient")
+    async_session.add_all([event, visible_gift, shown])
+    await async_session.flush()
+    async_session.add(RecipientEnvelope(occurrence_id=event.id, person_id=shown.id, planned=True))
+    await async_session.commit()
+    buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
+    # A surprise for the viewer creates an incidental envelope that holds a hidden placement.
+    capture = await client.post(
+        f"{BASE}/gifting/ideas", headers=buyer_headers,
+        json={"name": TITLE, "person_id": test_person.id, "occurrence_id": event.id},
+    )
+    assert capture.status_code == 201, capture.text
+    assert (await client.get(f"{BASE}/gifts/{capture.json()['id']}", headers=auth_headers)).status_code == 404
+    assert (await client.get(f"{BASE}/gifts/{visible_gift.id}", headers=auth_headers)).status_code == 200
+    hidden = await async_session.scalar(
+        select(RecipientEnvelope.public_id).where(
+            RecipientEnvelope.occurrence_id == event.id,
+            RecipientEnvelope.person_id == test_person.id,
+        )
+    )
+    unknown = "unknownHandleFixture00"
+    assert hidden is not None and hidden != unknown
+
+    engine = async_session.bind.sync_engine
+    statements = []
+
+    def record(_conn, _cursor, statement, *_args):
+        statements.append(statement)
+
+    async def place(handle):
+        statements.clear()
+        event_module.listen(engine, "before_cursor_execute", record)
+        try:
+            response = await client.post(
+                f"{BASE}/gifting/envelopes/{handle}/gifts", headers=auth_headers,
+                json={"gift_id": visible_gift.id},
+            )
+        finally:
+            event_module.remove(engine, "before_cursor_execute", record)
+        return response, list(statements)
+
+    for handle in (hidden, unknown):  # warm any per-session caches first
+        await place(handle)
+    hidden_response, hidden_sql = await place(hidden)
+    unknown_response, unknown_sql = await place(unknown)
+    assert hidden_response.status_code == unknown_response.status_code == 404
+    assert hidden_response.json()["error"]["message"] == unknown_response.json()["error"]["message"]
+    assert len(hidden_sql) == len(unknown_sql)
+    assert hidden_sql == unknown_sql
+    lookup = [sql for sql in hidden_sql if "viewer_envelopes" in sql]
+    assert len(lookup) == 1 and "MATERIALIZED" in lookup[0]
+
+    # The occurrence list fetches only viewer-visible envelopes from the database: the rows
+    # the envelope query returns inside the request equal the envelopes served.
+    fetched = []
+    original = GiftingRepository.envelopes
+
+    async def recording(self, user_id):
+        rows = await original(self, user_id)
+        fetched.append(len(rows))
+        return rows
+
+    monkeypatch.setattr(GiftingRepository, "envelopes", recording)
+    served = await get_json(client, "/gifting/occurrences", auth_headers)
+    stored = await async_session.scalar(select(func.count()).select_from(RecipientEnvelope))
+    assert fetched == [sum(len(row["envelopes"]) for row in served)]
+    assert stored > fetched[0]
+    assert [row["person_id"] for row in next(
+        row for row in served if row["id"] == event.id
+    )["envelopes"]] == [shown.id]
 
 
 def without_gift_predicate(mutation):

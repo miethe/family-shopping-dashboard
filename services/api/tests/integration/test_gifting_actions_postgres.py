@@ -5,6 +5,7 @@ test role allowed to create and drop its own temporary databases.
 """
 
 import asyncio
+import importlib.util
 import os
 import subprocess
 import sys
@@ -18,11 +19,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.models.gift_person import GiftPerson
+from app.models import occurrence as occurrence_model
 from app.models.occurrence import RecipientEnvelope
 from app.models.person_binding import PersonBinding
 from app.repositories.gift import GiftRepository
 from app.repositories.gifting_action import GiftingActionRepository
 from tests.integration import test_gifting_actions
+from tests.integration.handle_checks import assert_uniform_handles
 from tests.integration.test_gifting_actions import (
     GIFTING,
     confirm,
@@ -252,3 +255,28 @@ async def test_binding_downgrade_commits_before_waiting_confirm(
     response = confirmation_request.result()
     assert response.status_code == 404, response.text
     assert await table_counts(async_session) == (0, 0, 0, 0)
+
+
+def migration_module():
+    path = Path(__file__).parents[2] / "alembic" / "versions" / "cf14_envelope_public_ids.py"
+    spec = importlib.util.spec_from_file_location("cf14_envelope_public_ids", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_database_default_backfill_and_orm_handles_share_one_distribution(async_engine):
+    async with async_engine.connect() as conn:
+        installed_default = await conn.scalar(text("""
+            SELECT pg_get_expr(d.adbin, d.adrelid)
+            FROM pg_attrdef d
+            JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+            WHERE d.adrelid = 'recipient_envelopes'::regclass AND a.attname = 'public_id'
+        """))
+        assert installed_default and "gen_random_uuid" in installed_default
+        sample = "SELECT {} FROM generate_series(1, 3000)"
+        database_default = (await conn.scalars(text(sample.format(installed_default)))).all()
+        backfill = (await conn.scalars(text(sample.format(migration_module().PG_PUBLIC_ID)))).all()
+    orm = [occurrence_model.envelope_public_id_factory(None) for _ in range(3000)]
+    for source, handles in (("database default", database_default), ("backfill", backfill), ("orm", orm)):
+        assert_uniform_handles(handles, source)

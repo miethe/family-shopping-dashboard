@@ -17,6 +17,7 @@ from app.models.person import Person
 from app.models.tag import gift_tags
 from app.repositories.base import BaseRepository
 from app.repositories.creator_wish import projected_field
+from app.repositories.envelope_handles import insert_envelope
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
 from app.repositories.gift_visibility import masked_wish_predicate, record_purchase_account
 from app.repositories.placement_status import (
@@ -141,9 +142,9 @@ class GiftRepository(BaseRepository[Gift]):
             RecipientEnvelope.occurrence_id == occurrence_id, RecipientEnvelope.person_id == person_id
         ))
         if envelope is None:
-            envelope = RecipientEnvelope(occurrence_id=occurrence_id, person_id=person_id)
-            self.session.add(envelope)
-            await self.session.flush()
+            envelope = await insert_envelope(
+                self.session, occurrence_id=occurrence_id, person_id=person_id
+            )
         return envelope
 
     @staticmethod
