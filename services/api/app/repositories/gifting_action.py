@@ -4,7 +4,9 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import delete, exists, literal_column, or_, select, text
+from sqlalchemy import Integer, delete, exists, func, literal, literal_column, or_, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +26,7 @@ from app.models.person_binding import PersonBinding
 from app.models.store import GiftStore
 from app.models.tag import gift_tags
 from app.models.user import User
+from app.repositories.envelope_handles import write_envelope
 from app.repositories.gift_visibility import record_purchase_account
 from app.repositories.gifting import GiftingRepository
 from app.repositories.person_binding import verified_person_ids
@@ -186,6 +189,27 @@ class GiftingActionRepository(GiftingRepository):
 
     async def flush_plan(self):
         await self.session.flush()
+
+    async def write_plan_envelope(self, occurrence_id, person_id, target):
+        envelope = RecipientEnvelope.__table__
+        insert = pg_insert if self.postgres else sqlite_insert
+        plan = insert(envelope).values(
+            occurrence_id=occurrence_id, person_id=person_id, planned=True, count_allowance=target
+        )
+        plan = plan.on_conflict_do_update(
+            index_elements=[envelope.c.occurrence_id, envelope.c.person_id],
+            set_={"planned": True, "count_allowance": target, "updated_at": func.now()},
+            where=or_(~envelope.c.planned, envelope.c.count_allowance.is_distinct_from(target)),
+        )
+
+        async def write():
+            await self.session.execute(plan)
+
+        await write_envelope(self.session, write)
+
+    async def plan_placements(self, actor_id: int, envelope_id: int | None):
+        # A bound NULL matches no placements and keeps the same SQL for both plan paths.
+        return await self.action_placements(actor_id, envelope_id=literal(envelope_id, Integer))
 
     async def remove_plan_person(self, person, envelope):
         # A gift, profile or list added after creation must survive an undo attempt.

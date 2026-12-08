@@ -1,6 +1,8 @@
 """Give recipient envelopes an opaque public id so viewers never see the sequence key."""
 
 import secrets
+from contextlib import nullcontext
+from time import sleep
 
 import sqlalchemy as sa
 
@@ -27,6 +29,8 @@ INDEX_STATE = sa.text("""
     FROM pg_index i
     WHERE i.indexrelid = to_regclass('uq_envelope_public_id')
 """)
+LOCK_TIMEOUT = "2s"
+LOCK_ATTEMPTS = 2
 
 
 def upgrade() -> None:
@@ -51,45 +55,84 @@ def upgrade() -> None:
         batch.create_unique_constraint("uq_envelope_public_id", ["public_id"])
 
 
+def retry_lock(operation):
+    for attempt in range(LOCK_ATTEMPTS):
+        try:
+            return operation()
+        except sa.exc.DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) != "55P03" or attempt == LOCK_ATTEMPTS - 1:
+                raise
+            sleep(0.1)
+
+
+def run_ddl(*statements: str) -> None:
+    op.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+
+    def execute():
+        savepoint = nullcontext() if op.get_context().as_sql else op.get_bind().begin_nested()
+        with savepoint:
+            for statement in statements:
+                op.execute(statement)
+
+    # Roll back the entire DDL group before retrying or propagating a lock timeout.
+    retry_lock(execute)
+
+
+def build_index() -> bool:
+    # Offline SQL starts from the preceding revision and has no catalog to query.
+    state = None if op.get_context().as_sql else op.get_bind().execute(INDEX_STATE).first()
+    if state is not None and not state.indisvalid:
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS uq_envelope_public_id")
+        state = None
+    if state is None:
+        op.execute(
+            "CREATE UNIQUE INDEX CONCURRENTLY uq_envelope_public_id"
+            " ON recipient_envelopes (public_id)"
+        )
+    return state is not None and state.adopted
+
+
 def upgrade_postgresql() -> None:
     # Every step can be re-run after an interruption at any point (the revision is stamped
     # only in the last transaction; env.py runs one transaction per revision).
     # 1. Metadata-only DDL (brief ACCESS EXCLUSIVE, no rewrite), committed at once: a nullable
     #    column and a database default, so a writer that never sets public_id still gets one.
-    op.execute("ALTER TABLE recipient_envelopes ADD COLUMN IF NOT EXISTS public_id VARCHAR(32)")
-    op.execute(f"ALTER TABLE recipient_envelopes ALTER COLUMN public_id SET DEFAULT {PG_PUBLIC_ID}")
+    run_ddl(
+        "ALTER TABLE recipient_envelopes ADD COLUMN IF NOT EXISTS public_id VARCHAR(32)",
+        f"ALTER TABLE recipient_envelopes ALTER COLUMN public_id SET DEFAULT {PG_PUBLIC_ID}",
+    )
     with op.get_context().autocommit_block():
-        bind = op.get_bind()
-        # 2. Null-only backfill in one statement (ROW EXCLUSIVE; reads and inserts go on).
-        op.execute(f"UPDATE recipient_envelopes SET public_id = {PG_PUBLIC_ID} WHERE public_id IS NULL")
-        # 3. Unique index without blocking writes. An interrupted CONCURRENTLY build leaves an
-        #    INVALID index behind, which IF NOT EXISTS would silently keep: drop and rebuild it.
-        state = bind.execute(INDEX_STATE).first()
-        if state is not None and not state.indisvalid:
-            op.execute("DROP INDEX CONCURRENTLY IF EXISTS uq_envelope_public_id")
-            state = None
-        if state is None:
-            op.execute(
-                "CREATE UNIQUE INDEX CONCURRENTLY uq_envelope_public_id"
-                " ON recipient_envelopes (public_id)"
-            )
-        adopted = state is not None and state.adopted
+        op.execute(f"SET lock_timeout = '{LOCK_TIMEOUT}'")
+        try:
+            # 2. Null-only backfill (ROW EXCLUSIVE; reads and inserts go on).
+            retry_lock(lambda: op.execute(
+                f"UPDATE recipient_envelopes SET public_id = {PG_PUBLIC_ID} WHERE public_id IS NULL"
+            ))
+            # 3. Build the index without blocking writes. Each attempt checks for an invalid
+            #    index left by a previous attempt and drops it before building again.
+            adopted = retry_lock(build_index)
+        finally:
+            op.execute("RESET lock_timeout")
     # 4. Short ACCESS EXCLUSIVE steps: adopt the built index as the constraint (no rebuild),
     #    then SET NOT NULL (one verifying scan; a no-op when already set).
+    final_ddl = []
     if not adopted:
-        op.execute(
+        final_ddl.append(
             "ALTER TABLE recipient_envelopes ADD CONSTRAINT uq_envelope_public_id"
             " UNIQUE USING INDEX uq_envelope_public_id"
         )
-    op.execute("ALTER TABLE recipient_envelopes ALTER COLUMN public_id SET NOT NULL")
+    final_ddl.append("ALTER TABLE recipient_envelopes ALTER COLUMN public_id SET NOT NULL")
+    run_ddl(*final_ddl)
 
 
 def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
         # Structural reversal, safe to re-run; dropping the column drops its default.
-        op.execute("ALTER TABLE recipient_envelopes DROP CONSTRAINT IF EXISTS uq_envelope_public_id")
-        op.execute("DROP INDEX IF EXISTS uq_envelope_public_id")
-        op.execute("ALTER TABLE recipient_envelopes DROP COLUMN IF EXISTS public_id")
+        run_ddl(
+            "ALTER TABLE recipient_envelopes DROP CONSTRAINT IF EXISTS uq_envelope_public_id",
+            "DROP INDEX IF EXISTS uq_envelope_public_id",
+            "ALTER TABLE recipient_envelopes DROP COLUMN IF EXISTS public_id",
+        )
         return
     with op.batch_alter_table("recipient_envelopes") as batch:
         batch.drop_constraint("uq_envelope_public_id", type_="unique")

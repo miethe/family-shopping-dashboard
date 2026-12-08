@@ -164,6 +164,44 @@ async def test_a_handle_collision_is_retried_with_a_fresh_handle(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["none", "collision", "flush_error"])
+async def test_envelope_savepoint_preserves_outer_rollback(
+    async_session, test_person, test_occasion, monkeypatch, failure,
+):
+    recipient = Person(display_name="Synthetic rollback recipient")
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 22))
+    async_session.add_all([recipient, event])
+    await async_session.flush()
+    taken = "takenHandleFixture0000"
+    async_session.add(
+        RecipientEnvelope(occurrence_id=event.id, person_id=test_person.id, public_id=taken)
+    )
+    await async_session.commit()
+    occurrence_id, person_id = event.id, recipient.id
+    fresh = "freshHandleFixture0000"
+    issued = iter([taken, fresh] if failure == "collision" else [fresh])
+    monkeypatch.setattr(
+        occurrence_model, "envelope_public_id_factory", lambda _context: next(issued)
+    )
+
+    # A SELECT starts a SQLAlchemy transaction, but SQLite's legacy driver has issued no BEGIN.
+    assert await async_session.scalar(select(Occurrence.id)) == occurrence_id
+    await insert_envelope(async_session, occurrence_id=occurrence_id, person_id=person_id)
+    count = select(func.count()).select_from(RecipientEnvelope).where(
+        RecipientEnvelope.occurrence_id == occurrence_id
+    )
+    assert await async_session.scalar(count) == 2
+    if failure == "flush_error":
+        async_session.add(RecipientEnvelope(
+            occurrence_id=occurrence_id, person_id=person_id, public_id="duplicatePairFixture0"
+        ))
+        with pytest.raises(IntegrityError):
+            await async_session.flush()
+    await async_session.rollback()
+    assert await async_session.scalar(count) == 1
+
+
+@pytest.mark.asyncio
 async def test_hidden_and_unknown_handles_run_identical_sql(
     client, async_session, auth_service, auth_headers, test_user, test_person, test_occasion,
     monkeypatch,
