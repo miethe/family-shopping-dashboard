@@ -175,7 +175,8 @@ async def test_family_record_postgres(client, auth_service, monkeypatch):
                 nick.id,
                 buyer_person.id,
             }
-            values = dict((await session.execute(select(facts.c.field, facts.c.value))).tuples())
+            rows = await session.execute(select(facts.c.field, facts.c.value))
+            values = dict(rows.tuples().all())
             assert values == {
                 "interests": ["Reading"],
                 "sizes": {"shirt": "M"},
