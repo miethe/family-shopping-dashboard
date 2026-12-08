@@ -1,14 +1,20 @@
 """Gift repository with search and relationship loading capabilities."""
 
 from collections import defaultdict
+from collections.abc import Collection
 
 from sqlalchemy import asc, delete, desc, distinct, exists, func, or_, select, union
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
+from app.core.config import settings
 from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
+from app.models.gift_reveal import GiftRecipientHold, GiftReveal
 from app.models.list import List
 from app.models.list_item import ListItem
 from app.models.occasion import Occasion
@@ -734,13 +740,9 @@ class GiftRepository(BaseRepository[Gift]):
         # Match the gift-first order used by action compensation.
         if await self.lock_for_update(gift_id) is None:
             return False
-        stmt = delete(GiftPerson).where(
-            GiftPerson.gift_id == gift_id,
-            GiftPerson.person_id == person_id
-        )
-        result = await self.session.execute(stmt)
+        removed = await self._delete_people(gift_id, GiftPerson.person_id == person_id)
         await self.session.commit()
-        return result.rowcount > 0
+        return removed
 
     async def set_people(self, gift_id: int, person_ids: list[int], *, commit: bool = True) -> None:
         """
@@ -761,10 +763,9 @@ class GiftRepository(BaseRepository[Gift]):
             - Then adds new links
             - Commits changes to database
         """
-        stmt = delete(GiftPerson).where(
-            GiftPerson.gift_id == gift_id, GiftPerson.role == GiftPersonRole.RECIPIENT
+        await self._delete_people(
+            gift_id, GiftPerson.role == GiftPersonRole.RECIPIENT, retained=person_ids,
         )
-        await self.session.execute(stmt)
 
         # Add new links
         for person_id in dict.fromkeys(person_ids):
@@ -773,6 +774,35 @@ class GiftRepository(BaseRepository[Gift]):
 
         if commit:
             await self.session.commit()
+
+    async def _delete_people(
+        self, gift_id: int, *conditions: ColumnElement[bool], retained: Collection[int] = (),
+    ) -> bool:
+        """Remove links under the caller's gift lock (or in the gift's creation transaction)."""
+        match = (GiftPerson.gift_id == gift_id, *conditions)
+        owner_id = settings.HOUSEHOLD_OWNER_USER_ID
+        if owner_id is None or self.session.info.get("gift_viewer_id") != owner_id:
+            # An unrevealed legacy recipient stays protected after their direct link is removed.
+            # A private hold participates in the shared visibility and owner review predicates.
+            links = GiftPerson.__table__
+            gifts = Gift.__table__
+            reveals = GiftReveal.__table__
+            pairs = select(links.c.gift_id, links.c.person_id).join(gifts).where(
+                *match,
+                gifts.c.legacy_reveal_candidate.is_(True),
+                links.c.role == GiftPersonRole.RECIPIENT,
+                links.c.person_id.not_in(retained),
+                ~exists().where(
+                    reveals.c.gift_id == links.c.gift_id, reveals.c.person_id == links.c.person_id,
+                ),
+            )
+            insert = sqlite_insert if self.session.get_bind().dialect.name == "sqlite" else pg_insert
+            await self.session.execute(
+                insert(GiftRecipientHold.__table__).from_select(["gift_id", "person_id"], pairs)
+                .on_conflict_do_nothing()
+            )
+        result = await self.session.execute(delete(GiftPerson).where(*match))
+        return result.rowcount > 0
 
     async def set_stores(self, gift_id: int, store_ids: list[int]) -> None:
         await replace_gift_stores(self.session, gift_id, store_ids)

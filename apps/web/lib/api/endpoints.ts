@@ -200,9 +200,9 @@ export const giftApi = {
   update: (id: number, data: GiftUpdate) => apiClient.patch<Gift>(`/gifts/${id}`, data),
   delete: (id: number) => apiClient.delete<void>(`/gifts/${id}`),
   attachPeople: (giftId: number, personIds: number[]) =>
-    apiClient.post<Gift>(`/gifts/${giftId}/people`, { person_ids: personIds }),
+    apiClient.post<number[]>(`/gifts/${giftId}/people`, { person_ids: personIds }),
   detachPerson: (giftId: number, personId: number) =>
-    apiClient.delete<Gift>(`/gifts/${giftId}/people/${personId}`),
+    apiClient.delete<number[]>(`/gifts/${giftId}/people/${personId}`),
   markPurchased: (giftId: number, data: MarkPurchasedRequest) =>
     apiClient.post<Gift>(`/gifts/${giftId}/mark-purchased`, data),
   bulkAction: (data: BulkGiftAction) =>

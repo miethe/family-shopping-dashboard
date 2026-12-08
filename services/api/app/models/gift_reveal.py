@@ -66,7 +66,7 @@ class GiftPurchaseAccount(Base):
 
 
 class GiftRecipientHold(Base):
-    """Keep a surprise protected after its originating wishlist link is removed."""
+    """Keep a surprise protected after a recipient relationship is removed."""
 
     __tablename__ = "gift_recipient_holds"
 

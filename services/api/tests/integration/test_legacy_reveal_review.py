@@ -1,18 +1,23 @@
 """Owner review of legacy reveal candidates (invented household data only)."""
 
+from datetime import datetime, timezone
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import event, func, select
 
+from app.api import gifts as gifts_api
 from app.core.config import settings
 from app.models.activity import ActivityLog
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.gift_reveal import GiftPurchaseAccount, GiftReveal, GiftRevealKeep, LegacyRevealReview
+from app.models.list_item import ListItem
 from app.models.person import Person
 from app.models.person_binding import PersonBinding
 from app.models.user import User
-from tests.integration.test_recipient_visibility import BASE, bind_wish_household, get_json
+from app.schemas.gift_lookup import GiftLookupResults
+from tests.integration.test_recipient_visibility import BASE, assert_same_snapshot, bind_wish_household, get_json
 
 LIST = "/gifts/legacy-reveal-candidates"
 
@@ -32,7 +37,8 @@ async def legacy_gift(async_session, name, person_id):
 
 def without_trace(response):
     body = response.json()
-    body.get("error", {}).pop("trace_id", None)
+    if isinstance(body, dict):
+        body.get("error", {}).pop("trace_id", None)
     return response.status_code, body
 
 
@@ -314,3 +320,210 @@ async def test_legacy_reveal_by_either_route_leaves_no_gap_for_a_still_concealed
     assert (await client.get(feed, headers=jules_headers)).content == before.content
     assert await visible_event(async_session, owner.id, owner_person.id) == last + 1
     assert await audit(async_session) == ["reveal"]
+
+
+async def edit_recipient(client, route, gift_id, person_id, replacement_id, headers):
+    path = f"{BASE}/gifts/{gift_id}"
+    if route == "detach":
+        return await client.delete(f"{path}/people/{person_id}", headers=headers)
+    return await client.patch(path, headers=headers, json={"person_ids": [replacement_id]})
+
+
+@pytest_asyncio.fixture
+async def replacement(async_session):
+    person = Person(display_name="Sample replacement")
+    async_session.add(person)
+    await async_session.commit()
+    return person
+
+
+async def recipient_snapshot(client, headers, gift, original, replacement, list_id):
+    gift_path = f"{BASE}/gifts/{gift.id}"
+    paths = (
+        "/gifts?limit=1",
+        f"/gifts?person_ids={original}",
+        f"/gifts?linked_person_ids={original}&linked_person_ids={replacement}",
+        f"/gifts/linked-to-person/{original}",
+        f"/gifts/linked-to-person/{replacement}",
+        f"/gifts?purchaser_id={replacement}",
+        "/gifts?search=Kite",
+        "/gifts/search?q=Kite",
+        "/lists", f"/lists/{list_id}", f"/lists/{list_id}/items",
+        "/dashboard", "/ideas/inbox", "/gifting/ideas",
+        f"/gifting/people/{original}", f"/gifting/people/{replacement}",
+        "/activity", f"/activity/entity/gift/{gift.id}",
+        f"/comments?entity_type=gift&entity_id={gift.id}",
+    )
+    result = {path: await get_json(client, path, headers) for path in paths}
+    for suffix in ("", "/people"):
+        result[gift_path + suffix] = without_trace(await client.get(gift_path + suffix, headers=headers))
+    result[gift_path + "/lookup"] = without_trace(await client.post(
+        gift_path + "/lookup", headers=headers, json={},
+    ))
+    return result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["detach", "replace"])
+@pytest.mark.parametrize("keep", [False, True], ids=["undecided", "kept"])
+async def test_non_owner_recipient_edit_keeps_legacy_gift_concealed(
+    client, async_session, auth_service, auth_headers, test_person, test_list,
+    household, replacement, monkeypatch, route, keep,
+):
+    _, _, owner_headers = household
+    monkeypatch.setattr(settings, "LOOKUP_PROVIDER", "estate")
+    monkeypatch.setattr(settings, "LOOKUP_PREMIUM_REQUIRED", False)
+
+    async def echo_lookup(_db, _provider, query):
+        return GiftLookupResults(pictures=[query], looked_up_at=datetime(2026, 12, 1, tzinfo=timezone.utc))
+
+    monkeypatch.setattr(gifts_api, "lookup_gift", echo_lookup)
+    editor, _, editor_headers = await bound_account(async_session, auth_service, "editor")
+    gift = await legacy_gift(async_session, "Invented kite", test_person.id)
+    gift.purchaser_id = replacement.id
+    # This list can display the gift but does not itself protect the gift from the recipient.
+    test_list.person_id = None
+    async_session.add_all([
+        ListItem(gift_id=gift.id, list_id=test_list.id),
+        GiftPurchaseAccount(gift_id=gift.id, user_id=editor.id),
+    ])
+    await async_session.commit()
+    review_path = decide_path(gift.id, test_person.id)
+    if keep:
+        assert (await client.post(review_path, headers=owner_headers,
+                                  json={"decision": "keep_hidden"})).status_code == 204
+
+    async def snapshot():
+        return await recipient_snapshot(
+            client, auth_headers, gift, test_person.id, replacement.id, test_list.id,
+        )
+
+    before = await snapshot()
+    assert before[f"{BASE}/gifts/{gift.id}"][0] == 404
+    edited = await edit_recipient(client, route, gift.id, test_person.id, replacement.id, editor_headers)
+    assert edited.status_code == 200, edited.text
+    expected = [] if route == "detach" else [replacement.id]
+    assert (edited.json() if route == "detach" else edited.json()["person_ids"]) == expected
+    assert (await get_json(client, f"/gifts/{gift.id}/people", editor_headers)) == expected
+    assert await count(async_session, GiftRevealKeep) == int(keep)
+    assert await count(async_session, GiftReveal) == 0
+    assert await audit(async_session) == (["keep_hidden"] if keep else [])
+    assert await count(async_session, ActivityLog) == 0
+    after = await snapshot()
+    assert after[f"{BASE}/gifts/{gift.id}"][0] == 404
+    assert_same_snapshot(before, after)
+
+    # Direct reattachment and a subsequent edit cannot erase the protection.
+    attached = await client.post(f"{BASE}/gifts/{gift.id}/people", headers=editor_headers,
+                                 json={"person_ids": [test_person.id]})
+    assert attached.status_code == 200 and set(attached.json()) == {*expected, test_person.id}
+    assert_same_snapshot(before, await snapshot())
+    edited = await edit_recipient(client, route, gift.id, test_person.id, replacement.id, editor_headers)
+    assert edited.status_code == 200, edited.text
+    assert_same_snapshot(before, await snapshot())
+    assert await count(async_session, GiftRevealKeep) == int(keep)
+    assert await audit(async_session) == (["keep_hidden"] if keep else [])
+
+    # Compare with the same edit for an ordinary received gift.
+    plain = await legacy_gift(async_session, "Invented ordinary kite", test_person.id)
+    plain.legacy_reveal_candidate = False
+    await async_session.commit()
+    ordinary = await edit_recipient(client, route, plain.id, test_person.id, replacement.id, editor_headers)
+    assert ordinary.status_code == edited.status_code
+    if route == "detach":
+        assert ordinary.json() == edited.json()
+    else:
+        assert ordinary.json().keys() == edited.json().keys()
+        assert ordinary.json()["person_ids"] == edited.json()["person_ids"]
+    assert (await client.get(f"{BASE}/gifts/{plain.id}", headers=auth_headers)).status_code == 200
+
+    # The owner can still resolve the pair even after the last direct link goes away.
+    candidates = await get_json(client, LIST, owner_headers)
+    assert any(row["gift_id"] == gift.id and row["person_id"] == test_person.id
+               for row in candidates) is (not keep)
+    reveal = await client.post(review_path, headers=owner_headers, json={"decision": "reveal"})
+    assert reveal.status_code == 204, reveal.text
+    assert await count(async_session, GiftRevealKeep) == 0
+    assert (await client.get(f"{BASE}/gifts/{gift.id}", headers=auth_headers)).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["detach", "replace"])
+@pytest.mark.parametrize("keep", [False, True], ids=["undecided", "kept"])
+async def test_owner_recipient_edit_preserves_detach_and_readd_semantics(
+    client, async_session, auth_headers, test_person, household, replacement, route, keep,
+):
+    _, _, owner_headers = household
+    gift = await legacy_gift(async_session, "Invented kite", test_person.id)
+    review_path = decide_path(gift.id, test_person.id)
+    gift_path = f"{BASE}/gifts/{gift.id}"
+    if keep:
+        assert (await client.post(review_path, headers=owner_headers,
+                                  json={"decision": "keep_hidden"})).status_code == 204
+    edited = await edit_recipient(client, route, gift.id, test_person.id, replacement.id, owner_headers)
+    assert edited.status_code == 200, edited.text
+    assert (await client.get(gift_path, headers=auth_headers)).status_code == 200
+    assert (await client.post(review_path, headers=owner_headers,
+                              json={"decision": "reveal"})).status_code == 404
+    assert (await client.post(f"{gift_path}/reveal/{test_person.id}", headers=owner_headers)).status_code == 404
+    assert await count(async_session, GiftReveal) == 0
+    assert await count(async_session, GiftRevealKeep) == int(keep)
+
+    # Re-add the same person through gift update, rather than the attach endpoint.
+    attached = await client.patch(gift_path, headers=owner_headers, json={"person_ids": [test_person.id]})
+    assert attached.status_code == 200, attached.text
+    assert (await client.get(gift_path, headers=auth_headers)).status_code == 404
+    assert await count(async_session, GiftRevealKeep) == int(keep)
+    assert await audit(async_session) == (["keep_hidden"] if keep else [])
+
+
+@pytest.mark.asyncio
+async def test_bulk_assignment_cannot_remove_legacy_recipient(
+    client, async_session, auth_service, auth_headers, test_person, household, replacement,
+):
+    _, _, owner_headers = household
+    _, _, editor_headers = await bound_account(async_session, auth_service, "editor")
+    gift = await legacy_gift(async_session, "Invented kite", test_person.id)
+    assert (await client.post(decide_path(gift.id, test_person.id), headers=owner_headers,
+                              json={"decision": "keep_hidden"})).status_code == 204
+    response = await client.patch(f"{BASE}/gifts/bulk", headers=editor_headers, json={
+        "gift_ids": [gift.id], "action": "assign_recipient", "person_id": replacement.id,
+    })
+    assert response.status_code == 200
+    assert response.json() == {"success_count": 1, "failed_ids": [], "errors": []}
+    assert set(await get_json(client, f"/gifts/{gift.id}/people", editor_headers)) == {
+        test_person.id, replacement.id,
+    }
+    assert (await client.get(f"{BASE}/gifts/{gift.id}", headers=auth_headers)).status_code == 404
+    assert (await get_json(client, "/gifts", auth_headers))["items"] == []
+    assert await count(async_session, GiftRevealKeep) == 1
+    assert await count(async_session, GiftReveal) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["reassign", "delete"])
+async def test_non_owner_wishlist_edit_keeps_legacy_gift_concealed(
+    client, async_session, auth_service, auth_headers, test_person, test_list, household, replacement, route,
+):
+    _, _, owner_headers = household
+    editor, _, editor_headers = await bound_account(async_session, auth_service, "editor")
+    test_list.user_id = editor.id
+    gift = Gift(name="Invented kite on a wishlist", status=GiftStatus.RECEIVED, legacy_reveal_candidate=True)
+    async_session.add(gift)
+    await async_session.flush()
+    async_session.add(ListItem(gift_id=gift.id, list_id=test_list.id))
+    await async_session.commit()
+    assert (await client.post(decide_path(gift.id, test_person.id), headers=owner_headers,
+                              json={"decision": "keep_hidden"})).status_code == 204
+    path = f"{BASE}/lists/{test_list.id}"
+    if route == "reassign":
+        edited = await client.put(path, headers=editor_headers, json={"person_id": replacement.id})
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["person_id"] == replacement.id
+    else:
+        edited = await client.delete(path, headers=editor_headers)
+        assert edited.status_code == 204, edited.text
+    assert (await client.get(f"{BASE}/gifts/{gift.id}", headers=auth_headers)).status_code == 404
+    assert (await get_json(client, "/gifts", auth_headers))["items"] == []
+    assert await count(async_session, GiftRevealKeep) == 1
+    assert await count(async_session, GiftReveal) == 0

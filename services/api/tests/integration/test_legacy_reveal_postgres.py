@@ -19,6 +19,7 @@ from sqlalchemy import delete, func, insert, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.config import settings
 from app.core.exceptions import AppException, NotFoundError
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
@@ -220,6 +221,48 @@ async def test_decision_lock_still_serializes_with_detach(scene):
             assert not attempt.done()
             await holder.rollback()
             assert await asyncio.wait_for(attempt, 30) is True
+
+
+@pytest.mark.parametrize("route", ["detach", "replace"])
+@pytest.mark.parametrize("decision", ["keep_hidden", "reveal"])
+async def test_recipient_edit_preserves_concealment_after_waiting_for_owner(scene, monkeypatch, route, decision):
+    monkeypatch.setattr(settings, "HOUSEHOLD_OWNER_USER_ID", scene["owner"])
+    async with scene["sessions"]() as session:
+        editor = User(email="editor@example.test", password_hash="unused")
+        recipient = User(email="recipient@example.test", password_hash="unused")
+        editor_person = Person(display_name="Sample Editor")
+        session.add_all([editor, recipient, editor_person])
+        await session.flush()
+        session.add_all([
+            PersonBinding(user_id=editor.id, person_id=editor_person.id, verified=True),
+            PersonBinding(user_id=recipient.id, person_id=scene["person"], verified=True),
+        ])
+        await session.commit()
+
+    async def edit():
+        async with scene["sessions"]() as session:
+            scope_gift_reads(session, editor.id)
+            repo = GiftRepository(session)
+            if route == "detach":
+                assert await repo.detach_person(scene["gift"], scene["person"])
+            else:
+                assert await repo.lock_for_update(scene["gift"]) is not None
+                await repo.set_people(scene["gift"], [])
+
+    async with decision_holding(scene) as holder:
+        async with running(edit()) as (attempt,):
+            await wait_until_blocked(holder, 1)
+            await decide_legacy_reveal(
+                holder, scene["gift"], scene["person"], scene["owner"], reveal=decision == "reveal",
+            )
+            await asyncio.wait_for(attempt, 30)
+
+    kept = decision == "keep_hidden"
+    assert await state(scene) == {"reveals": int(not kept), "keeps": int(kept), "audit": [decision]}
+    async with scene["sessions"]() as session:
+        assert await session.scalar(select(func.count()).select_from(GiftPerson)) == 0
+        assert await session.scalar(select(func.count()).select_from(GiftRecipientHold)) == int(kept)
+        assert await gift_visibility.gift_is_visible(session, scene["gift"], recipient.id) is not kept
 
 
 @pytest.mark.parametrize("prior_keep", [False, True])
