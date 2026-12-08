@@ -29,3 +29,11 @@ placements already marked **Given** to the person in that placement. Standalone
 **Received** gifts can still be in hand. The owner can list their pending
 recipient pairs at `GET /api/v1/gifts/legacy-reveal-candidates` and use the
 explicit reveal action after checking delivery.
+
+## Known gaps during the pilot
+
+Gifts, gift envelopes and envelope placements are numbered in the order they are created, and
+those numbers are sent to every household member's device. A hidden gift uses up a number, so a
+person comparing the numbers they can see may notice that one is missing. Nothing hides this
+yet. Replacing the numbers with random handles is planned as one release that changes the
+server, the website and the phone app together.
