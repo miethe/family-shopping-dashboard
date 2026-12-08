@@ -9,7 +9,7 @@
 #   deploy.sh redeploy <git-sha>      backup -> build -> replace api+web containers -> health
 #   deploy.sh backup [label]          pg_dump (custom format) + uploads tar to node-local disk
 #   deploy.sh restore-test [--require-nightly-today] [dump]  restore the newest nightly (or given) dump into a throwaway container, compare head + counts with the dump-time sidecar, write restore-test.status
-#   deploy.sh offnode-copy [--dry-run] [--require-nightly-today]  copy new dumps + uploads tars to the dir declared in ~/.config/family-gifting/offnode.env, with retention
+#   deploy.sh offnode-copy [--dry-run] [--require-nightly-today]  copy complete sets to the dir declared in ~/.config/family-gifting/offnode.env, with retention
 #   deploy.sh install-units           install systemd --user units (pod start at boot, nightly backup)
 #   deploy.sh status | health
 #
@@ -468,37 +468,56 @@ live_head_info() {
 }
 
 # ---- backup-name enumeration: NUL-safe, one directory, anchored names, ordered by the timestamp in the name ----
-# set_complete <dir> <base>: dump and uploads tar are both regular, non-symlink, non-empty. Only complete sets are ever
-# ranked, pruned, restore-tested or copied; a set is published (dump renamed in last) only after everything validated.
-set_complete() {
+# Recognize a legacy pair for explicit restore diagnostics; it cannot enter retention or off-node copy.
+set_has_payload() {
   local d="$1" b="$2"
   [ -n "$d" ] && [ -n "$b" ] || return 1
   [ -f "$d/$b.dump" ] && [ ! -L "$d/$b.dump" ] && [ -s "$d/$b.dump" ] && [ -f "$d/$b.uploads.tar" ] && [ ! -L "$d/$b.uploads.tar" ] && [ -s "$d/$b.uploads.tar" ]
 }
 
+read_baseline() { # <counts file> -> BASELINE_HEAD and BASELINE_COUNTS
+  local f="$1" line head="" users="" gifts=""
+  local -a lines=()
+  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 1
+  mapfile -t lines < "$f" || return 1
+  [ "${#lines[@]}" = 3 ] || return 1
+  for line in "${lines[@]}"; do
+    case "$line" in
+      head=*) head="${line#head=}" ;;
+      users=*) users="${line#users=}" ;;
+      gifts=*) gifts="${line#gifts=}" ;;
+      *) return 1 ;;
+    esac
+  done
+  [[ "$head" =~ ^1:[A-Za-z0-9_]+$ && "$users" =~ ^[0-9]+$ && "$gifts" =~ ^[0-9]+$ ]] || return 1
+  BASELINE_HEAD="$head"; BASELINE_COUNTS="$users,$gifts"
+}
+
+set_complete() {
+  set_has_payload "$1" "$2" && read_baseline "$1/$2.counts"
+}
+
 # list_dumps <dir> <nightly|all>  -> LIST_RESULT = bases (no .dump), newest timestamp first. Non-zero if the enumeration or
 # the sort failed; an empty directory is success with an empty LIST_RESULT.
 list_dumps() {
-  local dir="$1" kind="$2" tmpf re p name k
-  local -a keys=()
+  local dir="$1" kind="$2" re p name
+  local -a paths=()
   LIST_RESULT=()
   [ -n "$dir" ] && [ -n "$POD" ] && [[ "$dir" == /* ]] && [ -d "$dir" ] || return 1
-  tmpf="$(umask 077; mktemp "$ROOT/.list.XXXXXX")" || return 1
-  if ! find "$dir" -maxdepth 1 -type f -name '*.dump' -print0 > "$tmpf"; then rm -f -- "$tmpf"; return 1; fi
   case "$kind" in
-    nightly) re="^${POD}-([0-9]{8}T[0-9]{6})-nightly\\.dump\$" ;;
-    all) re="^${POD}-([0-9]{8}T[0-9]{6})-([A-Za-z0-9._-]+)\\.dump\$" ;;
-    *) rm -f -- "$tmpf"; return 1 ;;
+    nightly) re="^${POD}-[0-9]{8}T[0-9]{6}-nightly\\.dump\$" ;;
+    all) re="^${POD}-[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+\\.dump\$" ;;
+    *) return 1 ;;
   esac
-  while IFS= read -r -d '' p; do
+  # All valid names share a prefix and have fixed-width timestamps. The final empty item
+  # certifies that both pipeline commands succeeded, even though mapfile only sees their output.
+  mapfile -d '' -t paths < <(set -o pipefail; find "$dir" -maxdepth 1 -type f -name '*.dump' -print0 | LC_ALL=C sort -z -r && printf '\0') || return 1
+  [ "${#paths[@]}" -gt 0 ] && [ -z "${paths[-1]}" ] || return 1
+  unset 'paths[-1]'
+  for p in "${paths[@]}"; do
     name="${p##*/}"
-    if [[ "$name" =~ $re ]]; then keys+=("${BASH_REMATCH[1]}|${name%.dump}"); fi
-  done < "$tmpf"
-  if [ "${#keys[@]}" -gt 0 ]; then
-    if ! printf '%s\0' "${keys[@]}" | LC_ALL=C sort -z -r > "$tmpf.sorted"; then rm -f -- "$tmpf"; rm -f -- "$tmpf.sorted"; return 1; fi
-    while IFS= read -r -d '' k; do LIST_RESULT+=("${k#*|}"); done < "$tmpf.sorted"
-  fi
-  rm -f -- "$tmpf"; rm -f -- "$tmpf.sorted"
+    if [[ "$name" =~ $re ]]; then LIST_RESULT+=("${name%.dump}"); fi
+  done
   return 0
 }
 
@@ -513,17 +532,22 @@ rm_set() {
   done
 }
 
-# prune_nightly <dir> <keep> [dry]: keep the newest <keep> COMPLETE nightly sets (by name timestamp); incomplete sets are neither
-# counted nor removed. PRUNED = number removed.
+# prune_nightly <dir> <keep> <protected-base> [dry]: reserve a slot for the protected set, then keep the newest
+# complete nightly sets in the remaining slots. PRUNE_CANDIDATES are the exact bases selected for removal.
 prune_nightly() {
-  local dir="$1" keep="$2" dry="${3:-0}" i=0 base
+  local dir="$1" keep="$2" protected="$3" dry="${4:-0}" i=0 base
   PRUNED=0
+  PRUNE_CANDIDATES=()
   [[ "$keep" =~ ^[1-9][0-9]*$ ]] || return 1
   list_dumps "$dir" nightly || return 1
+  if [ -n "$protected" ] && set_complete "$dir" "$protected"; then i=1; fi
   for base in "${LIST_RESULT[@]}"; do
+    [ "$base" != "$protected" ] || continue
     set_complete "$dir" "$base" || continue
     i=$((i + 1))
-    [ "$i" -gt "$keep" ] || continue
+    if [ "$i" -gt "$keep" ]; then PRUNE_CANDIDATES+=("$base"); fi
+  done
+  for base in "${PRUNE_CANDIDATES[@]}"; do
     if [ "$dry" = 1 ]; then echo "dry-run: would prune $base"
     else rm_set "$dir" "$base" || return 1; fi
     PRUNED=$((PRUNED + 1))
@@ -540,21 +564,23 @@ sanitize_val() {
 }
 
 write_receipt() { # <file> key=value...
-  local f="$1" tmp line k v; shift
+  local f="$1" tmp line k v timestamp epoch; shift
   [ -n "$f" ] && [ -n "$ROOT" ] || return 1
   for line in "$@"; do
     k="${line%%=*}"
     if ! [[ "$k" =~ ^[a-z_]+$ ]] || [ "$line" = "$k" ]; then return 1; fi
   done
+  timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)" && epoch="$(date +%s)" || return 1
   mkdir -p "$ROOT" || return 1
   tmp="$(umask 077; mktemp "${f}.XXXXXX")" || return 1
-  if ! {
-    printf 'timestamp=%s\nepoch=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(date +%s)"
+  if ! (
+    printf 'timestamp=%s\nepoch=%s\n' "$timestamp" "$epoch" || exit 1
     for line in "$@"; do
       k="${line%%=*}"; v="${line#*=}"
-      printf '%s=%s\n' "$k" "$(sanitize_val "$v")"
+      v="$(sanitize_val "$v")" || exit 1
+      printf '%s=%s\n' "$k" "$v" || exit 1
     done
-  } > "$tmp"; then rm -f -- "$tmp"; return 1; fi
+  ) > "$tmp"; then rm -f -- "$tmp"; return 1; fi
   mv -fT -- "$tmp" "$f" || { rm -f -- "$tmp"; return 1; }
 }
 
@@ -571,43 +597,44 @@ receipt_log() {
   return 0
 }
 
-# Never fails: an unreadable file yields an empty value (callers report UNREADABLE) instead of aborting under set -e.
-receipt_field() { { sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1; } 2>/dev/null || true; }
+# Leave read failures to the caller. Multiple matching lines cannot pass the callers' value validation.
+receipt_field() { sed -n "s/^$2=//p" "$1" 2>/dev/null; }
 
-# One status line per receipt for the watchdog: state, plus age in hours.
+# One status line per receipt for the watchdog. Only a fresh receipt matching today's marker can report ok.
 receipt_summary() {
-  local name="$1" f="$2" max="$3" st ep age reason now
-  now="$(date +%s)"
+  local name="$1" f="$2" max="$3" marked_dump="$4" dump_field="$5" st ep age reason now kind dump
+  now="$(date +%s)" || return 1
   [ -e "$f" ] || { echo "${name}=none"; return 0; }
   { [ -f "$f" ] && [ -r "$f" ]; } || { echo "${name}=UNREADABLE"; return 0; }
-  st="$(receipt_field "$f" state)"; ep="$(receipt_field "$f" epoch)"
-  [[ "$ep" =~ ^[0-9]+$ ]] || { echo "${name}=UNREADABLE"; return 0; }
-  age=$(( (now - ep) / 3600 ))
-  reason="$(receipt_field "$f" reason)"
+  st="$(receipt_field "$f" state)" || return 1
+  ep="$(receipt_field "$f" epoch)" || return 1
+  [[ "$ep" =~ ^[0-9]{1,18}$ ]] || { echo "${name}=UNREADABLE"; return 0; }
+  age=$(( (now - 10#$ep) / 3600 ))
+  reason="$(receipt_field "$f" reason)" || return 1
+  reason="$(sanitize_val "$reason")" || return 1
   case "$st" in
-    ok) if [ "$age" -gt "$max" ]; then echo "${name}=STALE age_h=${age}"; else echo "${name}=ok age_h=${age}"; fi ;;
+    ok)
+      if [ -z "$marked_dump" ]; then echo "${name}=FAILED reason=nightly-marker-unavailable"; return 0; fi
+      [[ "$max" =~ ^[0-9]{1,18}$ ]] || return 1
+      if (( now < 10#$ep || age > 10#$max )); then echo "${name}=STALE age_h=${age}"; return 0; fi
+      if [ "$name" = restore_test ]; then
+        kind="$(receipt_field "$f" kind)" || return 1
+        if [ "$kind" != nightly ]; then echo "${name}=NOT-NIGHTLY"; return 0; fi
+      fi
+      dump="$(receipt_field "$f" "$dump_field")" || return 1
+      if [ "$dump" != "$marked_dump" ]; then echo "${name}=PENDING"; return 0; fi
+      echo "${name}=ok age_h=${age}" ;;
     unconfigured) echo "${name}=unconfigured age_h=${age}" ;;
     *) echo "${name}=FAILED reason=${reason:-unknown} age_h=${age}" ;;
   esac
 }
 
-# Watchdog lines. A green scheduled restore-test must be a nightly-kind receipt and, when today's nightly marker exists, for
-# that same dump; anything else (a manual run, yesterday's receipt) reads NOT-NIGHTLY or PENDING, never ok. Never fails.
 watch_receipts() {
   local line md=""
   if nightly_marker_ok 2>/dev/null; then md="$MARKER_DUMP"; fi
-  line="$(receipt_summary restore_test "$RESTORE_STATUS" "${FG_RESTORE_MAX_AGE_H:-36}")" || line="restore_test=UNREADABLE"
-  case "$line" in
-    restore_test=ok*)
-      if [ "$(receipt_field "$RESTORE_STATUS" kind)" != nightly ]; then line="restore_test=NOT-NIGHTLY"
-      elif [ -n "$md" ] && [ "$(receipt_field "$RESTORE_STATUS" dump)" != "$md" ]; then line="restore_test=PENDING"; fi ;;
-  esac
+  line="$(receipt_summary restore_test "$RESTORE_STATUS" "${FG_RESTORE_MAX_AGE_H:-36}" "$md" dump)" || line="restore_test=UNREADABLE"
   printf '%s\n' "$line"
-  line="$(receipt_summary offnode_copy "$OFFNODE_STATUS" "${FG_OFFNODE_MAX_AGE_H:-36}")" || line="offnode_copy=UNREADABLE"
-  case "$line" in
-    offnode_copy=ok*)
-      if [ -n "$md" ] && [ "$(receipt_field "$OFFNODE_STATUS" marked)" != "$md" ]; then line="offnode_copy=PENDING"; fi ;;
-  esac
+  line="$(receipt_summary offnode_copy "$OFFNODE_STATUS" "${FG_OFFNODE_MAX_AGE_H:-36}" "$md" marked)" || line="offnode_copy=UNREADABLE"
   printf '%s\n' "$line"
   return 0
 }
@@ -629,10 +656,10 @@ backup_stage() { # <stage>   sets BK_UNSTABLE=1 when the baseline moved while th
   local s="$1" h1 h2 c1 c2
   BK_UNSTABLE=0
   if ! { h1="$(live_head_info)" && c1="$(live_counts)"; }; then echo "backup: cannot read live schema head and counts" >&2; return 1; fi
-  ( umask 077; pg pg_dump -U gifting -d family_gifting -Fc > "$s/dump" ) || return 1
+  ( umask 077; pg pg_dump -U gifting -d family_gifting -Fc > "$s/dump" ) 2>/dev/null || { echo "backup: pg-dump-failed" >&2; return 1; }
   if ! { h2="$(live_head_info)" && c2="$(live_counts)"; }; then echo "backup: cannot read live schema head and counts" >&2; return 1; fi
   if [ "$h1" != "$h2" ] || [ "$c1" != "$c2" ]; then echo "backup: baseline-unstable (live data changed while dumping)" >&2; BK_UNSTABLE=1; return 1; fi
-  ( umask 077; spawn_podman run --rm -v "${UPVOL}:/u:ro" "$PG_IMAGE" tar -C /u -cf - . > "$s/uploads.tar" ) || return 1
+  ( umask 077; spawn_podman run --rm -v "${UPVOL}:/u:ro" "$PG_IMAGE" tar -C /u -cf - . > "$s/uploads.tar" ) 2>/dev/null || { echo "backup: uploads-tar-failed" >&2; return 1; }
   ( umask 077; printf 'head=%s\nusers=%s\ngifts=%s\n' "$h1" "${c1%%,*}" "${c1##*,}" > "$s/counts" ) || return 1
   chmod 600 "$s/dump" "$s/uploads.tar" "$s/counts" || return 1
   validate_dump "$s/dump" || return 1
@@ -669,27 +696,48 @@ do_backup() {
     return 1
   }
   rmdir -- "$stage" || echo "warning: staging directory not empty" >&2
+  set_complete "$BACKUPS" "${base##*/}" || { echo "backup: published set incomplete" >&2; return 1; }
   if [ "$label" = nightly ]; then
+    prune_nightly "$BACKUPS" "$KEEP_NIGHTLY" "${base##*/}" || { echo "backup: local retention failed" >&2; return 1; }
+    set_complete "$BACKUPS" "${base##*/}" || { echo "backup: retained set incomplete" >&2; return 1; }
     write_receipt "$ROOT/backup-nightly.ok" state=ok "day=$(date +%Y%m%d)" "dump=$(basename "${base}.dump")" || return 1
-    # prune ONLY complete nightly sets beyond the newest $KEEP_NIGHTLY, by timestamp in the name; labelled (pre-redeploy) backups are kept
-    prune_nightly "$BACKUPS" "$KEEP_NIGHTLY" || echo "warning: local retention pruning failed" >&2
   fi
   echo "${base}.dump"
 }
 
-# True when today's nightly backup succeeded (its marker); MARKER_DUMP = that dump's base name.
+# Read the marker even if it is old so manual off-node retention can protect the named set.
+read_nightly_marker() {
+  local f="$ROOT/backup-nightly.ok" line key value state="" day="" dump=""
+  local -a lines=()
+  local -A seen=()
+  MARKER_DUMP=""; MARKER_DAY=""
+  [ -n "$ROOT" ] && [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 1
+  mapfile -t lines < "$f" 2>/dev/null || return 1
+  for line in "${lines[@]}"; do
+    key="${line%%=*}"; value="${line#*=}"
+    [ "$key" != "$line" ] || return 1
+    case "$key" in
+      timestamp) [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1 ;;
+      epoch) [[ "$value" =~ ^[0-9]{1,18}$ ]] || return 1 ;;
+      state) state="$value" ;;
+      day) day="$value" ;;
+      dump) dump="$value" ;;
+      *) return 1 ;;
+    esac
+    [ -z "${seen[$key]+present}" ] || return 1
+    seen["$key"]=1
+  done
+  [[ "$state" = ok && "$day" =~ ^[0-9]{8}$ && "$dump" =~ ^${POD}-[0-9]{8}T[0-9]{6}-nightly\.dump$ ]] || return 1
+  MARKER_DAY="$day"; MARKER_DUMP="$dump"
+}
+
 nightly_marker_ok() {
-  local f="$ROOT/backup-nightly.ok"
-  MARKER_DUMP=""
-  [ -n "$ROOT" ] && [ -f "$f" ] && [ ! -L "$f" ] || return 1
-  [ "$(receipt_field "$f" state)" = ok ] && [ "$(receipt_field "$f" day)" = "$(date +%Y%m%d)" ] || return 1
-  MARKER_DUMP="$(receipt_field "$f" dump)"
-  [ -n "$MARKER_DUMP" ]
+  read_nightly_marker && [ "$MARKER_DAY" = "$(date +%Y%m%d)" ]
 }
 
 # ---- scheduled restore-test ----
-# resolve_set <dump-path>: only a complete set whose dump resolves (realpath, no symlinks) to a file directly inside the real
-# backup directory is accepted. Sets RS_DUMP (resolved path), RS_BASE, RS_TS.
+# resolve_set <dump-path>: resolve the payload directly inside the backup directory. Baseline validation
+# is separate so explicit restores of older sets can still report why they were refused.
 resolve_set() {
   local d="$1" rd rb name
   RS_DUMP=""; RS_BASE=""; RS_TS=""
@@ -700,7 +748,7 @@ resolve_set() {
   name="${rd##*/}"
   [[ "$name" =~ ^${POD}-([0-9]{8}T[0-9]{6})-([A-Za-z0-9._-]+)\.dump$ ]] || return 1
   RS_TS="${BASH_REMATCH[1]}"; RS_BASE="${name%.dump}"; RS_DUMP="$rb/$name"
-  set_complete "$rb" "$RS_BASE"
+  set_has_payload "$rb" "$RS_BASE"
 }
 
 restore_cleanup() { # remove the container created by this run, by the ID in the cidfile, with its anonymous volumes
@@ -722,13 +770,9 @@ restore_abort() { # <signal>
   exit 143
 }
 
-restore_test_run() { # uses RS_DUMP RS_BASE RS_TS RT_KIND RT_CIDFILE; sets RT_STATE RT_REASON RT_KV
-  local dump="$RS_DUMP" side="${RS_DUMP%.dump}.counts" c="${POD}-restoretest" rc=0 ready=0 cid i
-  local rhead rcounts lcounts lhead tarf entries=missing hb ub gb ru rg
-  RT_STATE=failed; RT_REASON=none; RT_KV=("dump_ts=$RS_TS" "kind=$RT_KIND")
-  if [ ! -f "$side" ] || [ -L "$side" ]; then RT_STATE=no-baseline; RT_REASON=no-baseline; return 1; fi
-  hb="$(receipt_field "$side" head)"; ub="$(receipt_field "$side" users)"; gb="$(receipt_field "$side" gifts)"
-  if ! [[ "$ub" =~ ^[0-9]+$ && "$gb" =~ ^[0-9]+$ && "$hb" =~ ^1:[A-Za-z0-9_]+$ ]]; then RT_STATE=no-baseline; RT_REASON=baseline-invalid; return 1; fi
+restore_test_run() { # uses RS_DUMP, BASELINE_HEAD, BASELINE_COUNTS and RT_CIDFILE; sets RT_STATE, RT_REASON and RT_KV
+  local dump="$RS_DUMP" c="${POD}-restoretest" rc=0 ready=0 cid i
+  local rhead rcounts tarf entries=missing hb="$BASELINE_HEAD" baseline="$BASELINE_COUNTS"
   if podman container exists "$c"; then podman rm -f -v "$c" >/dev/null 2>&1 || :; fi
   # No network, ephemeral data directory, cidfile written at creation so a signal during launch cannot leak the container.
   spawn_podman run -d --name "$c" --cidfile "$RT_CIDFILE" --network=none --memory 512m --cpus 1.0 \
@@ -748,20 +792,17 @@ restore_test_run() { # uses RS_DUMP RS_BASE RS_TS RT_KIND RT_CIDFILE; sets RT_ST
   [ "$rc" -eq 0 ] || { RT_REASON="pg_restore-exit-$rc"; return 1; }
   rhead="$(podman exec "$cid" psql -X -U gifting -d family_gifting -Atc "select count(*)||':'||coalesce(max(version_num),'') from alembic_version" 2>/dev/null)" || rhead=""
   rcounts="$(podman exec "$cid" psql -X -U gifting -d family_gifting -Atc "select (select count(*) from users)||','||(select count(*) from gifts)" 2>/dev/null)" || rcounts=""
-  lcounts="$(live_counts)" || lcounts=unreadable
-  lhead="$(live_head_info)" || lhead=unreadable
   tarf="${dump%.dump}.uploads.tar"
   if tar -tf "$tarf" >/dev/null 2>&1 && entries="$(tar -tf "$tarf" 2>/dev/null | wc -l | tr -d ' ')"; then :; else entries=unreadable; fi
   [[ "$entries" =~ ^[0-9]+$ ]] || entries=unreadable
   [[ "$rhead" =~ ^1:[A-Za-z0-9_]+$ ]] || rhead=invalid
   [[ "$rcounts" =~ ^[0-9]+,[0-9]+$ ]] || rcounts=invalid
-  RT_KV+=("restored_head=$rhead" "baseline_head=$hb" "restored_counts=$rcounts" "baseline_counts=${ub},${gb}" "live_counts=$lcounts" "live_head=$lhead" "uploads_entries=$entries")
+  RT_KV+=("restored_head=$rhead" "baseline_head=$hb" "restored_counts=$rcounts" "baseline_counts=$baseline" "uploads_entries=$entries")
   [ "$rcounts" != invalid ] || { RT_REASON=restored-counts-invalid; return 1; }
   [ "$rhead" != invalid ] || { RT_REASON=restored-head-invalid; return 1; }
   [ "$rhead" = "$hb" ] || { RT_REASON=head-mismatch; return 1; }
-  ru="${rcounts%%,*}"; rg="${rcounts##*,}"
-  [ "$ru" = "$ub" ] || { RT_REASON=users-count-mismatch; return 1; }
-  [ "$rg" = "$gb" ] || { RT_REASON=gifts-count-mismatch; return 1; }
+  [ "${rcounts%%,*}" = "${baseline%%,*}" ] || { RT_REASON=users-count-mismatch; return 1; }
+  [ "${rcounts##*,}" = "${baseline##*,}" ] || { RT_REASON=gifts-count-mismatch; return 1; }
   [ "$entries" != unreadable ] || { RT_REASON=uploads-tar-unreadable; return 1; }
   RT_STATE=ok; RT_REASON=none
 }
@@ -789,7 +830,7 @@ restore_finish() {
 # inside the backup directory and writes restore-test.adhoc.status only, so it can never turn the scheduled check green.
 # Restores with no network and tmpfs storage, removes the container by its cidfile ID, and records ok only after that cleanup.
 do_restore_test() {
-  local require=0 dump="" ts rc=0 max="${FG_RESTORE_MAX_DUMP_AGE_H:-36}" dep base
+  local require=0 dump="" ts rc=0 max="${FG_RESTORE_MAX_DUMP_AGE_H:-36}" dep base side
   if [ "${1:-}" = --require-nightly-today ]; then require=1; shift; fi
   dump="${1:-}"
   RT_KV=(); RS_BASE=""; RS_TS=""; RT_CID=""; RT_CIDFILE=""; RT_DIR=""
@@ -808,6 +849,14 @@ do_restore_test() {
   else
     if ! resolve_set "$dump"; then RS_BASE=""; RT_REASON=unverified-set; restore_finish; return 1; fi
   fi
+  RT_KV=("dump_ts=$RS_TS" "kind=$RT_KIND")
+  side="${RS_DUMP%.dump}.counts"
+  if ! read_baseline "$side"; then
+    RT_STATE=no-baseline; RT_REASON=no-baseline
+    if [ -f "$side" ] && [ ! -L "$side" ]; then RT_REASON=baseline-invalid; fi
+    restore_finish; return 1
+  fi
+  RT_REASON=none
   RT_DIR="$(umask 077; mktemp -d "$ROOT/.rt.XXXXXX")" || { RT_REASON=workdir-failed; RT_KV=("dump_ts=$RS_TS" "kind=$RT_KIND"); restore_finish; return 1; }
   RT_CIDFILE="$RT_DIR/cid"
   trap 'restore_abort TERM' TERM; trap 'restore_abort INT' INT; trap 'restore_abort HUP' HUP
@@ -884,12 +933,22 @@ offnode_sync_file() {
   offnode_put "$src" "$sub" "$name"
 }
 
+# Re-read the published files after retention. The source and destination must still match.
+offnode_verify_set() {
+  local sub="$1" base="$2" ext src dst
+  set_complete "$BACKUPS" "$base" && set_complete "$sub" "$base" || return 1
+  for ext in dump uploads.tar counts; do
+    src="$BACKUPS/$base.$ext"; dst="$sub/$base.$ext"
+    files_match "$src" "$dst" || return "$?"
+  done
+}
+
 # deploy.sh offnode-copy [--dry-run] [--require-nightly-today]
 # With --require-nightly-today (the scheduled mode) ok is recorded only when today's marked nightly set is verified at the destination.
 # --dry-run changes nothing: no directory, no permission change, no receipt.
 do_offnode_copy() {
   OFFNODE_DRY=0
-  local require=0 arg dest keep="${FG_OFFNODE_KEEP:-30}" line marked_base="" marked_done=0 marked_field=none
+  local require=0 arg dest keep="${FG_OFFNODE_KEEP:-30}" line marked_base="" marked_field=none
   dest="${FG_OFFNODE_DIR:-}"
   for arg in "$@"; do
     case "$arg" in --dry-run) OFFNODE_DRY=1 ;; --require-nightly-today) require=1 ;; *) echo "usage: offnode-copy [--dry-run] [--require-nightly-today]" >&2; return 2 ;; esac
@@ -906,9 +965,16 @@ do_offnode_copy() {
     echo "offnode-copy: no destination declared (set FG_OFFNODE_DIR in $OFFNODE_CONF); nothing copied" >&2
     return 0
   fi
+  if read_nightly_marker; then
+    marked_base="${MARKER_DUMP%.dump}"
+  elif [ "$require" = 0 ] && { [ -e "$ROOT/backup-nightly.ok" ] || [ -L "$ROOT/backup-nightly.ok" ]; }; then
+    offnode_fail nightly-marker-unreadable; return 1
+  fi
   if [ "$require" = 1 ]; then
-    nightly_marker_ok || { offnode_fail nightly-not-done-today; return 1; }
-    marked_base="${MARKER_DUMP%.dump}"; marked_field="$MARKER_DUMP"
+    if [ -z "$marked_base" ] || [ "$MARKER_DAY" != "$(date +%Y%m%d)" ]; then
+      offnode_fail nightly-not-done-today; return 1
+    fi
+    marked_field="$MARKER_DUMP"
   fi
   [[ "$dest" == /* ]] || { offnode_fail destination-not-absolute; return 1; }
   [ -d "$dest" ] || { offnode_fail destination-missing; return 1; }
@@ -942,13 +1008,13 @@ do_offnode_copy() {
   fi
   list_dumps "$BACKUPS" all || { offnode_fail local-listing-failed; return 1; }
   local -a sets=("${LIST_RESULT[@]}")
+  local -A synced=()
   local base ext name src n_copied=0 n_repaired=0 n_verified=0 n_skipped=0 rc changed
   for base in "${sets[@]}"; do
     if ! set_complete "$BACKUPS" "$base"; then n_skipped=$((n_skipped + 1)); continue; fi
     changed=0
-    for ext in dump uploads.tar counts; do
+    for ext in uploads.tar counts dump; do
       name="$base.$ext"; src="$BACKUPS/$name"
-      if [ "$ext" = counts ] && { [ ! -f "$src" ] || [ -L "$src" ]; }; then continue; fi
       rc=0; offnode_sync_file "$src" "$sub" "$name" || rc=$?
       if [ "$rc" -ne 0 ]; then
         case "$rc" in
@@ -960,23 +1026,33 @@ do_offnode_copy() {
         return 1
       fi
       case "$ACT" in
-        copied) changed=1; if [ "$OFFNODE_DRY" = 1 ]; then echo "dry-run: would copy $name"; fi ;;
+        copied) if [ "$changed" = 0 ]; then changed=1; fi; if [ "$OFFNODE_DRY" = 1 ]; then echo "dry-run: would copy $name"; fi ;;
         repaired) changed=2; if [ "$OFFNODE_DRY" = 1 ]; then echo "dry-run: would repair $name"; fi ;;
       esac
     done
-    if [ "$base" = "$marked_base" ] && [ -n "$marked_base" ]; then marked_done=1; fi
-    case "$changed" in 0) n_verified=$((n_verified + 1)) ;; 1) n_copied=$((n_copied + 1)) ;; *) n_repaired=$((n_repaired + 1)) ;; esac
+    synced["$base"]="$changed"
+    case "$changed" in 1) n_copied=$((n_copied + 1)) ;; 2) n_repaired=$((n_repaired + 1)) ;; esac
   done
-  if [ "$require" = 1 ] && [ "$marked_done" != 1 ]; then offnode_fail marked-set-not-verified; return 1; fi
-  # Retention at the destination: complete nightly sets beyond the newest $keep by name timestamp; labelled sets and unrecognised files are left alone.
+  if [ -n "$marked_base" ] && [ -z "${synced[$marked_base]+present}" ]; then offnode_fail marked-set-not-verified; return 1; fi
   PRUNED=0
+  PRUNE_CANDIDATES=()
   if [ -d "$sub" ]; then
-    prune_nightly "$sub" "$keep" "$OFFNODE_DRY" || { offnode_fail retention-failed; return 1; }
+    prune_nightly "$sub" "$keep" "$marked_base" "$OFFNODE_DRY" || { offnode_fail retention-failed; return 1; }
   fi
+  for base in "${PRUNE_CANDIDATES[@]}"; do unset 'synced[$base]'; done
   if [ "$OFFNODE_DRY" = 1 ]; then
-    echo "dry-run: would_copy=$n_copied would_repair=$n_repaired verified=$n_verified would_prune=$PRUNED skipped_incomplete=$n_skipped dest=$sub"
+    echo "dry-run: would_copy=$n_copied would_repair=$n_repaired would_prune=$PRUNED skipped_incomplete=$n_skipped dest=$sub"
     return 0
   fi
+  for base in "${!synced[@]}"; do
+    rc=0; offnode_verify_set "$sub" "$base" || rc=$?
+    case "$rc" in
+      0) ;;
+      2) offnode_fail checksum-failed "last=$base"; return 1 ;;
+      *) offnode_fail retained-set-not-verified "last=$base"; return 1 ;;
+    esac
+    if [ "${synced[$base]}" = 0 ]; then n_verified=$((n_verified + 1)); fi
+  done
   write_receipt "$OFFNODE_STATUS" state=ok reason=none "marked=$marked_field" "copied=$n_copied" "repaired=$n_repaired" "verified=$n_verified" "pruned=$PRUNED" "skipped_incomplete=$n_skipped" "keep=$keep" \
     || { echo "OFFNODE-COPY: could not write receipt" >&2; return 1; }
   receipt_log "$ROOT/offnode.log" "ok copied=$n_copied repaired=$n_repaired verified=$n_verified pruned=$PRUNED"
@@ -1115,6 +1191,7 @@ do_install_units() {
 kit_main() {
   set -euo pipefail
   kit_init
+  local arg
   case "${1:-}" in
   flags)
     load_flag_config
@@ -1134,8 +1211,11 @@ kit_main() {
     lock_operations "$rt_sf"; do_restore_test "$@" ;;
   offnode-copy)
     shift
-    rt_sf="$OFFNODE_STATUS"; for rt_a in "$@"; do [ "$rt_a" != --dry-run ] || rt_sf=""; done
-    lock_operations "$rt_sf"; do_offnode_copy "$@" ;;
+    for arg in "$@"; do
+      if [ "$arg" = --dry-run ]; then do_offnode_copy "$@"; return; fi
+    done
+    lock_operations "$OFFNODE_STATUS"
+    do_offnode_copy "$@" ;;
   install-units) do_install_units ;;
   watchdog) do_watchdog ;;
   health) health ;;

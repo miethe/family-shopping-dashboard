@@ -71,9 +71,10 @@ same arguments. Clients resolve `mark_url` against their configured API base.
 `.counts` sidecar (alembic head and users/gifts counts read just before and just after
 `pg_dump`; they must be identical, otherwise the backup retries once and then fails with
 `baseline-unstable`). Everything is staged in a private `.stage.*` directory and published (tar,
-sidecar, then the dump) only after the dump, tar and sidecar validated, so an incomplete set is
-never visible; retention, restore-test and off-node copy only handle complete sets. Today's
-successful nightly writes the marker `backup-nightly.ok`.
+sidecar, then the dump) after validation. Retention, scheduled restore-test, and off-node copy
+require a dump, tar, and valid sidecar. Legacy pairs and incomplete sets stay outside retention and
+off-node copy. The nightly backup reserves a retention slot for its new set and writes
+`backup-nightly.ok` only after retention succeeds.
 
 On success the backup service starts `family-gifting-restoretest.service` and
 `family-gifting-offnode.service` (`OnSuccess=`); they have no timers of their own, wait up to
@@ -84,7 +85,8 @@ On success the backup service starts `family-gifting-restoretest.service` and
   no database copy or anonymous volume stays on disk. The container is created with a cidfile (so a
   signal during launch cannot leak it) and removed by that ID with its volumes; `ok` is recorded only
   after that cleanup succeeded. The restored head and users/gifts counts must equal the sidecar
-  exactly (no ranges). A set without a sidecar reports `no-baseline`, which is not ok.
+  exactly. Restore-test never opens the live database. An explicit restore-test of a legacy pair
+  reports `no-baseline`.
   Receipts hold fixed codes and aggregates only (never raw query output), are 0600, and a failed
   receipt write is a failure. With no dump argument (scheduled mode) it tests the newest complete
   NIGHTLY set by the timestamp in its name (not older than 36 h), writes `restore-test.status`, and
@@ -95,16 +97,19 @@ On success the backup service starts `family-gifting-restoretest.service` and
   gate before any container is replaced and stops on a mismatch.
 - The watchdog appends `restore_test=ok|PENDING|NOT-NIGHTLY|STALE|FAILED|UNREADABLE|none` and
   `offnode_copy=ok|PENDING|STALE|FAILED|unconfigured|UNREADABLE|none` (with `age_h`) to
-  `watchdog.status`. `ok` needs a nightly-kind receipt for today's marked dump; stale means older
-  than 36 h (`FG_RESTORE_MAX_AGE_H`, `FG_OFFNODE_MAX_AGE_H`). An unreadable receipt is reported and
-  never stops health checks or recovery.
+  `watchdog.status`. Both checks need a valid marker for today and a fresh receipt for the dump
+  it names. Restore-test also requires a nightly-kind receipt. Receipts older than 36 h are stale
+  (`FG_RESTORE_MAX_AGE_H`, `FG_OFFNODE_MAX_AGE_H`). An unreadable receipt is reported and never
+  stops health checks or recovery.
 - `deploy.sh offnode-copy [--dry-run] [--require-nightly-today]` copies each complete set not yet at
-  the destination (temp file created exclusively inside the destination, checksum-verified, 0600,
-  directory 0700, atomic rename), verifies sets already there (a corrupt copy is repaired, a symlink
-  in the way is refused), then keeps the newest `FG_OFFNODE_KEEP` (default 30) complete nightly
-  sets by name timestamp; labelled pre-redeploy sets and unrecognised files are never touched.
+  the destination (exclusive temp files, checksums, mode 0600, directory mode 0700), then verifies
+  retained copies after pruning. It publishes the tar and counts first and the dump last. A corrupt
+  copy is repaired and symlinked files are refused. Retention reserves a slot for the marked set
+  and fills the remaining `FG_OFFNODE_KEEP` slots (30 total by default) with the newest complete
+  nightly sets by name timestamp. Labelled pre-redeploy sets stay outside the nightly rotation.
   Scheduled mode (`--require-nightly-today`) records `ok` only when today's marked set is verified
-  at the destination. `--dry-run` changes nothing (no directory, no chmod, no receipt).
+  at the destination after pruning. `--dry-run` lists prospective changes without taking the lock
+  or writing to either tree.
   The destination is declared, never guessed: `FG_OFFNODE_DIR=<absolute dir>` (and optional
   `FG_OFFNODE_KEEP`) in `~/.config/family-gifting/offnode.env`. Per the estate storage doctrine it
   must be on the NAS, a different physical device from the backups. Paths are resolved first

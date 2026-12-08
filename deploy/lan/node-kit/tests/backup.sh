@@ -3,7 +3,8 @@
 # the redeploy gate, retention and the off-node copy. No real database, container or dump is touched: podman, pg and the tar
 # producer are stubs, every dump is invented, and every destructive call (podman rm/volume/exec target, file removal) is checked
 # against a strict allowlist; each guard has a negative control that proves it fires.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "backup assertion failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 kit="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'unset -f rm; command rm -rf "$tmp"' EXIT
@@ -21,12 +22,12 @@ fakeid="$(printf 'ab%.0s' $(seq 1 32))"
 # ---- stubs ----
 live_head_val=1:headA; live_counts_val=2,5; unstable_calls=0; counts_calls=0
 restored_head=1:headA; restored_counts=2,5; restore_rc=0; container_exists=1; podman_rm_fail=0
-sha_fail=0; find_fail=0; sort_fail=0
+sha_fail=0; find_fail=0; sort_fail=0; dump_fail=0; tar_fail=0
 sleep() { :; }
 rm_ok() { # the only removals the kit may make
   local p="$1" d="${1%/*}" b="${1##*/}"
   case "$d" in
-    "$ROOT") [[ "$b" =~ ^(\.list\.[A-Za-z0-9]{6}(\.sorted)?|backup-nightly\.ok(\.[A-Za-z0-9]{6})?|restore-test(\.adhoc)?\.(status|log)(\.[A-Za-z0-9]{6})?|offnode\.(status|log)(\.[A-Za-z0-9]{6})?)$ ]] ;;
+    "$ROOT") [[ "$b" =~ ^(backup-nightly\.ok(\.[A-Za-z0-9]{6})?|restore-test(\.adhoc)?\.(status|log)(\.[A-Za-z0-9]{6})?|offnode\.(status|log)(\.[A-Za-z0-9]{6})?|receipt\.fixture\.[A-Za-z0-9]{6})$ ]] ;;
     "$ROOT"/.rt.??????) [ "$b" = cid ] ;;
     "$BACKUPS"/.stage.??????) [[ "$b" =~ ^(dump|uploads\.tar|counts)$ ]] ;;
     "$BACKUPS"|"$tmp/ret"|"$tmp/old"|"$dest/$POD") [[ "$b" =~ ^fgtest-[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+\.(dump|uploads\.tar|counts)$ ]] \
@@ -51,7 +52,9 @@ spawn_podman() {
       [[ "$*" == *"--network=none"* && "$*" == *"--tmpfs /var/lib/postgresql/data"* && "$*" == *"--cidfile "* && "$*" == *"--name ${POD}-restoretest "* ]] || echo "BAD-RUN: $*" >> "$viol"
       local cf=""; set -- $*; while [ "$#" -gt 0 ]; do if [ "$1" = --cidfile ]; then cf="$2"; fi; shift; done
       printf '%s' "$fakeid" > "$cf" ;;
-    *" tar "*) command tar -C "$tmp/u" -cf - . ;;
+    *" tar "*)
+      if [ "$tar_fail" = 1 ]; then echo 'PRIVATE-TAR-DIAGNOSTIC' >&2; return 1; fi
+      command tar -C "$tmp/u" -cf - . ;;
     *) echo "BAD-SPAWN: $*" >> "$viol" ;;
   esac
 }
@@ -59,7 +62,9 @@ pg() {
   local n
   printf 'live %s\n' "$*" >> "$log"
   case "$*" in
-    *pg_dump*) printf 'PGDUMP-INVENTED\n' ;;
+    *pg_dump*)
+      if [ "$dump_fail" = 1 ]; then echo 'PRIVATE-DUMP-DIAGNOSTIC' >&2; return 1; fi
+      printf 'PGDUMP-INVENTED\n' ;;
     *alembic_version*) printf '%s\n' "$live_head_val" ;;
     *) n="$(cat "$tmp/cc" 2>/dev/null || echo 0)"; n=$((n + 1)); printf '%s' "$n" > "$tmp/cc"
        if [ "$n" -le "$unstable_calls" ]; then printf '2,%s\n' "$((5 + n))"; else printf '%s\n' "$live_counts_val"; fi ;;
@@ -122,10 +127,14 @@ spawn_podman run -d --name "${POD}-restoretest" img >/dev/null 2>&1 || :; contro
 b1="$(do_backup nightly)"
 [[ "$b1" =~ /fgtest-[0-9]{8}T[0-9]{6}-nightly\.dump$ ]]
 side="${b1%.dump}.counts"
-[ "$(stat -c %a "$side")" = 600 ] && [ "$(receipt_field "$side" users)" = 2 ] && [ "$(receipt_field "$side" gifts)" = 5 ] && [ "$(receipt_field "$side" head)" = 1:headA ]
+[ "$(stat -c %a "$side")" = 600 ]
+[ "$(receipt_field "$side" users)" = 2 ]
+[ "$(receipt_field "$side" gifts)" = 5 ]
+[ "$(receipt_field "$side" head)" = 1:headA ]
 set_complete "$BACKUPS" "$(basename "$b1" .dump)"
 [ -z "$(command find "$BACKUPS" -maxdepth 1 -name '.stage.*')" ]
-nightly_marker_ok && [ "$MARKER_DUMP" = "$(basename "$b1")" ]
+nightly_marker_ok
+[ "$MARKER_DUMP" = "$(basename "$b1")" ]
 command sleep 1.1
 b2="$(do_backup pre-redeploy-abc123)"; nightly_marker_ok
 if do_backup 'bad label' >/dev/null 2>&1; then exit 1; fi; ok
@@ -145,32 +154,46 @@ if nightly_marker_ok; then echo "marker survived a failed nightly" >&2; exit 1; 
 command sleep 1.1
 b1="$(do_backup nightly)"; nightly_marker_ok; ok
 
+# Backup diagnostics use fixed codes and staging is cleaned on either producer failure.
+dump_fail=1; must_fail do_backup private-stderr-fixture; dump_fail=0
+grep -Fxq 'backup: pg-dump-failed' "$tmp/out"
+if grep -q PRIVATE "$tmp/out"; then exit 1; fi
+tar_fail=1; must_fail do_backup private-stderr-fixture; tar_fail=0
+grep -Fxq 'backup: uploads-tar-failed' "$tmp/out"
+if grep -q PRIVATE "$tmp/out"; then exit 1; fi
+[ -z "$(command find "$BACKUPS" -maxdepth 1 -name '.stage.*')" ]
+ok
+
 # 2. scheduled restore-test: newest complete NIGHTLY set, isolation flags, cleanup by ID before ok, scheduled receipt only.
 mkset "$BACKUPS" "$(tsago 60)" nightly
 printf 'x' > "$BACKUPS/${POD}-$(date -d "1 hour" +%Y%m%dT%H%M%S)-nightly.dump"   # an incomplete newest nightly (dump only) must be ignored
 : > "$log"; cp /dev/null "$tmp/adhoc.before"
 do_restore_test --require-nightly-today > "$tmp/out"
-[ "$(receipt_field "$RESTORE_STATUS" state)" = ok ] && [ "$(receipt_field "$RESTORE_STATUS" kind)" = nightly ]
+[ "$(receipt_field "$RESTORE_STATUS" state)" = ok ]
+[ "$(receipt_field "$RESTORE_STATUS" kind)" = nightly ]
 [ "$(receipt_field "$RESTORE_STATUS" dump)" = "$(basename "$b1")" ]
 b1base="$(basename "$b1" .dump)"; ts1="${b1base#fgtest-}"; ts1="${ts1%%-*}"
 [ "$(receipt_field "$RESTORE_STATUS" dump_ts)" = "$ts1" ]
 [ ! -e "$ADHOC_STATUS" ]
-[ "$(stat -c %a "$RESTORE_STATUS")" = 600 ] && [ "$(stat -c %a "$ROOT/restore-test.log")" = 600 ]
+[ "$(stat -c %a "$RESTORE_STATUS")" = 600 ]
+[ "$(stat -c %a "$ROOT/restore-test.log")" = 600 ]
 grep -Fxq "podman rm -f -v --ignore $fakeid" "$log"
 grep -q -- '--network=none' "$log"; grep -q -- '--tmpfs /var/lib/postgresql/data' "$log"
 [ -z "$(command find "$ROOT" -maxdepth 1 -name '.rt.*')" ]
 assert_clean; ok
 # 2b. ok is recorded only after the captured container was removed: a failed removal is a failure.
 podman_rm_fail=1; must_fail do_restore_test --require-nightly-today; podman_rm_fail=0
-[ "$(receipt_field "$RESTORE_STATUS" state)" = failed ] && [ "$(receipt_field "$RESTORE_STATUS" reason)" = cleanup-failed ]
-: > "$viol"
+[ "$(receipt_field "$RESTORE_STATUS" state)" = failed ]
+[ "$(receipt_field "$RESTORE_STATUS" reason)" = cleanup-failed ]
+assert_clean
 # a leftover container of the same exact name is removed first, with its volumes
 container_exists=0; : > "$log"; do_restore_test --require-nightly-today >/dev/null; container_exists=1
 grep -Fxq "podman rm -f -v ${POD}-restoretest" "$log"; ok
 # 3. an explicit (manual or redeploy) dump writes only the adhoc receipt and can never make the scheduled check green.
 cp "$RESTORE_STATUS" "$tmp/sched.before"
 do_restore_test "$BACKUPS/$(basename "$b2")" > "$tmp/out"
-[ "$(receipt_field "$ADHOC_STATUS" state)" = ok ] && [ "$(receipt_field "$ADHOC_STATUS" kind)" = named ]
+[ "$(receipt_field "$ADHOC_STATUS" state)" = ok ]
+[ "$(receipt_field "$ADHOC_STATUS" kind)" = named ]
 cmp -s "$RESTORE_STATUS" "$tmp/sched.before"
 write_receipt "$RESTORE_STATUS" state=ok reason=none "dump=$(basename "$b2")" kind=named
 watch_status healthy test; grep -q '^restore_test=NOT-NIGHTLY$' "$ROOT/watchdog.status"
@@ -179,15 +202,15 @@ watch_status healthy test; grep -q '^restore_test=PENDING$' "$ROOT/watchdog.stat
 do_restore_test --require-nightly-today >/dev/null
 watch_status healthy test; grep -q '^restore_test=ok age_h=0$' "$ROOT/watchdog.status"
 grep -q '^offnode_copy=none$' "$ROOT/watchdog.status"; ok
-# 4. exact comparison: any difference fails; raw query output never reaches a receipt; unreadable live values are informational.
+# 4. exact comparison: any difference fails; raw query output never reaches a receipt.
 restored_counts=3,5; rt_fail "$ADHOC_STATUS" users-count-mismatch "$b1"; restored_counts=2,6; rt_fail "$ADHOC_STATUS" gifts-count-mismatch "$b1"
 restored_counts='SECRET;rows'; rt_fail "$ADHOC_STATUS" restored-counts-invalid "$b1"
 if grep -q SECRET "$ADHOC_STATUS" "$ROOT/restore-test.log"; then echo "raw output leaked into a receipt" >&2; exit 1; fi
 grep -q '^restored_counts=invalid$' "$ADHOC_STATUS"; restored_counts=2,5
 restored_head=1:headB; rt_fail "$ADHOC_STATUS" head-mismatch "$b1"; restored_head='x y'; rt_fail "$ADHOC_STATUS" restored-head-invalid "$b1"; restored_head=1:headA
 restore_rc=1; rt_fail "$ADHOC_STATUS" pg_restore-exit-1 "$b1"; restore_rc=0
-live_counts_val=garbage; do_restore_test "$b1" >/dev/null 2>&1; live_counts_val=2,5
-[ "$(receipt_field "$ADHOC_STATUS" state)" = ok ] && [ "$(receipt_field "$ADHOC_STATUS" live_counts)" = unreadable ]; ok
+do_restore_test "$b1" >/dev/null
+[ "$(receipt_field "$ADHOC_STATUS" state)" = ok ]; ok
 # 5. no baseline / old-format baseline are not ok and have their own state.
 command mv "${b1%.dump}.counts" "$tmp/side.keep"
 rt_fail "$ADHOC_STATUS" no-baseline "$b1"; [ "$(receipt_field "$ADHOC_STATUS" state)" = no-baseline ]
@@ -218,6 +241,27 @@ rt_fail "$RESTORE_STATUS" dump-stale
 command rm -f "$tmp/old"/*; rt_fail "$RESTORE_STATUS" no-nightly-dump
 BACKUPS="$savedb"; do_restore_test >/dev/null; [ "$(receipt_field "$RESTORE_STATUS" state)" = ok ]; ok
 # 7. every receipt-write failure propagates and leaves the previous receipt untouched.
+receipt_fixture="$ROOT/receipt.fixture"
+receipt_moves="$tmp/receipt-moves"
+write_receipt "$receipt_fixture" state=ok reason=prior
+cp "$receipt_fixture" "$tmp/receipt.before"
+printf() {
+  case "$write_failure/$1/${2:-}" in
+    'header/timestamp=%s\nepoch=%s\n/'*|'state/%s=%s\n/state'|'reason/%s=%s\n/reason') return 1 ;;
+  esac
+  builtin printf "$@"
+}
+mv() {
+  if [ "${@: -1}" = "$receipt_fixture" ]; then echo rename >> "$receipt_moves"; fi
+  command mv "$@"
+}
+for write_failure in header state reason; do
+  must_fail write_receipt "$receipt_fixture" state=failed reason=new
+  cmp -s "$receipt_fixture" "$tmp/receipt.before"
+  [ ! -e "$tmp/receipt-moves" ]
+  [ -z "$(command find "$ROOT" -maxdepth 1 -name 'receipt.fixture.*')" ]
+done
+unset -f printf mv
 before="$(cat "$RESTORE_STATUS")"
 mv() { if [[ "$*" == *"$RESTORE_STATUS" ]]; then return 1; fi; command mv "$@"; }
 must_fail do_restore_test --require-nightly-today
@@ -242,9 +286,15 @@ ln -s "$tmp/victim.log" "$tmp/sym.log"; receipt_log "$tmp/sym.log" hello; [ ! -e
 # 9. an unreadable or garbled receipt yields an UNREADABLE line and never aborts the watchdog's status write.
 cp "$RESTORE_STATUS" "$tmp/good.rt"
 chmod 000 "$RESTORE_STATUS"
-[ "$(receipt_field "$RESTORE_STATUS" state)" = "" ]
+sed() {
+  if [ "${@: -1}" = "$RESTORE_STATUS" ]; then return 1; fi
+  command sed "$@"
+}
 watch_status healthy test; grep -q '^restore_test=UNREADABLE$' "$ROOT/watchdog.status"
-chmod 600 "$RESTORE_STATUS"; printf 'garbage\n' > "$RESTORE_STATUS"
+chmod 600 "$RESTORE_STATUS"
+watch_status healthy test; grep -q '^restore_test=UNREADABLE$' "$ROOT/watchdog.status" # EIO after the readability check
+unset -f sed
+printf 'garbage\n' > "$RESTORE_STATUS"
 watch_status healthy test; grep -q '^restore_test=UNREADABLE$' "$ROOT/watchdog.status"
 command cp "$tmp/good.rt" "$RESTORE_STATUS"; chmod 600 "$RESTORE_STATUS"
 watch_status healthy test; grep -q '^restore_test=ok age_h=0$' "$ROOT/watchdog.status"; ok
@@ -262,30 +312,54 @@ restored_counts=2,5; command sleep 1.1
 [ "$(grep -c 'redeploy_restore_gate "\$bk"' "$kit/deploy.sh")" = 1 ]; assert_clean; ok
 for fn in warn_service load_env db_head do_build; do eval "saved=\$saved_$fn"; eval "$saved"; done
 
-# 11. retention: complete sets only, exact nightly names, ordered by name timestamp (never mtime or ls); odd names survive.
+# 11. retention: complete sets only, by name timestamp. Legacy pairs, invalid baselines, and odd names survive.
 R="$tmp/ret"; command rm -f "$R"/*; printf 'keep me\n' > "$tmp/victim.dump"
 mkset "$R" 20261201T000000 nightly; mkset "$R" 20261202T000000 nightly; mkset "$R" 20261203T000000 nightly
 mkset "$R" 20261201T000000 pre-redeploy-abc-nightly
 printf 'x' > "$R/fgtest-20261204T000000-nightly.dump"        # incomplete and newest: neither counted nor removed
 printf 'x' > "$R/fgtest-20261130T000000-nightly.dump"        # incomplete and oldest: not removed
+mkset "$R" 20900101T000000 nightly
+command rm -- "$R/fgtest-20900101T000000-nightly.counts"     # newer legacy pair cannot displace a complete set
+mkset "$R" 20000101T000000 nightly
+command rm -- "$R/fgtest-20000101T000000-nightly.counts"     # older legacy pair cannot be removed
+mkset "$R" 20900102T000000 nightly
+printf 'head=1:headA\nusers=bogus\ngifts=5\n' > "$R/fgtest-20900102T000000-nightly.counts"
+mkset "$R" 20000102T000000 nightly
+printf 'head=1:headA\nusers=2\nusers=5\n' > "$R/fgtest-20000102T000000-nightly.counts"
 touch -d '2026-01-01' "$R/fgtest-20261203T000000-nightly.dump"; touch -d '2030-01-01' "$R/fgtest-20261201T000000-nightly.dump"
 printf 'x' > "$R/fgtest-20261202T000000 nightly.dump"; printf 'x' > "$R/fgtest-20261202T000000-nightly"$'\n'".dump"; printf 'x' > "$R/fgtest-*-nightly.dump"
 mkdir "$R/fgtest-20200101T000000-nightly.dump"; ln -s "$tmp/victim.dump" "$R/fgtest-20200102T000000-nightly.dump"
-prune_nightly "$R" 2; [ "$PRUNED" = 1 ]
-[ ! -e "$R/fgtest-20261201T000000-nightly.dump" ] && [ ! -e "$R/fgtest-20261201T000000-nightly.uploads.tar" ] && [ ! -e "$R/fgtest-20261201T000000-nightly.counts" ]
-[ -e "$R/fgtest-20261202T000000-nightly.dump" ] && [ -e "$R/fgtest-20261203T000000-nightly.dump" ] && [ -e "$R/fgtest-20261204T000000-nightly.dump" ] && [ -e "$R/fgtest-20261130T000000-nightly.dump" ]
+prune_nightly "$R" 2 ""; [ "$PRUNED" = 1 ]
+for ext in dump uploads.tar counts; do [ ! -e "$R/fgtest-20261201T000000-nightly.$ext" ]; done
+for ts in 20261202 20261203 20261204 20261130 20900101 20000101 20900102 20000102; do
+  [ -e "$R/fgtest-${ts}T000000-nightly.dump" ]
+done
+for ts in 20900101 20000101 20900102 20000102; do [ -e "$R/fgtest-${ts}T000000-nightly.uploads.tar" ]; done
+for ts in 20900102 20000102; do [ -e "$R/fgtest-${ts}T000000-nightly.counts" ]; done
 [ -e "$R/fgtest-20261201T000000-pre-redeploy-abc-nightly.dump" ]
-[ -e "$R/fgtest-20261202T000000 nightly.dump" ] && [ -e "$R/fgtest-20261202T000000-nightly"$'\n'".dump" ] && [ -e "$R/fgtest-*-nightly.dump" ]
-[ -d "$R/fgtest-20200101T000000-nightly.dump" ] && [ -L "$R/fgtest-20200102T000000-nightly.dump" ] && [ "$(cat "$tmp/victim.dump")" = 'keep me' ]
-prune_nightly "$R" 5 1 >/dev/null; [ "$PRUNED" = 0 ]
-must_fail prune_nightly "" 2; must_fail prune_nightly "$R" 0; must_fail rm_set "" fgtest-20261201T000000-nightly; must_fail rm_set "$R" '../x'; must_fail rm_set "$R" ''
-E="$tmp/empty"; mkdir "$E"; list_dumps "$E" nightly && [ "${#LIST_RESULT[@]}" = 0 ]
+[ -e "$R/fgtest-20261202T000000 nightly.dump" ]
+[ -e "$R/fgtest-20261202T000000-nightly"$'\n'".dump" ]
+[ -e "$R/fgtest-*-nightly.dump" ]
+[ -d "$R/fgtest-20200101T000000-nightly.dump" ]
+[ -L "$R/fgtest-20200102T000000-nightly.dump" ]
+[ "$(cat "$tmp/victim.dump")" = 'keep me' ]
+prune_nightly "$R" 5 "" 1 >/dev/null; [ "$PRUNED" = 0 ]
+must_fail prune_nightly "" 2 ""; must_fail prune_nightly "$R" 0 ""; must_fail rm_set "" fgtest-20261201T000000-nightly; must_fail rm_set "$R" '../x'; must_fail rm_set "$R" ''
+E="$tmp/empty"; mkdir "$E"; list_dumps "$E" nightly; [ "${#LIST_RESULT[@]}" = 0 ]
 find_fail=1; must_fail list_dumps "$E" nightly; find_fail=0
 printf 'x' > "$E/fgtest-20261201T000000-nightly.dump"; sort_fail=1; must_fail list_dumps "$E" nightly; sort_fail=0
 list_dumps "$E" nightly; [ "${#LIST_RESULT[@]}" = 1 ]; command rm -f "$E/fgtest-20261201T000000-nightly.dump"
 KEEP_NIGHTLY=2; command sleep 1.1; do_backup nightly >/dev/null
-[ "$(for f in "$BACKUPS"/*-nightly.dump; do [ -s "${f%.dump}.uploads.tar" ] && echo x; done | wc -l | tr -d ' ')" = 2 ]
+[ "$(for f in "$BACKUPS"/*-nightly.dump; do if set_complete "$BACKUPS" "$(basename "$f" .dump)"; then echo x; fi; done | wc -l | tr -d ' ')" = 2 ]
 [ -e "$b2" ]; KEEP_NIGHTLY=14; assert_clean; ok
+
+# A sort failure is fatal to nightly retention and leaves no success marker.
+command sleep 1.1
+sort_fail=1; must_fail do_backup nightly; sort_fail=0
+grep -Fxq 'backup: local retention failed' "$tmp/out"
+[ ! -e "$ROOT/backup-nightly.ok" ]
+command sleep 1.1
+do_backup nightly >/dev/null; ok
 
 # ---- off-node copy ----
 nightly_marker_ok; mk="$MARKER_DUMP"
@@ -302,21 +376,73 @@ ln -s "$BACKUPS" "$tmp/linkdest"; before_ls="$(ls -A "$BACKUPS" | sort | tr '\n'
 FG_OFFNODE_DIR="$tmp/linkdest" must_fail do_offnode_copy; [ "$(receipt_field "$OFFNODE_STATUS" reason)" = destination-inside-backups ]
 ln -s "$BACKUPS" "$dest/$POD"; must_fail do_offnode_copy; [ "$(receipt_field "$OFFNODE_STATUS" reason)" = destination-subdir-symlink ]
 [ "$(ls -A "$BACKUPS" | sort | tr '\n' ' ')" = "$before_ls" ]; command rm -f "$dest/$POD"; ok
-# 13. dry-run changes nothing, including permissions of an existing destination directory.
-mkdir -m 755 "$dest/$POD"; cp "$OFFNODE_STATUS" "$tmp/off.before"
-do_offnode_copy --dry-run > "$tmp/out"
-grep -q 'would chmod 700' "$tmp/out"; [ "$(stat -c %a "$dest/$POD")" = 755 ]; [ -z "$(ls -A "$dest/$POD")" ]; cmp -s "$OFFNODE_STATUS" "$tmp/off.before"
-rmdir "$dest/$POD"; do_offnode_copy --dry-run > "$tmp/out"; [ ! -e "$dest/$POD" ]
-mkdir -m 755 "$dest/$POD"; do_offnode_copy > "$tmp/out"; [ "$(stat -c %a "$dest/$POD")" = 700 ]    # control: a real run does apply it
+# 13. CLI dry-run leaves both trees untouched, including metadata that changes when a temporary file is created.
+tree_snapshot() { command find "$@" -printf '%p\t%y\t%m\t%s\t%T@\t%C@\n' | LC_ALL=C command sort; }
+cli_copy() {
+  local -x FG_BACKUP_VIOLATIONS="$viol"
+  PATH="$tmp/no-containers:$PATH" "$kit/deploy.sh" offnode-copy "$@"
+}
+mkdir "$tmp/no-containers"
+cat > "$tmp/no-containers/podman" <<'STUB'
+#!/usr/bin/env bash
+printf 'unexpected CLI call: %s %s\n' "$0" "$*" >> "${FG_BACKUP_VIOLATIONS:?}"
+exit 97
+STUB
+chmod +x "$tmp/no-containers/podman"
+ln -s podman "$tmp/no-containers/systemctl"
+ln -s podman "$tmp/no-containers/systemd-run"
+mkdir -m 755 "$dest/$POD"
+tree_snapshot "$ROOT" "$dest" > "$tmp/dry.before"
+cli_copy --dry-run --require-nightly-today > "$tmp/out"
+grep -q 'would chmod 700' "$tmp/out"
+tree_snapshot "$ROOT" "$dest" > "$tmp/dry.after"
+cmp -s "$tmp/dry.before" "$tmp/dry.after"
+[ ! -e "$ROOT/.deploy.lock" ]
+rmdir "$dest/$POD"
+tree_snapshot "$ROOT" "$dest" > "$tmp/dry.before"
+cli_copy --dry-run > "$tmp/out"
+tree_snapshot "$ROOT" "$dest" > "$tmp/dry.after"
+cmp -s "$tmp/dry.before" "$tmp/dry.after"
+FG_ROOT="$tmp/absent-root" must_fail cli_copy --dry-run
+tree_snapshot "$ROOT" "$dest" > "$tmp/dry.after"
+cmp -s "$tmp/dry.before" "$tmp/dry.after"
+[ ! -e "$tmp/absent-root" ]
+assert_clean; ok
 # 14. real copy: complete sets only, 0600, checksums equal, no temp left; verified on rerun.
 D="$dest/$POD"
+publication_log="$tmp/offnode-publishes"
+mkdir -m 755 "$D"
+legacy="$POD-20900101T000000-nightly"; invalid="$POD-20900102T000000-nightly"
+mkset "$BACKUPS" 20900101T000000 nightly
+command rm -- "$BACKUPS/$legacy.counts"
+mkset "$BACKUPS" 20900102T000000 nightly
+printf 'head=1:headA\nusers=bogus\ngifts=5\n' > "$BACKUPS/$invalid.counts"
+mv() {
+  local target="${@: -1}" base
+  if [[ "$target" == "$D/"*.dump ]]; then
+    base="${target%.dump}"
+    if [ ! -s "$base.uploads.tar" ] || [ ! -s "$base.counts" ]; then
+      echo "dump published before its companions: $target" >> "$viol"
+      return 1
+    fi
+    echo "$target" >> "$publication_log"
+  fi
+  command mv "$@"
+}
+do_offnode_copy > "$tmp/out"
+unset -f mv
+[ -s "$tmp/offnode-publishes" ]
+[ "$(stat -c %a "$D")" = 700 ]
+for base in "$legacy" "$invalid"; do
+  for ext in dump uploads.tar counts; do [ ! -e "$D/$base.$ext" ]; done
+done
 sets_local=0; for f in "$BACKUPS"/*.dump; do if set_complete "$BACKUPS" "$(basename "$f" .dump)"; then sets_local=$((sets_local + 1)); fi; done
 [ "$(command find "$D" -maxdepth 1 -name '*.dump' | wc -l | tr -d ' ')" = "$sets_local" ]
-grep -q 'skipped_incomplete=1' "$tmp/out"
+grep -q 'skipped_incomplete=3' "$tmp/out"
 while IFS= read -r -d '' f; do [ "$(stat -c %a "$f")" = 600 ]; cmp -s "$f" "$BACKUPS/$(basename "$f")"; done < <(command find "$D" -maxdepth 1 -type f -print0)
 [ -z "$(command find "$D" -maxdepth 1 -name '.*' -type f)" ]
 do_offnode_copy > "$tmp/out"; grep -q 'copied=0 repaired=0' "$tmp/out"
-[ "$(receipt_field "$OFFNODE_STATUS" state)" = ok ]; ok
+[ "$(receipt_field "$OFFNODE_STATUS" state)" = ok ]; assert_clean; ok
 # 15. existing copies are verified; corrupt ones repaired; a symlink in the way is refused; failed checksum commands fail.
 victim="$D/$mk"; printf 'corrupt\n' > "$victim"
 do_offnode_copy > "$tmp/out"; grep -q 'repaired=1' "$tmp/out"; cmp -s "$victim" "$BACKUPS/$mk"
@@ -328,7 +454,8 @@ do_offnode_copy >/dev/null; cmp -s "$victim" "$BACKUPS/$mk"
 find_fail=1; must_fail do_offnode_copy; [ "$(receipt_field "$OFFNODE_STATUS" reason)" = local-listing-failed ]; find_fail=0
 sort_fail=1; must_fail do_offnode_copy; [ "$(receipt_field "$OFFNODE_STATUS" reason)" = local-listing-failed ]; sort_fail=0
 do_offnode_copy >/dev/null; [ "$(receipt_field "$OFFNODE_STATUS" state)" = ok ]       # control: no failure injected, ok
-savedb="$BACKUPS"; BACKUPS="$E"; do_offnode_copy > "$tmp/out"; grep -q 'copied=0' "$tmp/out"; BACKUPS="$savedb"; ok
+( BACKUPS="$E"; must_fail do_offnode_copy )
+[ "$(receipt_field "$OFFNODE_STATUS" reason)" = marked-set-not-verified ]; ok
 # 16. scheduled mode: ok only when the MARKED nightly set is verified at the destination; the watchdog compares it with the marker.
 do_offnode_copy --require-nightly-today >/dev/null
 [ "$(receipt_field "$OFFNODE_STATUS" marked)" = "$mk" ]
@@ -345,10 +472,21 @@ do_offnode_copy --require-nightly-today >/dev/null; ok
 touch -d '2026-01-01' "$D/$mk"
 printf 'x' > "$D/fgtest-20261202T000000 nightly.dump"; printf 'x' > "$D/fgtest-*-nightly.dump"; ln -s "$tmp/victim.dump" "$D/fgtest-20200102T000000-nightly.dump"
 mkset "$D" 20200101T000000 nightly; mkset "$D" 20200102T000000 pre-redeploy-zzz-nightly; printf 'x' > "$D/fgtest-20100101T000000-nightly.dump"
+# A newer destination-only legacy pair cannot take the remaining slot or be removed.
+mkset "$D" 20900101T000000 nightly
+command rm -- "$D/$legacy.counts"
+mkset "$D" 20800101T000000 nightly
 FG_OFFNODE_KEEP=2 do_offnode_copy > "$tmp/out"
 [ -e "$D/$mk" ]; [ ! -e "$D/fgtest-20200101T000000-nightly.dump" ]
-[ -e "$D/fgtest-20200102T000000-pre-redeploy-zzz-nightly.dump" ] && [ -e "$D/fgtest-20261202T000000 nightly.dump" ] && [ -e "$D/fgtest-*-nightly.dump" ] && [ -e "$D/fgtest-20100101T000000-nightly.dump" ]
-[ -L "$D/fgtest-20200102T000000-nightly.dump" ] && [ "$(cat "$tmp/victim.dump")" = 'keep me' ]
+[ -e "$D/$legacy.dump" ]
+[ -e "$D/$legacy.uploads.tar" ]
+set_complete "$D" "$POD-20800101T000000-nightly"
+[ -e "$D/fgtest-20200102T000000-pre-redeploy-zzz-nightly.dump" ]
+[ -e "$D/fgtest-20261202T000000 nightly.dump" ]
+[ -e "$D/fgtest-*-nightly.dump" ]
+[ -e "$D/fgtest-20100101T000000-nightly.dump" ]
+[ -L "$D/fgtest-20200102T000000-nightly.dump" ]
+[ "$(cat "$tmp/victim.dump")" = 'keep me' ]
 command mv "$ROOT/backup-nightly.ok" "$tmp/marker.keep"
 must_fail do_offnode_copy --require-nightly-today; [ "$(receipt_field "$OFFNODE_STATUS" reason)" = nightly-not-done-today ]
 command mv "$tmp/marker.keep" "$ROOT/backup-nightly.ok"
@@ -362,11 +500,12 @@ printf 'lock-content\n' > "$ROOT/.deploy.lock"
 ( lock_operations; true ); [ "$(cat "$ROOT/.deploy.lock")" = lock-content ]
 ( exec 8>>"$ROOT/.deploy.lock"; flock 8; command sleep 3 ) &
 holder=$!; command sleep 0.5
-( FG_LOCK_WAIT=0 lock_operations "$tmp/lt.status" ) >/dev/null 2>&1 && { echo "lock wait did not time out" >&2; exit 1; }
-[ "$(receipt_field "$tmp/lt.status" reason)" = lock-timeout ] && [ "$(receipt_field "$tmp/lt.status" state)" = failed ]
+if (FG_LOCK_WAIT=0 lock_operations "$tmp/lt.status") >/dev/null 2>&1; then echo "lock wait did not time out" >&2; exit 1; fi
+[ "$(receipt_field "$tmp/lt.status" reason)" = lock-timeout ]
+[ "$(receipt_field "$tmp/lt.status" state)" = failed ]
 wait "$holder"
 command mv "$ROOT/.deploy.lock" "$tmp/lock.real"; ln -s "$tmp/lock.real" "$ROOT/.deploy.lock"
-( lock_operations ) >/dev/null 2>&1 && { echo "symlinked lock accepted" >&2; exit 1; }
+if (lock_operations) >/dev/null 2>&1; then echo "symlinked lock accepted" >&2; exit 1; fi
 command rm -f "$ROOT/.deploy.lock"; ok
 # 19. units: success-chained, no timers of their own, bounded lock wait; install-units installs services only for the chained pair.
 grep -q '^OnSuccess=family-gifting-restoretest.service family-gifting-offnode.service$' "$kit/systemd/family-gifting-backup.service"
