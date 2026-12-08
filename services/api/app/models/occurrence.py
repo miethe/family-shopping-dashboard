@@ -36,6 +36,17 @@ def new_envelope_public_id() -> str:
     return secrets.token_urlsafe(16)
 
 
+def envelope_public_id_factory(_context) -> str:
+    """Production handle source; it ignores the row. Resolved per insert (see below)."""
+    return new_envelope_public_id()
+
+
+def _envelope_public_id_default(context) -> str:
+    # Looked up by name at every insert so a test can bind handles to a row's visible identity
+    # (isolated with/without-hidden comparisons); SQLAlchemy caches the column default itself.
+    return envelope_public_id_factory(context)
+
+
 class RecipientEnvelope(BaseModel):
     __tablename__ = "recipient_envelopes"
     occurrence_id: Mapped[int] = mapped_column(ForeignKey("occurrences.id"), index=True)
@@ -45,7 +56,7 @@ class RecipientEnvelope(BaseModel):
     count_allowance: Mapped[int | None] = mapped_column(Integer)
     # The only envelope identifier a viewer ever sees. The integer primary key is a global
     # sequence, so its order would reveal when hidden envelopes were created.
-    public_id: Mapped[str] = mapped_column(String(32), default=new_envelope_public_id)
+    public_id: Mapped[str] = mapped_column(String(32), default=_envelope_public_id_default)
     __table_args__ = (
         UniqueConstraint("occurrence_id", "person_id", name="uq_envelope_person"),
         UniqueConstraint("public_id", name="uq_envelope_public_id"),

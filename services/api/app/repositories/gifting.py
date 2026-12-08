@@ -277,17 +277,26 @@ class GiftingRepository:
         return await self.save(row)
 
     async def place(self, public_id: str, data, user_id):
-        envelope = await self.session.scalar(
-            select(RecipientEnvelope).where(RecipientEnvelope.public_id == public_id)
+        # One query decides existence AND viewer visibility, so a hidden handle and an unknown
+        # handle take the same path: same statement, same single round trip, same 404.
+        visible_placement = (
+            self.placement_query(user_id)
+            .where(OccurrenceGift.envelope_id == RecipientEnvelope.id)
+            .order_by(None)
+            .exists()
         )
-        if envelope is None:
-            raise NotFoundError(message="RecipientEnvelope not found")
-        envelope_id = envelope.id
-        independently_visible = (
-            envelope.planned or envelope.money_allowance is not None
-            or envelope.count_allowance is not None
+        envelope_id = await self.session.scalar(
+            select(RecipientEnvelope.id).where(
+                RecipientEnvelope.public_id == public_id,
+                or_(
+                    RecipientEnvelope.planned,
+                    RecipientEnvelope.money_allowance.is_not(None),
+                    RecipientEnvelope.count_allowance.is_not(None),
+                    visible_placement,
+                ),
+            )
         )
-        if not (independently_visible or await self.placements(user_id, envelope_id=envelope_id)):
+        if envelope_id is None:
             raise NotFoundError(message="RecipientEnvelope not found")
         gift = await self.lock_gift(data.gift_id)
         return await self.save_placement(envelope_id, data, gift), gift
