@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, exists, or_, select, update
+from sqlalchemy import delete, exists, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,11 @@ from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
 from app.repositories.creator_wish import projected_field, remember_wish, remember_wish_item
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
-from app.repositories.gift_visibility import record_purchase_account, with_creator_wishes
+from app.repositories.gift_visibility import (
+    hold_removed_recipients,
+    record_purchase_account,
+    with_creator_wishes,
+)
 from app.repositories.placement_status import (
     STANDALONE_STATUS,
     STATUS_BY_PHASE,
@@ -339,15 +343,21 @@ class GiftingRepository:
 
     async def remove_considering_placement(self, identifier: int, gift_id: int) -> bool:
         gift = await self.lock_gift(gift_id)
-        removed = await self.session.scalar(
+        removed = (await self.session.execute(
             delete(OccurrenceGift)
             .where(
                 OccurrenceGift.id == identifier,
                 OccurrenceGift.phase == "considering",
                 OccurrenceGift.source_list_item_id.is_(None),
             )
-            .returning(OccurrenceGift.id)
-        )
+            .returning(OccurrenceGift.id, OccurrenceGift.envelope_id)
+        )).first()
+        if removed:
+            # The envelope person was a recipient input; protect them like a removed direct link.
+            envelopes = RecipientEnvelope.__table__
+            await hold_removed_recipients(self.session, select(
+                literal(gift.id).label("gift_id"), envelopes.c.person_id,
+            ).where(envelopes.c.id == removed.envelope_id))
         if removed and STANDALONE_STATUS in gift.extra_data:
             has_placements = await self.session.scalar(
                 select(exists().where(OccurrenceGift.gift_id == gift.id))

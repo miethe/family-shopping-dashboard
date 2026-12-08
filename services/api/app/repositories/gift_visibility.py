@@ -122,6 +122,35 @@ async def record_purchase_account(session: AsyncSession, gift_id: int, user_id: 
         )
 
 
+async def hold_removed_recipients(session: AsyncSession, pairs: Select) -> None:
+    """Keep a surprise protected when a non-owner removes a recipient relationship.
+
+    ``pairs`` selects ``(gift_id, person_id)`` for the recipient inputs being removed. A pair
+    on an unrevealed legacy reveal candidate gets a private hold, which participates in the
+    shared visibility and owner review predicates. The owner's own removals write nothing.
+    Call under the gift lock, so the reveal check is a fresh read after any decision committed.
+    """
+    owner_id = settings.HOUSEHOLD_OWNER_USER_ID
+    if owner_id is not None and session.info.get("gift_viewer_id") == owner_id:
+        return
+    removed = pairs.subquery()
+    gifts = Gift.__table__
+    reveals = GiftReveal.__table__
+    held = select(removed.c.gift_id, removed.c.person_id).join(
+        gifts, gifts.c.id == removed.c.gift_id
+    ).where(
+        gifts.c.legacy_reveal_candidate.is_(True),
+        ~exists().where(
+            reveals.c.gift_id == removed.c.gift_id, reveals.c.person_id == removed.c.person_id,
+        ),
+    )
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    await session.execute(
+        insert(GiftRecipientHold.__table__).from_select(["gift_id", "person_id"], held)
+        .on_conflict_do_nothing()
+    )
+
+
 def is_verified_purchaser(gift, user_id: int):
     people = verified_person_ids(user_id)
     links = GiftPerson.__table__
