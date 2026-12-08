@@ -67,7 +67,8 @@ public struct EventPlan: Decodable, Identifiable, Sendable {
 }
 
 public struct EventEnvelope: Decodable, Identifiable, Sendable {
-    public let id: Int
+    /// Opaque public id from the API (a random string), never the database key.
+    public let id: String
     public let personId: Int
     public let personName: String
     public let isOwn: Bool?

@@ -46,6 +46,93 @@ def assert_same_snapshot(expected, actual):
         assert actual[path] == expected[path], f"Surprise changes {path}"
 
 
+def normalize_snapshot(snapshot):
+    """Replace ids with placeholders that keep exactly what a viewer could compare.
+
+    Two runs use different rows, so raw ids never match; dropping them would also hide an id
+    side channel. Each id is mapped within its namespace (its key path, ignoring list positions
+    and the surface name, so the same envelope keeps one placeholder on every surface):
+
+    - an integer or decimal-looking id is a sequence value, so its placeholder is its rank
+      among that namespace's distinct values; an id-order difference changes the ranks;
+    - any other string id is opaque, so its placeholder is its order of first appearance;
+      only identity (which entries share an id) survives.
+
+    Timestamps are dropped: they always differ between runs and none are returned to viewers.
+    """
+    ids = {}
+
+    def is_id(key):
+        return key == "id" or key.endswith("_id")
+
+    def numeric(value):
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str) and value.isdecimal():
+            return int(value)
+        return None
+
+    def collect(value, path):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if is_id(key) and item is not None and not isinstance(item, (dict, list)):
+                    ids.setdefault((path, key), []).append(item)
+                else:
+                    collect(item, path + (key,))
+        elif isinstance(value, list):
+            for item in value:
+                collect(item, path)
+
+    def placeholders(values):
+        if all(numeric(value) is not None for value in values):
+            ranks = sorted({numeric(value) for value in values})
+            return {value: f"#{ranks.index(numeric(value))}" for value in values}
+        first = {}
+        for value in values:
+            first.setdefault(value, f"@{len(first)}")
+        return first
+
+    def rewrite(value, path):
+        if isinstance(value, dict):
+            return {
+                key: (maps[(path, key)][item]
+                      if (path, key) in maps and not isinstance(item, (dict, list))
+                      and item is not None
+                      else rewrite(item, path + (key,)))
+                for key, item in value.items()
+                if key not in {"created_at", "updated_at"}
+            }
+        if isinstance(value, list):
+            return [rewrite(item, path) for item in value]
+        return value
+
+    for item in snapshot.values():
+        collect(item, ())
+    maps = {namespace: placeholders(values) for namespace, values in ids.items()}
+    return {surface: rewrite(item, ()) for surface, item in snapshot.items()}
+
+
+def test_normalize_snapshot_keeps_id_order_and_identity():
+    def envelopes(*ids):
+        return {"occurrence": {"id": 7, "envelopes": [{"id": i, "person_id": 3} for i in ids]}}
+
+    # Sequence ids: same order normalises equal, a different order does not.
+    assert normalize_snapshot(envelopes(10, 11)) == normalize_snapshot(envelopes(40, 52))
+    assert normalize_snapshot(envelopes(10, 11)) != normalize_snapshot(envelopes(11, 10))
+    # A stringified sequence id is still ranked, so it cannot pass as opaque.
+    assert normalize_snapshot(envelopes("10", "11")) != normalize_snapshot(envelopes("11", "10"))
+    # Opaque ids keep identity only.
+    assert normalize_snapshot(envelopes("q-Z", "b_A")) == normalize_snapshot(envelopes("x", "c"))
+    assert normalize_snapshot(envelopes("q", "q")) != normalize_snapshot(envelopes("q", "c"))
+    # One id seen on two surfaces keeps one placeholder.
+    two = {"a": {"envelopes": [{"id": "k"}]}, "b": {"envelopes": [{"id": "k"}, {"id": "m"}]}}
+    assert normalize_snapshot(two) == {
+        "a": {"envelopes": [{"id": "@0"}]}, "b": {"envelopes": [{"id": "@0"}, {"id": "@1"}]},
+    }
+
+
 def without_gift_predicate(mutation):
     for module in (gift_visibility, catalog, creator_wish, media):
         mutation.setattr(module, "viewer_gift_predicate", lambda *_args, **_kwargs: true())
@@ -63,17 +150,6 @@ async def test_plan_everyone_cannot_disclose_an_incidental_envelope(
     async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id, verified=True))
     await async_session.commit()
     buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
-
-    def normalize(value):
-        if isinstance(value, dict):
-            return {
-                key: normalize(item)
-                for key, item in value.items()
-                if key not in {"id", "occurrence_id", "occasion_id", "created_at", "updated_at"}
-            }
-        if isinstance(value, list):
-            return [normalize(item) for item in value]
-        return value
 
     async def run(with_surprise):
         occasion = Occasion(
@@ -106,10 +182,11 @@ async def test_plan_everyone_cannot_disclose_an_incidental_envelope(
 
         planned = await client.post(f"{BASE}{path}/roll-call/plan-everyone", headers=auth_headers)
         assert planned.status_code == 200, planned.text
+        # Raw payloads, ids included; only normalize_snapshot relabels them.
         return {
-            "plan-everyone": normalize(planned.json()),
+            "plan-everyone": planned.json(),
             **{
-                surface: normalize(await get_json(client, path + suffix, auth_headers))
+                surface: await get_json(client, path + suffix, auth_headers)
                 for surface, suffix in (
                     ("occurrence", ""), ("budgets", "/budgets"), ("roll-call", "/roll-call"),
                 )
@@ -120,7 +197,9 @@ async def test_plan_everyone_cannot_disclose_an_incidental_envelope(
     assert {row["person_id"] for row in without_surprise["occurrence"]["envelopes"]} == {
         test_person.id, partner.id,
     }
-    assert_same_snapshot(without_surprise, await run(True))
+    envelope_ids = [row["id"] for row in without_surprise["occurrence"]["envelopes"]]
+    assert all(isinstance(value, str) and not value.isdecimal() for value in envelope_ids)
+    assert_same_snapshot(normalize_snapshot(without_surprise), normalize_snapshot(await run(True)))
 
 
 @pytest.mark.asyncio
@@ -302,6 +381,8 @@ async def test_paired_household_and_mutation(
         ("GET", f"/budgets/occasions/{occasion_id}/entities/gift/47", None),
         ("POST", "/gifts/47/lookup", {}),
         ("PATCH", "/gifting/gifts/59", {"phase": "given"}),
+        # The hidden envelope by its public id, and by its primary key (never a valid handle).
+        ("POST", "/gifting/envelopes/hiddenEnvelopeFixture/gifts", {"gift_id": 47}),
         ("POST", "/gifting/envelopes/63/gifts", {"gift_id": 47}),
         ("POST", f"/gifting/occurrences/{occurrence.id}/roll-call/matches",
          {"gift_id": 47, "person_id": person_id}),
@@ -341,7 +422,10 @@ async def test_paired_household_and_mutation(
         purchase_date=date(2026, 12, 1),
         brand_id=entries["brands"],
     )
-    envelope = RecipientEnvelope(id=63, occurrence_id=occurrence.id, person_id=test_person.id)
+    envelope = RecipientEnvelope(
+        id=63, public_id="hiddenEnvelopeFixture", occurrence_id=occurrence.id,
+        person_id=test_person.id,
+    )
     incidental = RecipientEnvelope(occurrence_id=empty_event.id, person_id=second_recipient.id)
     incidental_planned = RecipientEnvelope(
         occurrence_id=occurrence.id, person_id=unplanned_recipient.id,
@@ -806,7 +890,7 @@ async def test_own_placement_does_not_control_received_gift_catalog_status(
     assert [gift["id"] for gift in before["/gifts?statuses=received"]["items"]] == [test_gift.id]
 
     placed = await client.post(
-        f"{BASE}/gifting/envelopes/{envelope.id}/gifts",
+        f"{BASE}/gifting/envelopes/{envelope.public_id}/gifts",
         headers=buyer_headers,
         json={"gift_id": test_gift.id},
     )
@@ -984,7 +1068,7 @@ async def test_gifting_action_mutations_on_hidden_match_and_undo(
     buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
     roll_call = f"/gifting/occurrences/{event.id}/roll-call"
     match_path = f"{BASE}{roll_call}/matches"
-    place_path = f"{BASE}/gifting/envelopes/{envelope.id}/gifts"
+    place_path = f"{BASE}/gifting/envelopes/{envelope.public_id}/gifts"
     match_data = {"gift_id": 47, "person_id": friend.id}
     place_data = {"gift_id": 47}
     before = await get_json(client, roll_call, auth_headers)
@@ -1191,7 +1275,7 @@ async def test_creator_wish_snapshot_survives_buyer_purchase_and_placement(
         })
         assert result.status_code == 201, result.text
         placed = await client.post(
-            f"{BASE}/gifting/envelopes/{envelope.id}/gifts",
+            f"{BASE}/gifting/envelopes/{envelope.public_id}/gifts",
             headers=buyer_headers, json={"gift_id": gift_id},
         )
         assert placed.status_code == 201, placed.text
@@ -1357,7 +1441,7 @@ async def test_own_wish_writes_are_independent_of_buyer_state(
     })
     assert assigned.status_code == 200, assigned.text
     placed = await client.post(
-        f"{BASE}/gifting/envelopes/{envelope.id}/gifts", headers=buyer_headers,
+        f"{BASE}/gifting/envelopes/{envelope.public_id}/gifts", headers=buyer_headers,
         json={"gift_id": gift_id},
     )
     assert placed.status_code == 201, placed.text

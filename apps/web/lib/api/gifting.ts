@@ -33,7 +33,8 @@ export interface Envelope {
   purchased_count: number | null;
   unknown_prices: number | null;
   phases: Totals["phases"] | null;
-  id: number;
+  /** Opaque public id; never the database key. */
+  id: string;
   person_id: number;
   person_name: string;
   money_allowance: string | null;
@@ -274,8 +275,8 @@ export const giftingApi = {
       `${base}/occurrences/${id}/people/${person}`,
       data,
     ),
-  place: (envelope: number, gift: number) =>
-    apiClient.post<GiftCardData>(`${base}/envelopes/${envelope}/gifts`, {
+  place: (envelope: string, gift: number) =>
+    apiClient.post<GiftCardData>(`${base}/envelopes/${encodeURIComponent(envelope)}/gifts`, {
       gift_id: gift,
     }),
   phase: (id: number, phase: Phase) =>

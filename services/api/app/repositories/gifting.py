@@ -276,8 +276,13 @@ class GiftingRepository:
             row.count_allowance = data.count_allowance
         return await self.save(row)
 
-    async def place(self, envelope_id, data, user_id):
-        envelope = await self.require(RecipientEnvelope, envelope_id)
+    async def place(self, public_id: str, data, user_id):
+        envelope = await self.session.scalar(
+            select(RecipientEnvelope).where(RecipientEnvelope.public_id == public_id)
+        )
+        if envelope is None:
+            raise NotFoundError(message="RecipientEnvelope not found")
+        envelope_id = envelope.id
         independently_visible = (
             envelope.planned or envelope.money_allowance is not None
             or envelope.count_allowance is not None

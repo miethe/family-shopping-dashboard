@@ -126,7 +126,7 @@ class GiftingService:
                         totals.purchased_count += gift.quantity
                 envelopes.append(
                     EnvelopeView(
-                        id=envelope.id,
+                        id=envelope.public_id,
                         person_id=person.id,
                         person_name=person.display_name,
                         is_own=own,
@@ -522,8 +522,8 @@ class GiftingService:
         await self.repo.allowance(identifier, person_id, data)
         return await self.occurrence(identifier, user_id)
 
-    async def place(self, envelope_id, data, user_id):
-        item, gift = await self.repo.place(envelope_id, data, user_id)
+    async def place(self, public_id, data, user_id):
+        item, gift = await self.repo.place(public_id, data, user_id)
         return GiftCard(
             id=gift.id,
             name=gift.name,
