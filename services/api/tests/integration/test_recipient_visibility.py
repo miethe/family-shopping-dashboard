@@ -1539,7 +1539,10 @@ async def test_legacy_reveal_candidates_are_owner_only_and_stay_concealed(
     await async_session.commit()
     path = "/gifts/legacy-reveal-candidates"
     assert (await client.get(f"{BASE}{path}", headers=auth_headers)).status_code == 403
-    assert await get_json(client, path, buyer_headers) == [{"gift_id": gift.id, "person_id": test_person.id}]
+    assert await get_json(client, path, buyer_headers) == [{
+        "gift_id": gift.id, "person_id": test_person.id,
+        "gift_name": "Legacy in-hand wish", "person_name": test_person.display_name,
+    }]
     assert (await client.get(f"{BASE}/gifts/{gift.id}", headers=auth_headers)).status_code == 404
     assert (await client.post(
         f"{BASE}/gifts/{gift.id}/reveal/{test_person.id}", headers=buyer_headers

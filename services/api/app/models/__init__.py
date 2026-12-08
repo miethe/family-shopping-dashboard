@@ -10,7 +10,7 @@ from app.models.entity_budget import EntityBudget
 from app.models.field_option import FieldOption
 from app.models.gift import Gift, GiftPriority
 from app.models.gift_person import GiftPerson, GiftPersonRole
-from app.models.gift_reveal import GiftReveal
+from app.models.gift_reveal import GiftReveal, GiftRevealKeep
 from app.models.gifting_action import GiftingActionReceipt
 from app.models.gifting_agent import GiftingAgentPairing
 from app.models.group import Group, PersonGroup
@@ -38,6 +38,7 @@ __all__ = [
     "Person",
     "PersonBinding",
     "GiftReveal",
+    "GiftRevealKeep",
     "GiftingActionReceipt",
     "GiftingAgentPairing",
     "MediaUpload",

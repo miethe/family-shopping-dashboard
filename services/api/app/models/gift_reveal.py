@@ -17,6 +17,17 @@ class GiftReveal(Base):
     )
 
 
+class GiftRevealKeep(Base):
+    """The owner reviewed a legacy reveal candidate and kept it hidden."""
+
+    __tablename__ = "gift_reveal_keeps"
+
+    gift_id: Mapped[int] = mapped_column(ForeignKey("gifts.id", ondelete="CASCADE"), primary_key=True)
+    person_id: Mapped[int] = mapped_column(
+        ForeignKey("persons.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
 class GiftPurchaseAccount(Base):
     """Accounts that recorded a purchase through an authorized gift write."""
 

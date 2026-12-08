@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.deps import get_current_user, get_gift_db, require_household_owner
 from app.core.exceptions import NotFoundError
-from app.repositories.gift_visibility import legacy_reveal_candidates
+from app.repositories.gift_visibility import decide_legacy_reveal, legacy_reveal_candidates
 from app.schemas.base import PaginatedResponse
 from app.schemas.gift import (
     BulkGiftAction,
@@ -16,6 +16,7 @@ from app.schemas.gift import (
     GiftResponse,
     GiftUpdate,
     LegacyRevealCandidate,
+    LegacyRevealDecision,
     MarkPurchasedRequest,
 )
 from app.schemas.gift_lookup import (
@@ -53,9 +54,27 @@ async def list_legacy_reveal_candidates(
     db: AsyncSession = Depends(get_gift_db),
 ) -> list[LegacyRevealCandidate]:
     return [
-        LegacyRevealCandidate(gift_id=gift_id, person_id=person_id)
-        for gift_id, person_id in await legacy_reveal_candidates(db)
+        LegacyRevealCandidate(
+            gift_id=gift_id, person_id=person_id, gift_name=gift_name, person_name=person_name,
+        )
+        for gift_id, person_id, gift_name, person_name in await legacy_reveal_candidates(db)
     ]
+
+
+@router.post("/legacy-reveal-candidates/{gift_id}/{person_id}", status_code=204)
+async def decide_legacy_reveal_candidate(
+    gift_id: int,
+    person_id: int,
+    data: LegacyRevealDecision,
+    owner_id: int = Depends(require_household_owner),
+    db: AsyncSession = Depends(get_gift_db),
+) -> None:
+    """Owner-only: reveal a legacy candidate to its recipient, or keep it hidden.
+
+    Ownership is checked before any gift read, so a non-owner gets the same 403 whether or
+    not the pair exists.
+    """
+    await decide_legacy_reveal(db, gift_id, person_id, owner_id, reveal=data.decision == "reveal")
 
 
 @router.get("/lookup", response_model=GiftLookupAvailability)
