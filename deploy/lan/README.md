@@ -33,7 +33,7 @@ explicit reveal action after checking delivery.
 ## Known gaps during the pilot
 
 Gifts, gift envelopes and envelope placements are numbered in the order they are created, and
-those numbers are sent to every household member's device. A hidden gift uses up a number, so a
+those numbers appear in what the server sends to the app. A hidden gift uses up a number, so a
 person comparing the numbers they can see may notice that one is missing. Nothing hides this
 yet. Replacing the numbers with random handles is planned as one release that changes the
 server, the website and the phone app together.
