@@ -66,9 +66,6 @@ same arguments. Clients resolve `mark_url` against their configured API base.
 
 ## Redeploys are manual
 
-A redeploy (`deploy.sh redeploy <git-sha>`) runs only when a person starts it. None of the
-kit's systemd units runs it; the timers run `backup nightly` and `watchdog`. `deploy.sh` has
-no check for whether anyone is using the app, and `redeploy` replaces the API and web
-containers. Before a redeploy, ask everyone to stay off the app, and keep them off until you
-have confirmed that the redeploy finished or that recovery finished. Anything saved while a
-redeploy is running can be lost.
+No systemd unit in this kit runs `redeploy`. `deploy.sh` does not check whether anyone is
+using the app. Keep everyone off the app from before a redeploy until you have checked that
+the app is healthy again or that recovery has completed.
