@@ -86,4 +86,41 @@ describe('LegacyRevealReview', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Household owner required');
     expect(screen.getByText('Invented kite')).toBeVisible();
   });
+
+  it('shows a failed reveal inside the dialog and keeps it open', async () => {
+    mocks.get.mockResolvedValue([kite]);
+    mocks.post.mockRejectedValue(new Error('Gift or recipient not found'));
+    renderReview();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reveal Invented kite to Sample Robin' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reveal' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Not revealed: Gift or recipient not found');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('dialog')).toBeVisible();
+  });
+
+  it('returns focus to the opener on cancel and to the next item after a reveal', async () => {
+    mocks.get.mockResolvedValueOnce([kite, lamp]).mockResolvedValue([lamp]);
+    mocks.post.mockResolvedValue(undefined);
+    renderReview();
+    const opener = await screen.findByRole('button', { name: 'Reveal Invented kite to Sample Robin' });
+    fireEvent.click(opener);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Not now' }));
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    fireEvent.click(opener);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reveal' }));
+    const next = await screen.findByRole('button', { name: 'Reveal Invented lamp to Sample Jules' });
+    await waitFor(() => expect(screen.queryByText('Invented kite', { exact: true })).not.toBeInTheDocument());
+    await waitFor(() => expect(next).toHaveFocus());
+  });
+
+  it('moves focus to the heading when the last item is decided', async () => {
+    mocks.get.mockResolvedValueOnce([kite]).mockResolvedValue([]);
+    mocks.post.mockResolvedValue(undefined);
+    renderReview();
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep Invented kite hidden from Sample Robin' }));
+    await screen.findByText('No older gifts left to review.');
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Older received gifts' })).toHaveFocus());
+  });
 });
