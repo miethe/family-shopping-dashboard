@@ -5,10 +5,14 @@ import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.gift import Gift
 from app.models.list_item import ListItem, ListItemStatus
 from app.models.occasion import Occasion
 from app.models.person import Person
 from app.models.list import List
+from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
+
+BOUGHT_PHASES = ("bought", "in_hand", "wrapped", "given")
 from app.schemas.dashboard import (
     DashboardOccasionSummary,
     DashboardResponse,
@@ -114,25 +118,38 @@ class DashboardService:
         # Get the first (soonest) occasion
         occasion_dto = upcoming_occasions[0]
 
-        # Get item counts for this occasion's lists
-        total_items_stmt = (
-            select(func.count(ListItem.id))
+        # Count each gift once across occasion lists and the next event plan.
+        # Joining Gift applies the viewer's recipient protection to both sources.
+        purchased_list = ListItem.status.in_([ListItemStatus.purchased, ListItemStatus.received])
+        list_rows = (
+            select(ListItem.gift_id.label("gift_id"), purchased_list.label("bought"))
             .join(List, ListItem.list_id == List.id)
+            .join(Gift, Gift.id == ListItem.gift_id)
             .where(List.occasion_id == occasion_dto.id)
         )
-        total_result = await self.session.execute(total_items_stmt)
-        total_items = total_result.scalar() or 0
-
-        purchased_items_stmt = (
-            select(func.count(ListItem.id))
-            .join(List, ListItem.list_id == List.id)
-            .where(List.occasion_id == occasion_dto.id)
-            .where(
-                ListItem.status.in_([ListItemStatus.purchased, ListItemStatus.received])
+        next_event = (
+            select(Occurrence.id)
+            .where(Occurrence.occasion_id == occasion_dto.id, Occurrence.date >= today)
+            .order_by(Occurrence.date)
+            .limit(1)
+            .scalar_subquery()
+        )
+        placement_rows = (
+            select(
+                OccurrenceGift.gift_id.label("gift_id"),
+                OccurrenceGift.phase.in_(BOUGHT_PHASES).label("bought"),
             )
+            .join(RecipientEnvelope, RecipientEnvelope.id == OccurrenceGift.envelope_id)
+            .join(Gift, Gift.id == OccurrenceGift.gift_id)
+            .where(RecipientEnvelope.occurrence_id == next_event)
         )
-        purchased_result = await self.session.execute(purchased_items_stmt)
-        purchased_items = purchased_result.scalar() or 0
+        rows = (await self.session.execute(list_rows)).all()
+        rows += (await self.session.execute(placement_rows)).all()
+        bought_by_gift: dict[int, bool] = {}
+        for gift_id, bought in rows:
+            bought_by_gift[gift_id] = bought_by_gift.get(gift_id, False) or bool(bought)
+        total_items = len(bought_by_gift)
+        purchased_items = sum(bought_by_gift.values())
 
         # Calculate days until using next_occurrence if available, else use date
         target_date = occasion_dto.next_occurrence or occasion_dto.date

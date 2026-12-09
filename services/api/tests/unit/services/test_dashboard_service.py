@@ -130,15 +130,14 @@ class TestDashboardService:
             )
             mock_occasion_service_class.return_value = mock_service_instance
 
-            # Mock database queries for item counts
-            mock_total = AsyncMock()
-            mock_total.scalar = MagicMock(return_value=10)
-
-            mock_purchased = AsyncMock()
-            mock_purchased.scalar = MagicMock(return_value=3)
+            # Occasion list rows, then event-plan placement rows; gift 3 is in both.
+            list_rows = MagicMock()
+            list_rows.all = MagicMock(return_value=[(1, True), (2, False), (3, False)])
+            placement_rows = MagicMock()
+            placement_rows.all = MagicMock(return_value=[(3, True), (4, False)])
 
             dashboard_service.session.execute = AsyncMock(
-                side_effect=[mock_total, mock_purchased]
+                side_effect=[list_rows, placement_rows]
             )
 
             # Act
@@ -149,8 +148,8 @@ class TestDashboardService:
             assert result.id == 1
             assert result.name == "Birthday"
             assert result.days_until == 30
-            assert result.total_items == 10
-            assert result.purchased_items == 3
+            assert result.total_items == 4
+            assert result.purchased_items == 2
 
     @pytest.mark.asyncio
     async def test_get_primary_occasion_not_found(
