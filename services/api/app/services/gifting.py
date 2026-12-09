@@ -501,7 +501,9 @@ class GiftingService:
                     data.undo_token, match_undo_token(item, identifier, user_id)
                 )
             ):
-                if await self.repo.remove_considering_placement(placement_id, gift.id):
+                if await self.repo.remove_considering_placement(
+                    placement_id, gift.id, envelope_id=item.envelope_id
+                ):
                     return
                 raise AppException("CONFLICT", "This gift has moved on from the ideas stage", 409)
         raise NotFoundError(message="Matched idea not found")

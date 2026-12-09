@@ -1,6 +1,6 @@
 """Owner review of legacy reveal candidates (invented household data only)."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 import pytest_asyncio
@@ -11,8 +11,15 @@ from app.core.config import settings
 from app.models.activity import ActivityLog
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
-from app.models.gift_reveal import GiftPurchaseAccount, GiftReveal, GiftRevealKeep, LegacyRevealReview
+from app.models.gift_reveal import (
+    GiftPurchaseAccount,
+    GiftRecipientHold,
+    GiftReveal,
+    GiftRevealKeep,
+    LegacyRevealReview,
+)
 from app.models.list_item import ListItem
+from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person
 from app.models.person_binding import PersonBinding
 from app.models.user import User
@@ -527,3 +534,141 @@ async def test_non_owner_wishlist_edit_keeps_legacy_gift_concealed(
     assert (await get_json(client, "/gifts", auth_headers))["items"] == []
     assert await count(async_session, GiftRevealKeep) == 1
     assert await count(async_session, GiftReveal) == 0
+
+
+async def matched_idea(client, async_session, auth_service, test_person, test_occasion, *, legacy=True):
+    """A non-owner turns a received gift into an unmatched idea, then quick-matches it to a
+    second person's event envelope in roll call. Returns the actors, paths and match receipt."""
+    _, _, editor_headers = await bound_account(async_session, auth_service, "editor")
+    _, second, second_headers = await bound_account(async_session, auth_service, "second")
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 24))
+    async_session.add(event)
+    await async_session.flush()
+    async_session.add(RecipientEnvelope(occurrence_id=event.id, person_id=second.id, count_allowance=1))
+    gift = await legacy_gift(async_session, "Invented lantern", test_person.id)
+    gift.legacy_reveal_candidate = legacy
+    await async_session.commit()
+    gift_path = f"{BASE}/gifts/{gift.id}"
+    roll_call = f"{BASE}/gifting/occurrences/{event.id}/roll-call"
+
+    edited = await client.patch(gift_path, headers=editor_headers, json={"status": "idea", "person_ids": []})
+    assert edited.status_code == 200, edited.text
+    ideas = (await get_json(client, f"/gifting/occurrences/{event.id}/roll-call", editor_headers))["ideas"]
+    assert gift.id in [idea["id"] for idea in ideas]
+    assert (await client.get(gift_path, headers=second_headers)).status_code == 200
+    return {
+        "gift": gift, "second": second, "second_headers": second_headers,
+        "editor_headers": editor_headers, "gift_path": gift_path, "roll_call": roll_call,
+    }
+
+
+async def match(client, scene, headers):
+    matched = await client.post(f"{scene['roll_call']}/matches", headers=headers,
+                                json={"gift_id": scene["gift"].id, "person_id": scene["second"].id})
+    assert matched.status_code == 201, matched.text
+    return matched.json()
+
+
+async def undo(client, scene, receipt, headers):
+    return await client.post(f"{scene['roll_call']}/matches/{receipt['placement_id']}/undo",
+                             headers=headers, json={"undo_token": receipt["undo_token"]})
+
+
+async def held(async_session, gift_id, person_id):
+    return await count(async_session, GiftRecipientHold, GiftRecipientHold.gift_id == gift_id,
+                       GiftRecipientHold.person_id == person_id)
+
+
+async def kept(async_session, gift_id, person_id):
+    return await count(async_session, GiftRevealKeep, GiftRevealKeep.gift_id == gift_id,
+                       GiftRevealKeep.person_id == person_id)
+
+
+def candidate_pairs(rows):
+    return {(row["gift_id"], row["person_id"]) for row in rows}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep", [False, True], ids=["undecided", "kept"])
+async def test_non_owner_match_undo_keeps_legacy_gift_concealed(
+    client, async_session, auth_service, test_person, test_occasion, household, keep,
+):
+    _, _, owner_headers = household
+    scene = await matched_idea(client, async_session, auth_service, test_person, test_occasion)
+    gift, second, second_headers = scene["gift"], scene["second"], scene["second_headers"]
+    receipt = await match(client, scene, scene["editor_headers"])
+    assert (await client.get(scene["gift_path"], headers=second_headers)).status_code == 404
+    pair = (gift.id, second.id)
+    assert pair in candidate_pairs(await get_json(client, LIST, owner_headers))
+    review_path = decide_path(gift.id, second.id)
+    if keep:
+        assert (await client.post(review_path, headers=owner_headers,
+                                  json={"decision": "keep_hidden"})).status_code == 204
+
+    undone = await undo(client, scene, receipt, scene["editor_headers"])
+    assert undone.status_code == 200, undone.text
+    assert undone.json() == {"placement_id": receipt["placement_id"]}
+    assert await count(async_session, OccurrenceGift, OccurrenceGift.gift_id == gift.id) == 0
+
+    # The removed envelope person stays a protected recipient of the legacy gift.
+    assert (await client.get(scene["gift_path"], headers=second_headers)).status_code == 404
+    assert gift.id not in [row["id"] for row in (await get_json(client, "/gifts", second_headers))["items"]]
+    assert await kept(async_session, *pair) == int(keep)
+    assert await held(async_session, *pair) == 1
+    assert await count(async_session, GiftReveal) == 0
+    assert (pair in candidate_pairs(await get_json(client, LIST, owner_headers))) is (not keep)
+
+    # The owner can still reveal the pair after the undo.
+    revealed = await client.post(review_path, headers=owner_headers, json={"decision": "reveal"})
+    assert revealed.status_code == 204, revealed.text
+    assert await kept(async_session, *pair) == 0
+    assert await count(async_session, GiftReveal, GiftReveal.gift_id == gift.id,
+                       GiftReveal.person_id == second.id) == 1
+    assert pair not in candidate_pairs(await get_json(client, LIST, owner_headers))
+    assert (await client.get(scene["gift_path"], headers=second_headers)).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["ordinary", "revealed", "owner"])
+async def test_match_undo_writes_no_hold_outside_unrevealed_legacy_non_owner(
+    client, async_session, auth_service, test_person, test_occasion, household, case,
+):
+    _, _, owner_headers = household
+    scene = await matched_idea(
+        client, async_session, auth_service, test_person, test_occasion, legacy=case != "ordinary",
+    )
+    gift, second = scene["gift"], scene["second"]
+    actor = owner_headers if case == "owner" else scene["editor_headers"]
+    receipt = await match(client, scene, actor)
+    if case == "revealed":
+        assert (await client.post(decide_path(gift.id, second.id), headers=owner_headers,
+                                  json={"decision": "reveal"})).status_code == 204
+    undone = await undo(client, scene, receipt, actor)
+    assert undone.status_code == 200, undone.text
+    assert undone.json() == {"placement_id": receipt["placement_id"]}
+    assert await held(async_session, gift.id, second.id) == 0
+    assert await count(async_session, OccurrenceGift, OccurrenceGift.gift_id == gift.id) == 0
+    assert (await client.get(scene["gift_path"], headers=scene["second_headers"])).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_match_undo_after_holiday_move_leaves_the_moved_placement(
+    client, async_session, auth_service, test_person, test_occasion, household,
+):
+    scene = await matched_idea(client, async_session, auth_service, test_person, test_occasion)
+    receipt = await match(client, scene, scene["editor_headers"])
+    later = Occurrence(occasion_id=test_occasion.id, date=date(2027, 12, 24))
+    async_session.add(later)
+    await async_session.commit()
+    moved = await client.patch(scene["gift_path"], headers=scene["editor_headers"],
+                               json={"occurrence_id": later.id})
+    assert moved.status_code == 200, moved.text
+    undone = await undo(client, scene, receipt, scene["editor_headers"])
+    assert undone.status_code == 404, undone.text
+    events = (await async_session.scalars(
+        select(RecipientEnvelope.occurrence_id)
+        .join(OccurrenceGift, OccurrenceGift.envelope_id == RecipientEnvelope.id)
+        .where(OccurrenceGift.gift_id == scene["gift"].id)
+    )).all()
+    assert events == [later.id]
+    assert await held(async_session, scene["gift"].id, scene["second"].id) == 0

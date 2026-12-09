@@ -4,17 +4,13 @@ from collections import defaultdict
 from collections.abc import Collection
 
 from sqlalchemy import asc, delete, desc, distinct, exists, func, or_, select, union
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.config import settings
 from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.models.gift import Gift, GiftStatus
 from app.models.gift_person import GiftPerson, GiftPersonRole
-from app.models.gift_reveal import GiftRecipientHold, GiftReveal
 from app.models.list import List
 from app.models.list_item import ListItem
 from app.models.occasion import Occasion
@@ -24,7 +20,11 @@ from app.models.tag import gift_tags
 from app.repositories.base import BaseRepository
 from app.repositories.creator_wish import projected_field
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
-from app.repositories.gift_visibility import masked_wish_predicate, record_purchase_account
+from app.repositories.gift_visibility import (
+    hold_removed_recipients,
+    masked_wish_predicate,
+    record_purchase_account,
+)
 from app.repositories.placement_status import (
     PHASE_BY_STATUS,
     STANDALONE_STATUS,
@@ -780,27 +780,12 @@ class GiftRepository(BaseRepository[Gift]):
     ) -> bool:
         """Remove links under the caller's gift lock (or in the gift's creation transaction)."""
         match = (GiftPerson.gift_id == gift_id, *conditions)
-        owner_id = settings.HOUSEHOLD_OWNER_USER_ID
-        if owner_id is None or self.session.info.get("gift_viewer_id") != owner_id:
-            # An unrevealed legacy recipient stays protected after their direct link is removed.
-            # A private hold participates in the shared visibility and owner review predicates.
-            links = GiftPerson.__table__
-            gifts = Gift.__table__
-            reveals = GiftReveal.__table__
-            pairs = select(links.c.gift_id, links.c.person_id).join(gifts).where(
-                *match,
-                gifts.c.legacy_reveal_candidate.is_(True),
-                links.c.role == GiftPersonRole.RECIPIENT,
-                links.c.person_id.not_in(retained),
-                ~exists().where(
-                    reveals.c.gift_id == links.c.gift_id, reveals.c.person_id == links.c.person_id,
-                ),
-            )
-            insert = sqlite_insert if self.session.get_bind().dialect.name == "sqlite" else pg_insert
-            await self.session.execute(
-                insert(GiftRecipientHold.__table__).from_select(["gift_id", "person_id"], pairs)
-                .on_conflict_do_nothing()
-            )
+        links = GiftPerson.__table__
+        await hold_removed_recipients(self.session, select(links.c.gift_id, links.c.person_id).where(
+            *match,
+            links.c.role == GiftPersonRole.RECIPIENT,
+            links.c.person_id.not_in(retained),
+        ))
         result = await self.session.execute(delete(GiftPerson).where(*match))
         return result.rowcount > 0
 
