@@ -277,6 +277,12 @@ class GiftResponse(TimestampSchema):
 class LegacyRevealCandidate(BaseModel):
     gift_id: int
     person_id: int
+    gift_name: str
+    person_name: str
+
+
+class LegacyRevealDecision(BaseModel):
+    decision: Literal["reveal", "keep_hidden"]
 
 
 class GiftSummary(BaseModel):

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { LegacyRevealReview } from '@/components/people/LegacyRevealReview';
 import { Button } from '@/components/ui/button';
 import { useChangePersonBinding, usePersonBindings } from '@/hooks/usePersonBindings';
 import { apiClient } from '@/lib/api/client';
@@ -56,6 +57,7 @@ export default function PersonIdentityPage() {
           ? 'Ask the household owner to link your account to your person.'
           : 'Gift visibility follows your linked person.'}</p>
       )}
+      {claimData?.can_manage && <LegacyRevealReview />}
       {claimData?.can_manage && people.data && (
         <ul className="divide-y">
           {people.data.map(person => {
