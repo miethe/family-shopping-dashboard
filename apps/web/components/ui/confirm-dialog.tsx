@@ -22,6 +22,8 @@ export interface ConfirmDialogProps {
   onConfirm: () => void | Promise<void>;
   onCancel?: () => void;
   isLoading?: boolean;
+  /** Where focus goes when the dialog closes; defaults to Radix's own return. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 export function ConfirmDialog({
@@ -35,6 +37,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   isLoading = false,
+  onCloseAutoFocus,
 }: ConfirmDialogProps) {
   const [isProcessing, setIsProcessing] = React.useState(false);
 
@@ -61,7 +64,7 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="bg-bg-base border-warm-200">
+      <DialogContent className="bg-bg-base border-warm-200" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="text-warm-900">{title}</DialogTitle>
           <DialogDescription className="text-warm-700">

@@ -163,12 +163,7 @@ export function useAttachPeopleToGift(giftId: number) {
 
   return useMutation({
     mutationFn: (personIds: number[]) => giftApi.attachPeople(giftId, personIds),
-    onSuccess: (updatedGift) => {
-      // Update the gift in cache
-      queryClient.setQueryData(['gifts', giftId], updatedGift);
-      // Invalidate all gift queries to reflect changes in lists
-      queryClient.invalidateQueries({ queryKey: ['gifts'], exact: false });
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['gifts'] }),
   });
 }
 
@@ -182,12 +177,7 @@ export function useDetachPersonFromGift(giftId: number) {
 
   return useMutation({
     mutationFn: (personId: number) => giftApi.detachPerson(giftId, personId),
-    onSuccess: (updatedGift) => {
-      // Update the gift in cache
-      queryClient.setQueryData(['gifts', giftId], updatedGift);
-      // Invalidate all gift queries to reflect changes in lists
-      queryClient.invalidateQueries({ queryKey: ['gifts'], exact: false });
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['gifts'] }),
   });
 }
 
