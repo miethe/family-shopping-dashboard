@@ -89,6 +89,32 @@ async def revise_wish(session: AsyncSession, gift: Gift, changes: dict) -> None:
         await save_wish_fields(session, gift, fields)
 
 
+async def viewer_person_id(session: AsyncSession) -> int | None:
+    user_id = session.info.get("gift_viewer_id")
+    if user_id is None:
+        return None
+    person_id = session.info.get("gift_viewer_person_id")
+    if person_id is not None:
+        return person_id
+    return await session.scalar(account_person_ids(user_id))
+
+
+async def promote_stale_wish(session: AsyncSession, gift: Gift) -> bool:
+    """A wish captured while the creator was unbound names its first recipient as the
+    creator. Once the account is bound to someone else, the creator is a giver for that
+    recipient, so their writes belong on the shared gift, not on a private projection."""
+    own = await viewer_person_id(session)
+    if own is None or own in (gift.creator_wish or {}).get("person_ids", []):
+        return False
+    await session.execute(
+        update(Gift).where(Gift.id == gift.id)
+        .values(creator_wish=None, updated_at=Gift.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    set_committed_value(gift, "creator_wish", None)
+    return True
+
+
 def validate_wish_changes(gift: Gift, changes: dict) -> None:
     if (
         any(changes.get(field) is not None for field in (

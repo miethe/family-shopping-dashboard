@@ -12,6 +12,7 @@ from app.models.list import List, ListVisibility
 from app.models.list_item import ListItem, ListItemStatus
 from app.models.user import User
 from app.repositories.base import BaseRepository
+from app.repositories.creator_wish import promote_stale_wish
 from app.repositories.gift_visibility import (
     gift_is_visible,
     masked_wish_predicate,
@@ -311,6 +312,13 @@ class ListItemRepository(BaseRepository[ListItem]):
             ).with_for_update(of=ListItem)
             .execution_options(gift_write_receipt=True, populate_existing=True)
         )
+
+    async def promote_stale_wish_gift(self, gift_id: int) -> bool:
+        gift = await self.session.scalar(
+            select(Gift).where(Gift.id == gift_id).with_for_update()
+            .execution_options(gift_write_receipt=True, populate_existing=True)
+        )
+        return gift is not None and await promote_stale_wish(self.session, gift)
 
     async def update_status(
         self, list_item_id: int, status: ListItemStatus
