@@ -75,7 +75,11 @@ def run_migrations_offline() -> None:
 
 def do_run_migrations(connection: Connection) -> None:
     """Run migrations with the provided connection."""
-    context.configure(connection=connection, target_metadata=target_metadata)
+    # One transaction per revision: a revision that commits part of its work (for example
+    # around CREATE INDEX CONCURRENTLY) cannot leave earlier revisions unstamped.
+    context.configure(
+        connection=connection, target_metadata=target_metadata, transaction_per_migration=True
+    )
 
     with context.begin_transaction():
         context.run_migrations()

@@ -118,7 +118,7 @@ struct EventFeatureTests {
     {"id":31,"occasion_id":12,"name":"Christmas","date":"2026-12-25","closed":false,"budget_total":"500.00",
      "allocated":"65.00","remaining_money":"480.75","spent":"19.25","planned":"19.25","purchased_count":1,
      "unknown_prices":2,"phases":{"considering":2,"bought":1,"in_hand":0,"given":0},
-     "envelopes":[{"id":14,"person_id":8,"person_name":"Juno Hartwell","money_allowance":"65.00",
+     "envelopes":[{"id":"env-public-a","person_id":8,"person_name":"Juno Hartwell","money_allowance":"65.00",
      "count_allowance":3,"gifts":[{"id":16,"placement_id":19,"name":"Drawing pencil set","price":"19.25",
      "phase":"bought","quantity":1}]}]}
     """

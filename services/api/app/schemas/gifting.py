@@ -71,7 +71,8 @@ class Totals(BaseSchema):
 
 
 class EnvelopeView(Allowance, Totals):
-    id: int
+    # Opaque public id (RecipientEnvelope.public_id), never the integer primary key.
+    id: str
     person_id: int
     person_name: str
     is_own: bool = False

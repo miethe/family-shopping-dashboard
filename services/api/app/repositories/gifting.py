@@ -23,6 +23,7 @@ from app.models.occurrence import (
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
 from app.repositories.creator_wish import projected_field, remember_wish, remember_wish_item
+from app.repositories.envelope_handles import insert_envelope
 from app.repositories.gift_catalog import replace_gift_stores, require_brand, require_stores
 from app.repositories.gift_visibility import (
     hold_removed_recipients,
@@ -77,13 +78,33 @@ class GiftingRepository:
             PersonBinding.verified.is_(True),
         )
 
+    def visible_envelope(self, user_id: int):
+        """Envelopes a viewer may see: planned or budgeted, or holding a placement they see.
+
+        Envelope creation can come from a gift this viewer cannot see; such an incidental
+        envelope is excluded in SQL so it is never fetched or serialized for the viewer.
+        """
+        # Uncorrelated: the viewer's visible placements are computed once per statement, not
+        # re-evaluated per envelope row.
+        visible_placement_envelopes = (
+            self.placement_query(user_id)
+            .with_only_columns(OccurrenceGift.envelope_id)
+            .order_by(None)
+        )
+        return or_(
+            RecipientEnvelope.planned,
+            RecipientEnvelope.money_allowance.is_not(None),
+            RecipientEnvelope.count_allowance.is_not(None),
+            RecipientEnvelope.id.in_(visible_placement_envelopes),
+        )
+
     async def envelopes(self, user_id: int):
         return (
             await self.session.execute(
                 select(
                     RecipientEnvelope, Person, self.own_person(user_id),
                 ).join(Person, Person.id == RecipientEnvelope.person_id)
-                # Envelope creation can come from a gift this viewer cannot see.
+                .where(self.visible_envelope(user_id))
                 .order_by(Person.id)
             )
         ).all()
@@ -223,12 +244,11 @@ class GiftingRepository:
                 )
             ).all()
             for link in links:
-                self.session.add(
-                    RecipientEnvelope(
-                        occurrence_id=row.id,
-                        person_id=link.person_id,
-                        money_allowance=link.recipient_budget_total,
-                    )
+                await insert_envelope(
+                    self.session,
+                    occurrence_id=row.id,
+                    person_id=link.person_id,
+                    money_allowance=link.recipient_budget_total,
                 )
             return await self.save(row)
         except IntegrityError:
@@ -255,8 +275,16 @@ class GiftingRepository:
             )
         )
         if row is None:
-            row = RecipientEnvelope(occurrence_id=occurrence_id, person_id=person_id)
-            self.session.add(row)
+            try:
+                row = await insert_envelope(
+                    self.session, occurrence_id=occurrence_id, person_id=person_id
+                )
+            except IntegrityError:
+                # Same answer the later commit gave before envelopes were flushed here.
+                await self.session.rollback()
+                raise AppException(
+                    "CONFLICT", "This record already exists or conflicts with its references", 409
+                ) from None
         return row
 
     async def start_planning(self, occurrence_id, person_id):
@@ -280,13 +308,22 @@ class GiftingRepository:
             row.count_allowance = data.count_allowance
         return await self.save(row)
 
-    async def place(self, envelope_id, data, user_id):
-        envelope = await self.require(RecipientEnvelope, envelope_id)
-        independently_visible = (
-            envelope.planned or envelope.money_allowance is not None
-            or envelope.count_allowance is not None
+    async def place(self, public_id: str, data, user_id):
+        # The handle is matched only against the viewer-visible envelope set, built first and
+        # materialized, so the handle never selects a row that is then filtered: a hidden
+        # handle and an unknown one run the same statement, plan and work, and miss alike.
+        viewer_envelopes = (
+            select(
+                RecipientEnvelope.id.label("id"), RecipientEnvelope.public_id.label("public_id")
+            )
+            .where(self.visible_envelope(user_id))
+            .cte("viewer_envelopes")
+            .prefix_with("MATERIALIZED")
         )
-        if not (independently_visible or await self.placements(user_id, envelope_id=envelope_id)):
+        envelope_id = await self.session.scalar(
+            select(viewer_envelopes.c.id).where(viewer_envelopes.c.public_id == public_id)
+        )
+        if envelope_id is None:
             raise NotFoundError(message="RecipientEnvelope not found")
         gift = await self.lock_gift(data.gift_id)
         return await self.save_placement(envelope_id, data, gift), gift

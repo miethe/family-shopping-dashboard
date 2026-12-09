@@ -68,7 +68,7 @@ const event: Occurrence = {
   envelopes: [
     {
       ...totals,
-      id: 1,
+      id: "env-public-a",
       person_id: 1,
       person_name: "Wren",
       money_allowance: "100",
@@ -279,7 +279,7 @@ describe("Event gifting screens", () => {
 it("blanks the viewer's own receipt budget and gift counts", async () => {
   const own = {
     ...event.envelopes[0],
-    id: 2, person_id: 42, person_name: "Synthetic viewer", is_own: true,
+    id: "env-public-b", person_id: 42, person_name: "Synthetic viewer", is_own: true,
     money_allowance: "0", count_allowance: 0, spent: "0", remaining_money: "0",
     remaining_count: 0, purchased_count: 0, gifts: [],
   };

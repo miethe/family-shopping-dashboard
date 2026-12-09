@@ -20,6 +20,7 @@ from tests.integration.test_gifting_agent_pairing import (
 )
 
 async_engine = test_gifting_actions_postgres.async_engine
+trial_database = test_gifting_actions_postgres.trial_database
 scene = test_gifting_actions_postgres.scene
 
 pytestmark = [

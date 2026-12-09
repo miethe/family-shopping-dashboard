@@ -135,7 +135,8 @@ class GiftingActionService:
         envelope = envelope_row[0] if envelope_row else None
         envelope_state = self.envelope_state(envelope) if envelope else None
         placements = (
-            await self.repo.action_placements(actor_id, envelope_id=envelope.id) if envelope else []
+            await self.repo.plan_placements(actor_id, envelope.id if envelope else None)
+            if person_row else []
         )
         state = [
             binding,
@@ -249,9 +250,7 @@ class GiftingActionService:
         envelope = envelope_row[0] if envelope_row else None
         previous = self.envelope_state(envelope) if envelope else {}
         if isinstance(action, (CreateRecipient, PlanRecipient)):
-            envelope = await self.repo.ensure_envelope(event.id, person.id)
-            envelope.planned = True
-            envelope.count_allowance = action.target
+            await self.repo.write_plan_envelope(event.id, person.id, action.target)
         else:
             if envelope is None or not self.is_planned(envelope):
                 raise conflict("Plan this recipient before setting their budget")
