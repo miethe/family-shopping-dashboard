@@ -13,6 +13,11 @@ struct HomeView: View {
                         Text("Up next: \(holiday.name) · \(holiday.daysUntil) days")
                             .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
                     } else { Text("Good things start with a little thought.").font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted) }
+                    if let who = model.signedInName {
+                        // A shared phone must make it obvious whose surprises are hidden.
+                        Text("Signed in as \(who)").font(ConfettiFont.caption).foregroundStyle(ConfettiColor.muted)
+                            .accessibilityIdentifier("home-signed-in-as")
+                    }
                 }
                 if let error = model.error {
                     ErrorNotice(message: error)

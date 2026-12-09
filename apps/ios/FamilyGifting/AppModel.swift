@@ -19,6 +19,8 @@ final class AppModel {
     var error: String?
     var credential: SessionCredential?
     var currentUser: User?
+    /// Who this device is signed in as, for shared phones.
+    var signedInName: String? { currentUser?.email }
     var pendingIdeas: [PendingIdea] = []
     var showIdeas = false
     var sharedGiftLink: SharedGiftLink?
