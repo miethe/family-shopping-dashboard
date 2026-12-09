@@ -5,6 +5,7 @@ test role allowed to create and drop its own temporary databases.
 """
 
 import asyncio
+import importlib.util
 import os
 import subprocess
 import sys
@@ -18,11 +19,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.models.gift_person import GiftPerson
+from app.models import occurrence as occurrence_model
 from app.models.occurrence import RecipientEnvelope
 from app.models.person_binding import PersonBinding
 from app.repositories.gift import GiftRepository
 from app.repositories.gifting_action import GiftingActionRepository
 from tests.integration import test_gifting_actions
+from tests.integration.handle_checks import HANDLE, assert_uniform_handles
 from tests.integration.test_gifting_actions import (
     GIFTING,
     confirm,
@@ -37,6 +40,8 @@ from tests.integration.test_gifting_actions import (
 scene = test_gifting_actions.scene
 
 TRIAL_URL = os.environ.get("TEST_GIFTING_ACTION_POSTGRES_URL")
+CF13 = "cf14_legacy_reveal_keeps"  # parent of the envelope migration
+CF14 = "cf14_envelope_public_ids"
 pytestmark = [
     pytest.mark.asyncio,
     pytest.mark.skipif(not TRIAL_URL, reason="Requires an empty disposable PostgreSQL database"),
@@ -44,7 +49,7 @@ pytestmark = [
 
 
 @pytest_asyncio.fixture
-async def async_engine():
+async def trial_database():
     assert TRIAL_URL and TRIAL_URL.startswith("postgresql+psycopg://")
     parent_url = make_url(TRIAL_URL)
     assert parent_url.database and "dbname" not in parent_url.query, (
@@ -75,16 +80,7 @@ async def async_engine():
             created = True
         async with trial.connect() as conn:
             assert await conn.scalar(text("SELECT current_database()")) == database
-        migration = subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
-            cwd=Path(__file__).parents[2],
-            env={**os.environ, "DATABASE_URL": trial_url},
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        assert migration.returncode == 0, migration.stderr
-        yield trial
+        yield trial, trial_url
     finally:
         try:
             await trial.dispose()
@@ -93,6 +89,94 @@ async def async_engine():
                     await conn.execute(text(f'DROP DATABASE "{database}"'))
         finally:
             await parent.dispose()
+
+
+def upgrade(database_url, revision, *, timeout=120):
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", revision],
+        cwd=Path(__file__).parents[2],
+        env={**os.environ, "DATABASE_URL": database_url},
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+@pytest_asyncio.fixture
+async def async_engine(trial_database):
+    engine, database_url = trial_database
+    result = upgrade(database_url, "head")
+    assert result.returncode == 0, result.stderr
+    yield engine
+
+
+async def test_envelope_migration_times_out_and_can_be_retried(trial_database):
+    engine, database_url = trial_database
+    result = upgrade(database_url, CF13)
+    assert result.returncode == 0, result.stderr
+
+    async with engine.begin() as holder:
+        await holder.execute(text("LOCK TABLE recipient_envelopes IN ACCESS SHARE MODE"))
+        result = upgrade(database_url, CF14, timeout=10)
+        assert result.returncode != 0
+        assert "lock timeout" in result.stderr
+        assert await holder.scalar(text("SELECT version_num FROM alembic_version")) == CF13
+        assert not await holder.scalar(text("""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_attribute
+                WHERE attrelid = 'recipient_envelopes'::regclass AND attname = 'public_id'
+            )
+        """))
+
+    result = upgrade(database_url, CF14)
+    assert result.returncode == 0, result.stderr
+    async with engine.connect() as conn:
+        assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == CF14
+
+
+async def test_envelope_migration_backfills_existing_rows_and_sets_default(trial_database):
+    engine, database_url = trial_database
+    result = upgrade(database_url, CF13)
+    assert result.returncode == 0, result.stderr
+    async with engine.begin() as conn:
+        occasion_id = await conn.scalar(text("""
+            INSERT INTO occasions (name, type, date)
+            VALUES ('Synthetic occasion', 'holiday', '2026-12-24') RETURNING id
+        """))
+        occurrence_id = await conn.scalar(
+            text("""
+                INSERT INTO occurrences (occasion_id, date)
+                VALUES (:id, '2026-12-24') RETURNING id
+            """),
+            {"id": occasion_id},
+        )
+        people = (await conn.scalars(text("""
+            INSERT INTO persons (display_name)
+            SELECT 'Synthetic legacy recipient ' || n FROM generate_series(1, 4) AS n
+            RETURNING id
+        """))).all()
+        seeded = (await conn.execute(text("""
+            INSERT INTO recipient_envelopes (occurrence_id, person_id, planned, count_allowance)
+            SELECT :occurrence, id, true, id FROM persons WHERE id != :new_recipient
+            RETURNING id, occurrence_id, person_id, planned, count_allowance
+        """), {"occurrence": occurrence_id, "new_recipient": people[-1]})).all()
+        assert len(seeded) == 3
+
+    result = upgrade(database_url, CF14)
+    assert result.returncode == 0, result.stderr
+    async with engine.begin() as conn:
+        rows = (await conn.execute(text("""
+            SELECT id, occurrence_id, person_id, planned, count_allowance, public_id
+            FROM recipient_envelopes
+        """))).all()
+        assert {row[:-1] for row in rows} == set(seeded)
+        new_handle = await conn.scalar(text("""
+            INSERT INTO recipient_envelopes (occurrence_id, person_id)
+            VALUES (:occurrence, :person) RETURNING public_id
+        """), {"occurrence": occurrence_id, "person": people[-1]})
+    handles = [row.public_id for row in rows] + [new_handle]
+    assert all(handle and HANDLE.fullmatch(handle) and handle[-1] in "AQgw" for handle in handles)
+    assert len(set(handles)) == 4
 
 
 async def wait_for_blocked_session(holder, waiting_backend):
@@ -252,3 +336,28 @@ async def test_binding_downgrade_commits_before_waiting_confirm(
     response = confirmation_request.result()
     assert response.status_code == 404, response.text
     assert await table_counts(async_session) == (0, 0, 0, 0)
+
+
+def migration_module():
+    path = Path(__file__).parents[2] / "alembic" / "versions" / "cf14_envelope_public_ids.py"
+    spec = importlib.util.spec_from_file_location("cf14_envelope_public_ids", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_database_default_backfill_and_orm_handles_share_one_distribution(async_engine):
+    async with async_engine.connect() as conn:
+        installed_default = await conn.scalar(text("""
+            SELECT pg_get_expr(d.adbin, d.adrelid)
+            FROM pg_attrdef d
+            JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+            WHERE d.adrelid = 'recipient_envelopes'::regclass AND a.attname = 'public_id'
+        """))
+        assert installed_default and "gen_random_uuid" in installed_default
+        sample = "SELECT {} FROM generate_series(1, 3000)"
+        database_default = (await conn.scalars(text(sample.format(installed_default)))).all()
+        backfill = (await conn.scalars(text(sample.format(migration_module().PG_PUBLIC_ID)))).all()
+    orm = [occurrence_model.envelope_public_id_factory(None) for _ in range(3000)]
+    for source, handles in (("database default", database_default), ("backfill", backfill), ("orm", orm)):
+        assert_uniform_handles(handles, source)

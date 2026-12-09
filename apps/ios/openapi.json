@@ -1,6 +1,383 @@
 {
   "components": {
     "schemas": {
+      "ActionConfirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "discriminator": {
+              "mapping": {
+                "create_recipient": "#/components/schemas/CreateRecipient",
+                "mark_bought": "#/components/schemas/MarkBought-Input",
+                "plan_recipient": "#/components/schemas/PlanRecipient",
+                "record_purchase": "#/components/schemas/GiftAction-Input",
+                "save_idea": "#/components/schemas/GiftAction-Input",
+                "set_budget": "#/components/schemas/SetBudget-Input"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GiftAction-Input"
+              },
+              {
+                "$ref": "#/components/schemas/PlanRecipient"
+              },
+              {
+                "$ref": "#/components/schemas/CreateRecipient"
+              },
+              {
+                "$ref": "#/components/schemas/SetBudget-Input"
+              },
+              {
+                "$ref": "#/components/schemas/MarkBought-Input"
+              }
+            ],
+            "title": "Action"
+          },
+          "preview_token": {
+            "pattern": "^[0-9]{1,12}\\.[0-9a-f]{64}$",
+            "title": "Preview Token",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "action",
+          "preview_token"
+        ],
+        "title": "ActionConfirmation",
+        "type": "object"
+      },
+      "ActionCoverage": {
+        "properties": {
+          "bought_after": {
+            "title": "Bought After",
+            "type": "integer"
+          },
+          "bought_before": {
+            "title": "Bought Before",
+            "type": "integer"
+          },
+          "ideas_after": {
+            "title": "Ideas After",
+            "type": "integer"
+          },
+          "ideas_before": {
+            "title": "Ideas Before",
+            "type": "integer"
+          },
+          "remaining_after": {
+            "title": "Remaining After",
+            "type": "integer"
+          },
+          "remaining_before": {
+            "title": "Remaining Before",
+            "type": "integer"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "target_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Before"
+          }
+        },
+        "required": [
+          "target",
+          "bought_before",
+          "bought_after",
+          "ideas_before",
+          "ideas_after",
+          "remaining_before",
+          "remaining_after"
+        ],
+        "title": "ActionCoverage",
+        "type": "object"
+      },
+      "ActionPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "discriminator": {
+              "mapping": {
+                "create_recipient": "#/components/schemas/CreateRecipient",
+                "mark_bought": "#/components/schemas/MarkBought-Output",
+                "plan_recipient": "#/components/schemas/PlanRecipient",
+                "record_purchase": "#/components/schemas/GiftAction-Output",
+                "save_idea": "#/components/schemas/GiftAction-Output",
+                "set_budget": "#/components/schemas/SetBudget-Output"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GiftAction-Output"
+              },
+              {
+                "$ref": "#/components/schemas/PlanRecipient"
+              },
+              {
+                "$ref": "#/components/schemas/CreateRecipient"
+              },
+              {
+                "$ref": "#/components/schemas/SetBudget-Output"
+              },
+              {
+                "$ref": "#/components/schemas/MarkBought-Output"
+              }
+            ],
+            "title": "Action"
+          },
+          "budget_before": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Before"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/ActionCoverage"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "gift_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Name"
+          },
+          "gift_quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Quantity"
+          },
+          "occurrence_date": {
+            "format": "date",
+            "title": "Occurrence Date",
+            "type": "string"
+          },
+          "occurrence_name": {
+            "title": "Occurrence Name",
+            "type": "string"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bought",
+                  "considering"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          },
+          "recipient_name": {
+            "title": "Recipient Name",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "unit_price_before": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price Before"
+          }
+        },
+        "required": [
+          "request_id",
+          "action",
+          "preview_token",
+          "expires_at",
+          "occurrence_name",
+          "occurrence_date",
+          "recipient_name",
+          "phase",
+          "coverage"
+        ],
+        "title": "ActionPreview",
+        "type": "object"
+      },
+      "ActionReceipt": {
+        "properties": {
+          "gift_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Id"
+          },
+          "occurrence_id": {
+            "title": "Occurrence Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "placement_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement Id"
+          },
+          "receipt_id": {
+            "format": "uuid",
+            "title": "Receipt Id",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "applied",
+              "undone"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "record_purchase",
+              "save_idea",
+              "plan_recipient",
+              "create_recipient",
+              "set_budget",
+              "mark_bought"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "receipt_id",
+          "request_id",
+          "type",
+          "occurrence_id",
+          "person_id",
+          "gift_id",
+          "placement_id",
+          "status"
+        ],
+        "title": "ActionReceipt",
+        "type": "object"
+      },
+      "ActionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "discriminator": {
+              "mapping": {
+                "create_recipient": "#/components/schemas/CreateRecipient",
+                "mark_bought": "#/components/schemas/MarkBought-Input",
+                "plan_recipient": "#/components/schemas/PlanRecipient",
+                "record_purchase": "#/components/schemas/GiftAction-Input",
+                "save_idea": "#/components/schemas/GiftAction-Input",
+                "set_budget": "#/components/schemas/SetBudget-Input"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GiftAction-Input"
+              },
+              {
+                "$ref": "#/components/schemas/PlanRecipient"
+              },
+              {
+                "$ref": "#/components/schemas/CreateRecipient"
+              },
+              {
+                "$ref": "#/components/schemas/SetBudget-Input"
+              },
+              {
+                "$ref": "#/components/schemas/MarkBought-Input"
+              }
+            ],
+            "title": "Action"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "action"
+        ],
+        "title": "ActionRequest",
+        "type": "object"
+      },
       "ActiveTheme": {
         "properties": {
           "theme_key": {
@@ -776,6 +1153,50 @@
         "title": "CatalogEntry",
         "type": "object"
       },
+      "ChatReply": {
+        "properties": {
+          "followup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Followup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gift_continuation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Continuation"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reply"
+        ],
+        "title": "ChatReply",
+        "type": "object"
+      },
       "ClosetGift": {
         "properties": {
           "brand": {
@@ -1115,6 +1536,43 @@
         "title": "CommentVisibility",
         "type": "string"
       },
+      "CreateRecipient": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "occurrence_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Occurrence Id",
+            "type": "integer"
+          },
+          "target": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Target",
+            "type": "integer"
+          },
+          "type": {
+            "const": "create_recipient",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurrence_id",
+          "type",
+          "name",
+          "target"
+        ],
+        "title": "CreateRecipient",
+        "type": "object"
+      },
       "DashboardOccasionSummary": {
         "properties": {
           "date": {
@@ -1269,7 +1727,7 @@
           },
           "id": {
             "title": "Id",
-            "type": "integer"
+            "type": "string"
           },
           "is_own": {
             "default": false,
@@ -1741,6 +2199,37 @@
         "title": "FieldOptionUpdate",
         "type": "object"
       },
+      "Followup": {
+        "properties": {
+          "continuation": {
+            "title": "Continuation",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "occurrence",
+              "recipient",
+              "target",
+              "create_recipient"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/Option"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "continuation"
+        ],
+        "title": "Followup",
+        "type": "object"
+      },
       "FoodAndDrink": {
         "additionalProperties": false,
         "properties": {
@@ -1872,6 +2361,240 @@
           }
         },
         "title": "FoodAndDrink",
+        "type": "object"
+      },
+      "GiftAction-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "const": "USD",
+            "default": "USD",
+            "title": "Currency",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "occurrence_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Occurrence Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "quantity": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "record_purchase",
+              "save_idea"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,11}0*$)\\d{0,8}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "required": [
+          "type",
+          "occurrence_id",
+          "person_id",
+          "name"
+        ],
+        "title": "GiftAction",
+        "type": "object"
+      },
+      "GiftAction-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "const": "USD",
+            "default": "USD",
+            "title": "Currency",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "occurrence_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Occurrence Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "quantity": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "record_purchase",
+              "save_idea"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,11}0*$)\\d{0,8}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "required": [
+          "type",
+          "occurrence_id",
+          "person_id",
+          "name"
+        ],
+        "title": "GiftAction",
+        "type": "object"
+      },
+      "GiftActionCoverage": {
+        "properties": {
+          "bought_after": {
+            "title": "Bought After",
+            "type": "integer"
+          },
+          "bought_before": {
+            "title": "Bought Before",
+            "type": "integer"
+          },
+          "ideas_after": {
+            "title": "Ideas After",
+            "type": "integer"
+          },
+          "ideas_before": {
+            "title": "Ideas Before",
+            "type": "integer"
+          },
+          "remaining_after": {
+            "title": "Remaining After",
+            "type": "integer"
+          },
+          "remaining_before": {
+            "title": "Remaining Before",
+            "type": "integer"
+          },
+          "target": {
+            "title": "Target",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target",
+          "bought_before",
+          "bought_after",
+          "ideas_before",
+          "ideas_after",
+          "remaining_before",
+          "remaining_after"
+        ],
+        "title": "GiftActionCoverage",
+        "type": "object"
+      },
+      "GiftActionPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/GiftAction-Output"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/GiftActionCoverage"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "occurrence_date": {
+            "format": "date",
+            "title": "Occurrence Date",
+            "type": "string"
+          },
+          "occurrence_name": {
+            "title": "Occurrence Name",
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "bought",
+              "considering"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          },
+          "recipient_name": {
+            "title": "Recipient Name",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "action",
+          "preview_token",
+          "expires_at",
+          "occurrence_name",
+          "occurrence_date",
+          "recipient_name",
+          "phase",
+          "coverage"
+        ],
+        "title": "GiftActionPreview",
         "type": "object"
       },
       "GiftCard": {
@@ -4720,6 +5443,106 @@
         "title": "LoginResponse",
         "type": "object"
       },
+      "MarkBought-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "occurrence_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Occurrence Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "placement_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Placement Id",
+            "type": "integer"
+          },
+          "type": {
+            "const": "mark_bought",
+            "title": "Type",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,11}0*$)\\d{0,8}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "required": [
+          "occurrence_id",
+          "type",
+          "person_id",
+          "placement_id"
+        ],
+        "title": "MarkBought",
+        "type": "object"
+      },
+      "MarkBought-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "occurrence_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Occurrence Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "placement_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Placement Id",
+            "type": "integer"
+          },
+          "type": {
+            "const": "mark_bought",
+            "title": "Type",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,11}0*$)\\d{0,8}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "required": [
+          "occurrence_id",
+          "type",
+          "person_id",
+          "placement_id"
+        ],
+        "title": "MarkBought",
+        "type": "object"
+      },
       "MarkPurchasedRequest": {
         "properties": {
           "purchase_date": {
@@ -4790,6 +5613,56 @@
           "undo_token"
         ],
         "title": "MatchReceipt",
+        "type": "object"
+      },
+      "Message": {
+        "additionalProperties": false,
+        "properties": {
+          "continuation": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continuation"
+          },
+          "message": {
+            "maxLength": 1000,
+            "title": "Message",
+            "type": "string"
+          },
+          "occurrence_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurrence Id"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Selection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "Message",
         "type": "object"
       },
       "OccasionCreate": {
@@ -5277,6 +6150,23 @@
         "title": "OccurrenceView",
         "type": "object"
       },
+      "Option": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Selection"
+          }
+        },
+        "required": [
+          "label",
+          "selection"
+        ],
+        "title": "Option",
+        "type": "object"
+      },
       "PaginatedResponse_CatalogEntry_": {
         "properties": {
           "has_more": {
@@ -5499,6 +6389,57 @@
           "has_more"
         ],
         "title": "PaginatedResponse[StoreResponse]",
+        "type": "object"
+      },
+      "PairChallenge": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_at"
+        ],
+        "title": "PairChallenge",
+        "type": "object"
+      },
+      "PairCode": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "format": "password",
+            "title": "Code",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "PairCode",
+        "type": "object"
+      },
+      "PairStart": {
+        "additionalProperties": false,
+        "properties": {
+          "credential_digest": {
+            "format": "password",
+            "title": "Credential Digest",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "credential_digest"
+        ],
+        "title": "PairStart",
         "type": "object"
       },
       "PersonBudget": {
@@ -6412,6 +7353,42 @@
         "title": "PlacementUpdate",
         "type": "object"
       },
+      "PlanRecipient": {
+        "additionalProperties": false,
+        "properties": {
+          "occurrence_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Occurrence Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "target": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Target",
+            "type": "integer"
+          },
+          "type": {
+            "const": "plan_recipient",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurrence_id",
+          "type",
+          "person_id",
+          "target"
+        ],
+        "title": "PlanRecipient",
+        "type": "object"
+      },
       "QuickMatch": {
         "properties": {
           "gift_id": {
@@ -6689,12 +7666,27 @@
             "title": "Bought",
             "type": "integer"
           },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
           "ideas": {
             "title": "Ideas",
             "type": "integer"
           },
           "is_child": {
             "title": "Is Child",
+            "type": "boolean"
+          },
+          "linked": {
+            "title": "Linked",
             "type": "boolean"
           },
           "person_id": {
@@ -6730,6 +7722,7 @@
           "person_name",
           "photo_url",
           "is_child",
+          "linked",
           "bought",
           "ideas",
           "remaining",
@@ -6766,16 +7759,91 @@
             },
             "title": "People",
             "type": "array"
+          },
+          "roster": {
+            "enum": [
+              "planned",
+              "suggested"
+            ],
+            "title": "Roster",
+            "type": "string"
+          },
+          "suggested_people": {
+            "items": {
+              "$ref": "#/components/schemas/RollCallPerson"
+            },
+            "title": "Suggested People",
+            "type": "array"
           }
         },
         "required": [
           "name",
           "date",
           "closed",
+          "roster",
           "people",
+          "suggested_people",
           "ideas"
         ],
         "title": "RollCallView",
+        "type": "object"
+      },
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "create": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Create"
+          },
+          "occurrence_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurrence Id"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 2147483647.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "title": "Selection",
         "type": "object"
       },
       "SessionTokenRequest": {
@@ -6826,6 +7894,84 @@
           "refresh_expires_in"
         ],
         "title": "SessionTokenResponse",
+        "type": "object"
+      },
+      "SetBudget-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,11}0*$)\\d{0,8}\\.\\d{0,2}0*$)",
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "occurrence_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Occurrence Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "type": {
+            "const": "set_budget",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurrence_id",
+          "type",
+          "person_id",
+          "amount"
+        ],
+        "title": "SetBudget",
+        "type": "object"
+      },
+      "SetBudget-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,11}0*$)\\d{0,8}\\.\\d{0,2}0*$)",
+            "title": "Amount",
+            "type": "string"
+          },
+          "occurrence_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Occurrence Id",
+            "type": "integer"
+          },
+          "person_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Person Id",
+            "type": "integer"
+          },
+          "type": {
+            "const": "set_budget",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurrence_id",
+          "type",
+          "person_id",
+          "amount"
+        ],
+        "title": "SetBudget",
         "type": "object"
       },
       "SetBudgetRequest": {
@@ -9516,6 +10662,202 @@
         ]
       }
     },
+    "/api/v1/gifting/actions/confirm": {
+      "post": {
+        "operationId": "confirm_api_v1_gifting_actions_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionReceipt"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm",
+        "tags": [
+          "gifting actions"
+        ]
+      }
+    },
+    "/api/v1/gifting/actions/preview": {
+      "post": {
+        "operationId": "preview_api_v1_gifting_actions_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/GiftActionPreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ActionPreview"
+                    }
+                  ],
+                  "title": "Response Preview Api V1 Gifting Actions Preview Post"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview",
+        "tags": [
+          "gifting actions"
+        ]
+      }
+    },
+    "/api/v1/gifting/actions/receipts/{receipt_id}": {
+      "get": {
+        "operationId": "inspect_receipt_api_v1_gifting_actions_receipts__receipt_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Receipt Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionReceipt"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect Receipt",
+        "tags": [
+          "gifting actions"
+        ]
+      }
+    },
+    "/api/v1/gifting/actions/receipts/{receipt_id}/undo": {
+      "post": {
+        "operationId": "undo_api_v1_gifting_actions_receipts__receipt_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Receipt Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionReceipt"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Undo",
+        "tags": [
+          "gifting actions"
+        ]
+      }
+    },
     "/api/v1/gifting/budgets": {
       "get": {
         "operationId": "budgets_api_v1_gifting_budgets_get",
@@ -9565,6 +10907,205 @@
         ]
       }
     },
+    "/api/v1/gifting/chat/context": {
+      "get": {
+        "operationId": "context_api_v1_gifting_chat_context_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "occurrence_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Occurrence Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Context",
+        "tags": [
+          "gifting chat"
+        ]
+      }
+    },
+    "/api/v1/gifting/chat/message": {
+      "post": {
+        "operationId": "message_api_v1_gifting_chat_message_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Message"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReply"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Message",
+        "tags": [
+          "gifting chat"
+        ]
+      }
+    },
+    "/api/v1/gifting/chat/pair/approve": {
+      "post": {
+        "operationId": "approve_api_v1_gifting_chat_pair_approve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve",
+        "tags": [
+          "gifting agent"
+        ]
+      }
+    },
+    "/api/v1/gifting/chat/pair/revoke": {
+      "post": {
+        "operationId": "revoke_api_v1_gifting_chat_pair_revoke_post",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke",
+        "tags": [
+          "gifting agent"
+        ]
+      }
+    },
+    "/api/v1/gifting/chat/pair/start": {
+      "post": {
+        "operationId": "start_api_v1_gifting_chat_pair_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairChallenge"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Start",
+        "tags": [
+          "gifting agent"
+        ]
+      }
+    },
     "/api/v1/gifting/envelopes/{identifier}/gifts": {
       "post": {
         "operationId": "place_api_v1_gifting_envelopes__identifier__gifts_post",
@@ -9575,7 +11116,7 @@
             "required": true,
             "schema": {
               "title": "Identifier",
-              "type": "integer"
+              "type": "string"
             }
           }
         ],
@@ -10354,6 +11895,53 @@
           }
         ],
         "summary": "Undo Match",
+        "tags": [
+          "gifting"
+        ]
+      }
+    },
+    "/api/v1/gifting/occurrences/{identifier}/roll-call/plan-everyone": {
+      "post": {
+        "operationId": "plan_everyone_api_v1_gifting_occurrences__identifier__roll_call_plan_everyone_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "title": "Identifier",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollCallView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Plan Everyone",
         "tags": [
           "gifting"
         ]

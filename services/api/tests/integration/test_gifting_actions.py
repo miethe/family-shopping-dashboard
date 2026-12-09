@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, event, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -135,6 +135,47 @@ async def counts(client, scene):
         person for person in result.json()["people"] if person["person_id"] == scene["person_id"]
     )
     return row["bought"], row["ideas"], row["remaining"]
+
+
+@pytest.mark.asyncio
+async def test_plan_create_and_reuse_run_identical_sql(client, scene, async_engine, async_session):
+    engine = async_engine.sync_engine
+    statements = []
+
+    def record(_conn, _cursor, statement, *_args):
+        statements.append(statement)
+
+    async def plan(target):
+        action = {
+            "type": "plan_recipient",
+            "occurrence_id": scene["occurrence_id"],
+            "person_id": scene["candidate_id"],
+            "target": target,
+        }
+        body = confirmation(
+            await preview(client, scene, {"request_id": str(uuid4()), "action": action})
+        )
+        statements.clear()
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            response = await confirm(client, scene, body)
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        assert response.status_code == 200
+        return statements.copy()
+
+    envelope = select(RecipientEnvelope.public_id, RecipientEnvelope.count_allowance).where(
+        RecipientEnvelope.occurrence_id == scene["occurrence_id"],
+        RecipientEnvelope.person_id == scene["candidate_id"],
+    )
+    created = await plan(2)
+    handle, target = (await async_session.execute(envelope)).one()
+    assert target == 2
+    reused = await plan(3)
+    assert (await async_session.execute(envelope)).one() == (handle, 3)
+    unchanged = await plan(3)
+    assert len(created) == len(reused) == len(unchanged)
+    assert created == reused == unchanged
 
 
 async def table_counts(session):

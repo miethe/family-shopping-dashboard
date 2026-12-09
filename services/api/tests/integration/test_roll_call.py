@@ -184,7 +184,7 @@ async def test_matching_and_undo_are_scoped_to_the_event_idea_and_actor(
     undo = {"undo_token": receipt["undo_token"]}
     assert (await match(idea.id, friend.id)).status_code == 404
     placed = (await read(client, path.removesuffix("/roll-call"), buyer_headers))["envelopes"]
-    gift = next(row for row in placed if row["id"] == envelopes[0].id)["gifts"][0]
+    gift = next(row for row in placed if row["id"] == envelopes[0].public_id)["gifts"][0]
     assert (gift["id"], gift["phase"], gift["price"]) == (idea.id, "considering", "15.00")
     data = await read(client, path, buyer_headers)
     assert data["ideas"] == []

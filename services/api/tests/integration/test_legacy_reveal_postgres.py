@@ -7,6 +7,7 @@ Invented household data only.
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import date
 import os
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, func, insert, select, text
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -29,12 +30,16 @@ from app.models.gift_reveal import (
     GiftRevealKeep,
     LegacyRevealReview,
 )
+from app.models.occasion import Occasion, OccasionType
+from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
 from app.models.person import Person
 from app.models.person_binding import PersonBinding
 from app.models.user import User
 from app.repositories import gift_visibility
 from app.repositories.gift import GiftRepository
 from app.repositories.gift_visibility import decide_legacy_reveal, scope_gift_reads
+from app.schemas.gifting import QuickMatch, UndoMatch
+from app.services.gifting import GiftingService
 
 URL = os.environ.get("TEST_LEGACY_REVEAL_POSTGRES_URL")
 pytestmark = [
@@ -280,3 +285,136 @@ async def test_failed_decision_rolls_back_every_row(scene, monkeypatch, prior_ke
     with pytest.raises(RuntimeError):
         await decide(scene, "reveal")
     assert await state(scene) == before
+
+
+async def matched_by_editor(scene, monkeypatch):
+    """A non-owner clears the legacy gift's recipients, turns it into an idea and quick-matches
+    it to a second person's event envelope. Returns the ids the undo and checks need."""
+    monkeypatch.setattr(settings, "HOUSEHOLD_OWNER_USER_ID", scene["owner"])
+    async with scene["sessions"]() as session:
+        editor = User(email="editor@example.test", password_hash="unused")
+        second_user = User(email="second@example.test", password_hash="unused")
+        editor_person = Person(display_name="Sample Editor")
+        second = Person(display_name="Sample Second")
+        occasion = Occasion(name="Sample Holiday", type=OccasionType.HOLIDAY, date=date(2026, 12, 24))
+        session.add_all([editor, second_user, editor_person, second, occasion])
+        await session.flush()
+        event = Occurrence(occasion_id=occasion.id, date=date(2026, 12, 24))
+        session.add_all([
+            event,
+            PersonBinding(user_id=editor.id, person_id=editor_person.id, verified=True),
+            PersonBinding(user_id=second_user.id, person_id=second.id, verified=True),
+        ])
+        await session.flush()
+        session.add(RecipientEnvelope(occurrence_id=event.id, person_id=second.id, count_allowance=1))
+        await session.commit()
+        ids = {"editor": editor.id, "second": second.id, "second_user": second_user.id,
+               "event": event.id}
+
+    async with scene["sessions"]() as session:
+        scope_gift_reads(session, ids["editor"])
+        repo = GiftRepository(session)
+        assert await repo.lock_for_update(scene["gift"]) is not None
+        await session.execute(update(Gift.__table__).where(Gift.__table__.c.id == scene["gift"])
+                              .values(status=GiftStatus.IDEA))
+        await repo.set_people(scene["gift"], [])
+    async with scene["sessions"]() as session:
+        assert await gift_visibility.gift_is_visible(session, scene["gift"], ids["second_user"])
+        scope_gift_reads(session, ids["editor"])
+        receipt = await GiftingService(session).match_idea(
+            ids["event"], QuickMatch(gift_id=scene["gift"], person_id=ids["second"]), ids["editor"],
+        )
+    async with scene["sessions"]() as session:
+        assert not await gift_visibility.gift_is_visible(session, scene["gift"], ids["second_user"])
+    return ids, receipt
+
+
+async def undo_as_editor(scene, ids, receipt):
+    async with scene["sessions"]() as session:
+        scope_gift_reads(session, ids["editor"])
+        await GiftingService(session).undo_match(
+            ids["event"], receipt.placement_id, UndoMatch(undo_token=receipt.undo_token), ids["editor"],
+        )
+
+
+async def second_person_state(scene, ids):
+    async with scene["sessions"]() as session:
+        async def n(model, *where):
+            return await session.scalar(select(func.count()).select_from(model).where(*where))
+        return {
+            "visible": await gift_visibility.gift_is_visible(session, scene["gift"], ids["second_user"]),
+            "placements": await n(OccurrenceGift),
+            "keeps": await n(GiftRevealKeep, GiftRevealKeep.person_id == ids["second"]),
+            "reveals": await n(GiftReveal, GiftReveal.person_id == ids["second"]),
+            "holds": await n(GiftRecipientHold, GiftRecipientHold.person_id == ids["second"]),
+        }
+
+
+async def test_non_owner_match_undo_after_keep_hidden_preserves_concealment(scene, monkeypatch):
+    ids, receipt = await matched_by_editor(scene, monkeypatch)
+    async with scene["sessions"]() as session:
+        scope_gift_reads(session, scene["owner"])
+        await decide_legacy_reveal(session, scene["gift"], ids["second"], scene["owner"], reveal=False)
+    await undo_as_editor(scene, ids, receipt)
+    assert await second_person_state(scene, ids) == {
+        "visible": False, "placements": 0, "keeps": 1, "reveals": 0, "holds": 1,
+    }
+
+
+@pytest.mark.parametrize("decision", ["keep_hidden", "reveal"])
+async def test_match_undo_waiting_for_owner_decision_preserves_concealment(scene, monkeypatch, decision):
+    ids, receipt = await matched_by_editor(scene, monkeypatch)
+    pair = {**scene, "person": ids["second"]}
+    async with decision_holding(pair) as holder:
+        async with running(undo_as_editor(scene, ids, receipt)) as (attempt,):
+            await wait_until_blocked(holder, 1)
+            assert not attempt.done()
+            await decide_legacy_reveal(
+                holder, scene["gift"], ids["second"], scene["owner"], reveal=decision == "reveal",
+            )
+            await asyncio.wait_for(attempt, 30)
+    kept = decision == "keep_hidden"
+    assert await second_person_state(scene, ids) == {
+        "visible": not kept, "placements": 0, "keeps": int(kept), "reveals": int(not kept),
+        "holds": int(kept),
+    }
+
+
+# A match undo running at the same moment as a wishlist reassign or delete for the same
+# person may be aborted by the database; the aborted request can be retried.
+
+
+async def test_match_undo_waiting_behind_holiday_move_keeps_the_moved_placement(scene, monkeypatch):
+    """A holiday move commits while the old event's undo waits for the gift lock. The undo
+    must not delete the placement from its new event."""
+    ids, receipt = await matched_by_editor(scene, monkeypatch)
+    async with scene["sessions"]() as session:
+        occasion_id = await session.scalar(
+            select(Occurrence.occasion_id).where(Occurrence.id == ids["event"]))
+        later = Occurrence(occasion_id=occasion_id, date=date(2027, 12, 24))
+        session.add(later)
+        await session.commit()
+        later_id = later.id
+
+    mover = scene["sessions"]()
+    try:
+        scope_gift_reads(mover, ids["editor"])
+        repo = GiftRepository(mover)
+        gift = await repo.lock_for_update(scene["gift"])
+        async with running(undo_as_editor(scene, ids, receipt)) as (attempt,):
+            await wait_until_blocked(mover, 1)
+            await repo.set_gift_holiday(gift, later_id, [])
+            await mover.commit()
+            with pytest.raises(AppException):
+                await asyncio.wait_for(attempt, 30)
+    finally:
+        await mover.rollback()
+        await mover.close()
+    async with scene["sessions"]() as session:
+        events = (await session.scalars(
+            select(RecipientEnvelope.occurrence_id)
+            .join(OccurrenceGift, OccurrenceGift.envelope_id == RecipientEnvelope.id)
+            .where(OccurrenceGift.gift_id == scene["gift"])
+        )).all()
+    assert events == [later_id]
+    assert (await second_person_state(scene, ids))["holds"] == 0

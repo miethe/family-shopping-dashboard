@@ -124,7 +124,7 @@ async def allowance(
 
 @router.post("/envelopes/{identifier}/gifts", response_model=GiftCard, status_code=201)
 async def place(
-    identifier: int, data: PlacementCreate, svc=Depends(service), user=Depends(get_current_user)
+    identifier: str, data: PlacementCreate, svc=Depends(service), user=Depends(get_current_user)
 ):
     return await svc.place(identifier, data, user)
 

@@ -1,15 +1,24 @@
 """Compare recipient-visible API and event output before and after a synthetic surprise."""
 
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from string import ascii_letters, digits
 from unittest.mock import AsyncMock
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from jose import jwt
-from sqlalchemy import select, true
+from sqlalchemy import event as event_module
+from sqlalchemy import func, select, true
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
 
 from app.api import gifts as gifts_api
 from app.core.config import settings
+from app.core.database import Base, get_db
+from app.main import app
 from app.models.activity import ActivityLog
 from app.models.brand import Brand
 from app.models.comment import Comment, CommentVisibility
@@ -20,15 +29,24 @@ from app.models.gift_reveal import GiftRecipientHold, GiftReveal
 from app.models.list import List, ListType, ListVisibility
 from app.models.list_item import ListItem
 from app.models.occasion import Occasion, OccasionType
-from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
+from app.models import occurrence as occurrence_model
+from app.models.occurrence import (
+    Occurrence,
+    OccurrenceGift,
+    RecipientEnvelope,
+    new_envelope_public_id,
+)
 from app.models.person import Person, PersonOccasion
 from app.models.person_binding import PersonBinding
 from app.models.store import GiftStore, Store
 from app.models.user import User
 from app.repositories import catalog, creator_wish, gift_visibility, media
+from app.repositories.envelope_handles import insert_envelope
+from app.repositories.gifting import GiftingRepository
 from app.schemas.gift_lookup import GiftLookupResults
 from app.services.auth import VIEWER_AUDIENCE
 from app.services.ws_manager import manager
+from tests.integration.handle_checks import assert_uniform_handles
 
 BASE = "/api/v1"
 TITLE = "Quartz sentinel telescope"
@@ -46,6 +64,226 @@ def assert_same_snapshot(expected, actual):
         assert actual[path] == expected[path], f"Surprise changes {path}"
 
 
+@asynccontextmanager
+async def isolated_api():
+    """A fresh in-memory database behind the app, so two runs allocate identical visible ids.
+
+    Comparing two runs in one database forces a normaliser (every sequence value differs), and
+    a normaliser erases exactly the gaps, opaque values and timestamps a side channel lives in.
+    Two isolated databases fed the same visible writes need no normaliser: any difference in
+    the raw payload is something the viewer could see.
+    """
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    saved = dict(app.dependency_overrides)
+    try:
+        maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with maker() as session:
+            async def override():
+                yield session
+
+            app.dependency_overrides[get_db] = override
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as api:
+                yield api, session
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(saved)
+        await engine.dispose()
+
+
+def handle_from_visible_identity(context):
+    """Test-only envelope handle: a function of the row's visible identity, never of order."""
+    row = context.get_current_parameters()
+    return f"env-o{row['occurrence_id']}-p{row['person_id']}"
+
+
+def timestamp_keys(value, path=""):
+    if isinstance(value, dict):
+        return [
+            found
+            for key, item in value.items()
+            for found in ([f"{path}.{key}"] if key.endswith("_at") else [])
+            + timestamp_keys(item, f"{path}.{key}")
+        ]
+    if isinstance(value, list):
+        return [found for item in value for found in timestamp_keys(item, f"{path}[]")]
+    return []
+
+
+def test_production_envelope_handles_are_random_and_non_sequential():
+    handles = [new_envelope_public_id() for _ in range(200)]
+    assert len(set(handles)) == len(handles)
+    assert all(len(value) == 22 and not value.isdecimal() for value in handles)
+    assert all(set(value) <= set(ascii_letters + digits + "-_") for value in handles)
+    # The ORM source; the PostgreSQL default and backfill are checked against the same
+    # contract in test_gifting_actions_postgres.py.
+    assert_uniform_handles([occurrence_model.envelope_public_id_factory(None) for _ in range(3000)], "orm")
+
+
+@pytest.mark.asyncio
+async def test_a_handle_collision_is_retried_with_a_fresh_handle(
+    async_session, test_person, test_occasion, monkeypatch
+):
+    other = Person(display_name="Synthetic collision recipient")
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 24))
+    async_session.add_all([other, event])
+    await async_session.flush()
+    taken = RecipientEnvelope(
+        occurrence_id=event.id, person_id=test_person.id, public_id="takenHandleFixture0000"
+    )
+    async_session.add(taken)
+    await async_session.commit()
+    issued = iter(["takenHandleFixture0000", "freshHandleFixture0000"])
+    calls = []
+
+    def colliding_factory(context):
+        calls.append(context)
+        return next(issued)
+
+    monkeypatch.setattr(occurrence_model, "envelope_public_id_factory", colliding_factory)
+    row = await GiftingRepository(async_session).ensure_envelope(event.id, other.id)
+    await async_session.commit()
+    assert len(calls) == 2
+    assert row.public_id == "freshHandleFixture0000"
+    assert await async_session.scalar(
+        select(func.count()).select_from(RecipientEnvelope).where(RecipientEnvelope.occurrence_id == event.id)
+    ) == 2
+
+    # Any other conflict is not retried: a second envelope for the same person is a 409.
+    def unused_factory(_context):
+        calls.append("again")
+        return f"neverTakenHandle{len(calls):06d}"
+
+    monkeypatch.setattr(occurrence_model, "envelope_public_id_factory", unused_factory)
+    before = len(calls)
+    with pytest.raises(IntegrityError):
+        await insert_envelope(async_session, occurrence_id=event.id, person_id=other.id)
+    assert len(calls) == before + 1
+    await async_session.rollback()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["none", "collision", "flush_error"])
+async def test_envelope_savepoint_preserves_outer_rollback(
+    async_session, test_person, test_occasion, monkeypatch, failure,
+):
+    recipient = Person(display_name="Synthetic rollback recipient")
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 22))
+    async_session.add_all([recipient, event])
+    await async_session.flush()
+    taken = "takenHandleFixture0000"
+    async_session.add(
+        RecipientEnvelope(occurrence_id=event.id, person_id=test_person.id, public_id=taken)
+    )
+    await async_session.commit()
+    occurrence_id, person_id = event.id, recipient.id
+    fresh = "freshHandleFixture0000"
+    issued = iter([taken, fresh] if failure == "collision" else [fresh])
+    monkeypatch.setattr(
+        occurrence_model, "envelope_public_id_factory", lambda _context: next(issued)
+    )
+
+    # A SELECT starts a SQLAlchemy transaction, but SQLite's legacy driver has issued no BEGIN.
+    assert await async_session.scalar(select(Occurrence.id)) == occurrence_id
+    await insert_envelope(async_session, occurrence_id=occurrence_id, person_id=person_id)
+    count = select(func.count()).select_from(RecipientEnvelope).where(
+        RecipientEnvelope.occurrence_id == occurrence_id
+    )
+    assert await async_session.scalar(count) == 2
+    if failure == "flush_error":
+        async_session.add(RecipientEnvelope(
+            occurrence_id=occurrence_id, person_id=person_id, public_id="duplicatePairFixture0"
+        ))
+        with pytest.raises(IntegrityError):
+            await async_session.flush()
+    await async_session.rollback()
+    assert await async_session.scalar(count) == 1
+
+
+@pytest.mark.asyncio
+async def test_hidden_and_unknown_handles_run_identical_sql(
+    client, async_session, auth_service, auth_headers, test_user, test_person, test_occasion,
+    monkeypatch,
+):
+    buyer = User(email="handle-buyer@example.test", password_hash="unused")
+    async_session.add(buyer)
+    await async_session.flush()
+    async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id, verified=True))
+    event = Occurrence(occasion_id=test_occasion.id, date=date(2026, 12, 23))
+    visible_gift = Gift(name="Synthetic visible lamp")
+    shown = Person(display_name="Synthetic planned recipient")
+    async_session.add_all([event, visible_gift, shown])
+    await async_session.flush()
+    async_session.add(RecipientEnvelope(occurrence_id=event.id, person_id=shown.id, planned=True))
+    await async_session.commit()
+    buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
+    # A surprise for the viewer creates an incidental envelope that holds a hidden placement.
+    capture = await client.post(
+        f"{BASE}/gifting/ideas", headers=buyer_headers,
+        json={"name": TITLE, "person_id": test_person.id, "occurrence_id": event.id},
+    )
+    assert capture.status_code == 201, capture.text
+    assert (await client.get(f"{BASE}/gifts/{capture.json()['id']}", headers=auth_headers)).status_code == 404
+    assert (await client.get(f"{BASE}/gifts/{visible_gift.id}", headers=auth_headers)).status_code == 200
+    hidden = await async_session.scalar(
+        select(RecipientEnvelope.public_id).where(
+            RecipientEnvelope.occurrence_id == event.id,
+            RecipientEnvelope.person_id == test_person.id,
+        )
+    )
+    unknown = "unknownHandleFixture00"
+    assert hidden is not None and hidden != unknown
+
+    engine = async_session.bind.sync_engine
+    statements = []
+
+    def record(_conn, _cursor, statement, *_args):
+        statements.append(statement)
+
+    async def place(handle):
+        statements.clear()
+        event_module.listen(engine, "before_cursor_execute", record)
+        try:
+            response = await client.post(
+                f"{BASE}/gifting/envelopes/{handle}/gifts", headers=auth_headers,
+                json={"gift_id": visible_gift.id},
+            )
+        finally:
+            event_module.remove(engine, "before_cursor_execute", record)
+        return response, list(statements)
+
+    for handle in (hidden, unknown):  # warm any per-session caches first
+        await place(handle)
+    hidden_response, hidden_sql = await place(hidden)
+    unknown_response, unknown_sql = await place(unknown)
+    assert hidden_response.status_code == unknown_response.status_code == 404
+    assert hidden_response.json()["error"]["message"] == unknown_response.json()["error"]["message"]
+    assert len(hidden_sql) == len(unknown_sql)
+    assert hidden_sql == unknown_sql
+    lookup = [sql for sql in hidden_sql if "viewer_envelopes" in sql]
+    assert len(lookup) == 1 and "MATERIALIZED" in lookup[0]
+
+    # The occurrence list fetches only viewer-visible envelopes from the database: the rows
+    # the envelope query returns inside the request equal the envelopes served.
+    fetched = []
+    original = GiftingRepository.envelopes
+
+    async def recording(self, user_id):
+        rows = await original(self, user_id)
+        fetched.append(len(rows))
+        return rows
+
+    monkeypatch.setattr(GiftingRepository, "envelopes", recording)
+    served = await get_json(client, "/gifting/occurrences", auth_headers)
+    stored = await async_session.scalar(select(func.count()).select_from(RecipientEnvelope))
+    assert fetched == [sum(len(row["envelopes"]) for row in served)]
+    assert stored > fetched[0]
+    assert [row["person_id"] for row in next(
+        row for row in served if row["id"] == event.id
+    )["envelopes"]] == [shown.id]
+
+
 def without_gift_predicate(mutation):
     for module in (gift_visibility, catalog, creator_wish, media):
         mutation.setattr(module, "viewer_gift_predicate", lambda *_args, **_kwargs: true())
@@ -54,73 +292,94 @@ def without_gift_predicate(mutation):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("joint", [False, True], ids=["own-surprise", "joint-surprise"])
 async def test_plan_everyone_cannot_disclose_an_incidental_envelope(
-    joint, client, async_session, auth_service, auth_headers, test_user, test_person
+    joint, auth_service, monkeypatch
 ):
-    buyer = User(email="fixture-buyer@example.test", password_hash="unused")
-    partner = Person(display_name="Synthetic joint recipient")
-    async_session.add_all([buyer, partner])
-    await async_session.flush()
-    async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id, verified=True))
-    await async_session.commit()
-    buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
+    # Handles are a function of visible identity in this test, so a hidden write cannot shift
+    # them; the production generator is checked on its own above.
+    monkeypatch.setattr(occurrence_model, "envelope_public_id_factory", handle_from_visible_identity)
 
-    def normalize(value):
-        if isinstance(value, dict):
-            return {
-                key: normalize(item)
-                for key, item in value.items()
-                if key not in {"id", "occurrence_id", "occasion_id", "created_at", "updated_at"}
-            }
-        if isinstance(value, list):
-            return [normalize(item) for item in value]
-        return value
-
-    async def run(with_surprise):
-        occasion = Occasion(
-            name="Synthetic birthday", type=OccasionType.RECURRING, date=date(2026, 12, 25)
-        )
-        async_session.add(occasion)
-        await async_session.flush()
-        event = Occurrence(occasion_id=occasion.id, date=occasion.date)
-        # The other household member is linked in both runs.
-        async_session.add_all([
-            event, PersonOccasion(occasion_id=occasion.id, person_id=partner.id),
-        ])
-        await async_session.commit()
-        path = f"/gifting/occurrences/{event.id}"
-        if with_surprise:
-            target = partner if joint else test_person
-            capture = await client.post(
-                f"{BASE}/gifting/ideas", headers=buyer_headers,
-                json={"name": TITLE, "person_id": target.id, "occurrence_id": event.id},
+    async def run(with_hidden):
+        async with isolated_api() as (api, session):
+            viewer_user = User(email="viewer@example.test", password_hash="unused")
+            buyer = User(email="fixture-buyer@example.test", password_hash="unused")
+            viewer = Person(display_name="Synthetic viewer")
+            partner = Person(display_name="Synthetic joint recipient")
+            third = Person(display_name="Synthetic third recipient")
+            session.add_all([viewer_user, buyer, viewer, partner, third])
+            await session.flush()
+            occasion = Occasion(
+                name="Synthetic birthday", type=OccasionType.RECURRING, date=date(2026, 12, 25)
             )
-            assert capture.status_code == 201, capture.text
-            gift_id = capture.json()["id"]
-            if joint:
-                async_session.add(GiftPerson(
-                    gift_id=gift_id, person_id=test_person.id, role=GiftPersonRole.RECIPIENT,
-                ))
-                await async_session.commit()
-            hidden = await client.get(f"{BASE}/gifts/{gift_id}", headers=auth_headers)
-            assert hidden.status_code == 404
+            session.add_all([
+                PersonBinding(user_id=viewer_user.id, person_id=viewer.id, verified=True), occasion,
+            ])
+            await session.flush()
+            event = Occurrence(occasion_id=occasion.id, date=occasion.date)
+            # The other household member is linked in both runs.
+            session.add_all([event, PersonOccasion(occasion_id=occasion.id, person_id=partner.id)])
+            await session.commit()
+            ids = {"viewer": viewer.id, "partner": partner.id, "third": third.id}
+            viewer_headers = {
+                "Authorization": f"Bearer {auth_service.create_access_token(viewer_user.id)}"
+            }
+            buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
+            path = f"/gifting/occurrences/{event.id}"
 
-        planned = await client.post(f"{BASE}{path}/roll-call/plan-everyone", headers=auth_headers)
-        assert planned.status_code == 200, planned.text
-        return {
-            "plan-everyone": normalize(planned.json()),
-            **{
-                surface: normalize(await get_json(client, path + suffix, auth_headers))
-                for surface, suffix in (
-                    ("occurrence", ""), ("budgets", "/budgets"), ("roll-call", "/roll-call"),
+            async def hidden_write(target, co_recipient=None):
+                capture = await api.post(
+                    f"{BASE}/gifting/ideas", headers=buyer_headers,
+                    json={"name": TITLE, "person_id": target.id, "occurrence_id": event.id},
                 )
-            },
-        }
+                assert capture.status_code == 201, capture.text
+                gift_id = capture.json()["id"]
+                if co_recipient is not None:
+                    session.add(GiftPerson(
+                        gift_id=gift_id, person_id=co_recipient.id, role=GiftPersonRole.RECIPIENT,
+                    ))
+                    await session.commit()
+                hidden = await api.get(f"{BASE}/gifts/{gift_id}", headers=viewer_headers)
+                assert hidden.status_code == 404
 
-    without_surprise = await run(False)
-    assert {row["person_id"] for row in without_surprise["occurrence"]["envelopes"]} == {
-        test_person.id, partner.id,
+            # Hidden writes interleaved with the viewer's own writes; each hidden write consumes
+            # gift, placement and envelope sequence values between two visible steps.
+            if with_hidden:
+                if joint:
+                    await hidden_write(partner, co_recipient=viewer)
+                else:
+                    await hidden_write(viewer)
+            visible = await api.put(
+                f"{BASE}{path}/people/{partner.id}", headers=viewer_headers,
+                json={"start_planning": True},
+            )
+            assert visible.status_code == 200, visible.text
+            if with_hidden:
+                # A gift the viewer co-receives, placed on a third person's incidental envelope.
+                await hidden_write(third, co_recipient=viewer)
+            planned = await api.post(f"{BASE}{path}/roll-call/plan-everyone", headers=viewer_headers)
+            assert planned.status_code == 200, planned.text
+            snapshot = {
+                "start-planning": visible.json(),
+                "plan-everyone": planned.json(),
+                **{
+                    surface: await get_json(api, path + suffix, viewer_headers)
+                    for surface, suffix in (
+                        ("occurrence", ""), ("budgets", "/budgets"), ("roll-call", "/roll-call"),
+                    )
+                },
+            }
+            return ids, snapshot
+
+    ids, without_hidden = await run(False)
+    assert {row["person_id"] for row in without_hidden["occurrence"]["envelopes"]} >= {
+        ids["viewer"], ids["partner"],
     }
-    assert_same_snapshot(without_surprise, await run(True))
+    # Raw payloads carry no timestamps, so equal raw payloads cannot hide a timing field.
+    assert timestamp_keys(without_hidden) == []
+    hidden_ids, with_hidden = await run(True)
+    assert hidden_ids == ids
+    # RAW comparison: ids, numeric values, opaque handles and order, all as served.
+    for surface in without_hidden:
+        assert with_hidden[surface] == without_hidden[surface], f"Hidden writes change {surface}"
 
 
 @pytest.mark.asyncio
@@ -302,6 +561,8 @@ async def test_paired_household_and_mutation(
         ("GET", f"/budgets/occasions/{occasion_id}/entities/gift/47", None),
         ("POST", "/gifts/47/lookup", {}),
         ("PATCH", "/gifting/gifts/59", {"phase": "given"}),
+        # The hidden envelope by its public id, and by its primary key (never a valid handle).
+        ("POST", "/gifting/envelopes/hiddenEnvelopeFixture/gifts", {"gift_id": 47}),
         ("POST", "/gifting/envelopes/63/gifts", {"gift_id": 47}),
         ("POST", f"/gifting/occurrences/{occurrence.id}/roll-call/matches",
          {"gift_id": 47, "person_id": person_id}),
@@ -341,7 +602,10 @@ async def test_paired_household_and_mutation(
         purchase_date=date(2026, 12, 1),
         brand_id=entries["brands"],
     )
-    envelope = RecipientEnvelope(id=63, occurrence_id=occurrence.id, person_id=test_person.id)
+    envelope = RecipientEnvelope(
+        id=63, public_id="hiddenEnvelopeFixture", occurrence_id=occurrence.id,
+        person_id=test_person.id,
+    )
     incidental = RecipientEnvelope(occurrence_id=empty_event.id, person_id=second_recipient.id)
     incidental_planned = RecipientEnvelope(
         occurrence_id=occurrence.id, person_id=unplanned_recipient.id,
@@ -806,7 +1070,7 @@ async def test_own_placement_does_not_control_received_gift_catalog_status(
     assert [gift["id"] for gift in before["/gifts?statuses=received"]["items"]] == [test_gift.id]
 
     placed = await client.post(
-        f"{BASE}/gifting/envelopes/{envelope.id}/gifts",
+        f"{BASE}/gifting/envelopes/{envelope.public_id}/gifts",
         headers=buyer_headers,
         json={"gift_id": test_gift.id},
     )
@@ -984,7 +1248,7 @@ async def test_gifting_action_mutations_on_hidden_match_and_undo(
     buyer_headers = {"Authorization": f"Bearer {auth_service.create_access_token(buyer.id)}"}
     roll_call = f"/gifting/occurrences/{event.id}/roll-call"
     match_path = f"{BASE}{roll_call}/matches"
-    place_path = f"{BASE}/gifting/envelopes/{envelope.id}/gifts"
+    place_path = f"{BASE}/gifting/envelopes/{envelope.public_id}/gifts"
     match_data = {"gift_id": 47, "person_id": friend.id}
     place_data = {"gift_id": 47}
     before = await get_json(client, roll_call, auth_headers)
@@ -1191,7 +1455,7 @@ async def test_creator_wish_snapshot_survives_buyer_purchase_and_placement(
         })
         assert result.status_code == 201, result.text
         placed = await client.post(
-            f"{BASE}/gifting/envelopes/{envelope.id}/gifts",
+            f"{BASE}/gifting/envelopes/{envelope.public_id}/gifts",
             headers=buyer_headers, json={"gift_id": gift_id},
         )
         assert placed.status_code == 201, placed.text
@@ -1357,7 +1621,7 @@ async def test_own_wish_writes_are_independent_of_buyer_state(
     })
     assert assigned.status_code == 200, assigned.text
     placed = await client.post(
-        f"{BASE}/gifting/envelopes/{envelope.id}/gifts", headers=buyer_headers,
+        f"{BASE}/gifting/envelopes/{envelope.public_id}/gifts", headers=buyer_headers,
         json={"gift_id": gift_id},
     )
     assert placed.status_code == 201, placed.text

@@ -139,8 +139,9 @@ def test_visibility_rollout_backfills_only_delivered_pairs_and_keeps_existing_re
                 "INSERT INTO list_items (list_id, gift_id, status) VALUES (1, 2, 'received')",
                 "INSERT INTO occasions (id, name, type, date, is_active) VALUES (1, 'Celebration', 'holiday', '2020-12-25', true)",
                 "INSERT INTO occurrences (id, occasion_id, date) VALUES (1, 1, '2020-12-25')",
-                """INSERT INTO recipient_envelopes (id, occurrence_id, person_id)
-                   VALUES (1, 1, 1), (2, 1, 2)""",
+                # create_all builds the current model, so cf14's NOT NULL public_id exists here.
+                """INSERT INTO recipient_envelopes (id, occurrence_id, person_id, public_id)
+                   VALUES (1, 1, 1, 'envFixtureOne'), (2, 1, 2, 'envFixtureTwo')""",
                 """INSERT INTO occurrence_gifts (envelope_id, gift_id, phase)
                    VALUES (1, 1, 'given'), (2, 1, 'wrapped'), (1, 3, 'wrapped')""",
                 "INSERT INTO gift_reveals (gift_id, person_id) VALUES (2, 1), (4, 1)",
