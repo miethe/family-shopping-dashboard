@@ -125,6 +125,7 @@ struct SignInView: View {
     @State private var password = ""
     @State private var confirm = ""
     @State private var register = false
+    @State private var registrationOpen: Bool?
     @Environment(\.confettiTheme) private var theme
     private var valid: Bool {
         email.contains("@") && email.contains(".") && !password.isEmpty &&
@@ -163,7 +164,8 @@ struct SignInView: View {
                         }.buttonStyle(ConfettiButtonStyle(.primary, expands: true)).disabled(!valid || model.busy)
                     }
                 }
-                if !model.appleNeedsPassword {
+                // Hide sign-up once the household closes registration; it would always fail.
+                if !model.appleNeedsPassword && (register || registrationOpen != false) {
                     Button(register ? "Already part of the family? Sign in" : "New here? Create an account") {
                         register.toggle(); model.error = nil
                     }.buttonStyle(ConfettiButtonStyle(.tertiary, expands: true))
@@ -178,6 +180,9 @@ struct SignInView: View {
                 .frame(maxWidth: .infinity)
         }.background(theme.paper).foregroundStyle(ConfettiColor.ink)
             .toolbarVisibility(.visible, for: .navigationBar)
+            .task(id: model.address) {
+                registrationOpen = model.fixture ? true : await model.client.registrationOpen()
+            }
     }
 }
 
@@ -256,44 +261,66 @@ struct AddIdeaView: View {
     @State private var selectedPerson: Int?
     @State private var saved = false
     @State private var price = ""
+    @FocusState private var typing: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.confettiTheme) private var theme
     private var validURL: Bool {
         url.isEmpty || (URL(string: url)?.host != nil && ["http", "https"].contains(URL(string: url)?.scheme?.lowercased() ?? ""))
+    }
+    private var canSave: Bool {
+        !(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 255 || !validURL || (!price.isEmpty && price.range(of: #"^[0-9]{1,8}(\.[0-9]{1,2})?$"#, options: .regularExpression) == nil) || model.busy)
     }
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     Text("Spotted something they’d love?").font(ConfettiFont.heading)
-                    TextField("What’s the idea?", text: $name).accessibilityLabel("Idea name")
-                    TextField("Link (optional)", text: $url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("What’s the idea?", text: $name).accessibilityLabel("Idea name").focused($typing)
+                    TextField("Link (optional)", text: $url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing)
                     if !validURL { Text("Use a full http:// or https:// link.").foregroundStyle(.red) }
                 }
                 Section("For someone?") {
-                    TextField("Price (optional)", text: $price).keyboardType(.decimalPad).accessibilityLabel("Idea price")
+                    TextField("Price (optional)", text: $price).keyboardType(.decimalPad).accessibilityLabel("Idea price").focused($typing)
                     Picker("Person", selection: $selectedPerson) {
                         Text("Decide later").tag(nil as Int?)
                         ForEach(model.people, id: \.id) { Text($0.displayName).tag(Optional($0.id)) }
                     }
-                    TextField("A little note (optional)", text: $notes, axis: .vertical).lineLimit(3...6)
+                    TextField("A little note (optional)", text: $notes, axis: .vertical).lineLimit(3...6).focused($typing)
                 }
                 if let error = model.error { Section { ErrorNotice(message: error) } }
                 Section {
                     Text("Saved on this device first, then synced when your family server is reachable.").font(ConfettiFont.caption)
-                    Button(model.busy ? "Saving…" : "Save idea") {
-                        Task {
-                            if await model.saveIdea(name: name, url: url, notes: notes, personIds: selectedPerson.map { [$0] } ?? [], price: Decimal(string: price)) {
-                                saved = true; dismiss()
-                            }
-                        }
-                    }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 255 || !validURL || (!price.isEmpty && price.range(of: #"^[0-9]{1,8}(\.[0-9]{1,2})?$"#, options: .regularExpression) == nil) || model.busy)
-                        .frame(minHeight: 44)
+                    Button(model.busy ? "Saving…" : "Save idea") { save() }
+                        .buttonStyle(ConfettiButtonStyle(.primary, expands: true))
+                        .disabled(!canSave)
+                        .listRowBackground(Color.clear)
                 }
-            }.navigationTitle("Save idea")
+            }
+                .font(ConfettiFont.body)
+                .scrollContentBackground(.hidden)
+                .background(theme.paper)
+                .navigationTitle("Save idea")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    // V5: Save stays reachable while the decimal pad covers the form.
+                    ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(!canSave) }
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Done") { typing = false }
+                    }
+                }
                 .sensoryFeedback(.success, trigger: saved)
                 .onAppear { model.error = nil }
+        }
+    }
+
+    private func save() {
+        guard canSave else { return }
+        Task {
+            if await model.saveIdea(name: name, url: url, notes: notes, personIds: selectedPerson.map { [$0] } ?? [], price: Decimal(string: price)) {
+                saved = true; dismiss()
+            }
         }
     }
 }
