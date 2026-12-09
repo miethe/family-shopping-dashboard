@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import apple_throttle
@@ -14,7 +15,7 @@ from app.core.apple_auth import (
 )
 from app.core.apple_throttle import authenticated_subject, throttle_apple
 from app.core.deps import get_current_user, get_db, get_legacy_refresh_user
-from app.core.exceptions import UnauthorizedError, ValidationError
+from app.core.exceptions import ForbiddenError, UnauthorizedError, ValidationError
 from app.schemas.auth_session import SessionTokenRequest, SessionTokenResponse
 from app.schemas.user import (
     AppleChallengeResponse,
@@ -233,6 +234,24 @@ async def unlink_apple(
     session: AsyncSession = Depends(get_db),
 ) -> AppleLinkStatus:
     return await UserService(session).unlink_apple(user_id)
+
+
+class RegistrationStatus(BaseModel):
+    open: bool
+
+
+@router.get(
+    "/registration",
+    response_model=RegistrationStatus,
+    summary="Whether password sign-up is open",
+    description="Lets sign-in screens hide account creation once household access is configured.",
+)
+async def registration_status() -> RegistrationStatus:
+    try:
+        require_registration_open()
+    except ForbiddenError:
+        return RegistrationStatus(open=False)
+    return RegistrationStatus(open=True)
 
 
 @router.post(
