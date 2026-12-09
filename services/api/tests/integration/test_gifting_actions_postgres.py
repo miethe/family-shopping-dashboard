@@ -40,7 +40,7 @@ from tests.integration.test_gifting_actions import (
 scene = test_gifting_actions.scene
 
 TRIAL_URL = os.environ.get("TEST_GIFTING_ACTION_POSTGRES_URL")
-CF13 = "cf13_revoke_changed_pairings"
+CF13 = "cf14_legacy_reveal_keeps"  # parent of the envelope migration
 CF14 = "cf14_envelope_public_ids"
 pytestmark = [
     pytest.mark.asyncio,
