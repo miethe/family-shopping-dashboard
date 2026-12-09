@@ -442,6 +442,14 @@ struct NativeIdeasView: View {
     @State private var working = false
     @State private var showAdd = false
     @State private var discard: PendingIdea?
+    @State private var placementOffer: PlacementOffer?
+
+    private struct PlacementOffer: Identifiable {
+        let giftID: Int
+        let giftName: String
+        let target: EventGiftTarget
+        var id: Int { giftID }
+    }
 
     private var savedIdeas: [Gift] {
         model.gifts.filter { $0.status == .idea && $0.listItems.isEmpty }
@@ -450,7 +458,7 @@ struct NativeIdeasView: View {
     var body: some View {
         List {
             VStack(alignment: .leading, spacing: 10) {
-                ConfettiSectionHeader("Ideas inbox", subtitle: "Save something now and decide later who it’s for.")
+                ConfettiSectionHeader("Ideas inbox", subtitle: "Save something now and plan it when you’re ready.")
                 Button("Add idea", systemImage: "plus") { showAdd = true }
                     .buttonStyle(ConfettiButtonStyle())
             }
@@ -482,7 +490,7 @@ struct NativeIdeasView: View {
             if !savedIdeas.isEmpty {
                 Text("Saved ideas").font(ConfettiFont.heading).accessibilityAddTraits(.isHeader).giftListRow()
                 ForEach(savedIdeas) { gift in
-                    ideaCard(name: gift.name, imageURL: gift.imageUrl, summary: gift.price.map(money)) {
+                    ideaCard(name: gift.name, imageURL: gift.imageUrl, summary: ideaSummary(gift)) {
                         planButton(for: gift.name) { await plan(gift) }
                     }
                     .giftListRow()
@@ -506,6 +514,16 @@ struct NativeIdeasView: View {
         }
         .refreshable { await model.reload() }
         .sheet(isPresented: $showAdd) { AddIdeaView(model: model) }
+        .confirmationDialog(
+            placementOffer.map { "Add to \($0.target.eventName) for \($0.target.personName)?" } ?? "",
+            isPresented: Binding(get: { placementOffer != nil }, set: { if !$0 { placementOffer = nil } }),
+            titleVisibility: .visible, presenting: placementOffer
+        ) { offer in
+            Button("Add to \(offer.target.eventName)") { Task { await place(offer) } }
+            Button("Not now", role: .cancel) {}
+        } message: { offer in
+            Text("\(offer.giftName) is planned. Put it in \(offer.target.personName)’s \(offer.target.eventName) plan so everyone sees it.")
+        }
         .alert("Discard saved idea?", isPresented: Binding(
             get: { discard != nil },
             set: { if !$0 { discard = nil } }
@@ -541,6 +559,13 @@ struct NativeIdeasView: View {
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 
+    /// V7: show who an idea is for, beside its price.
+    private func ideaSummary(_ gift: Gift) -> String? {
+        let parts = [gift.recipients(from: model.people).joined(separator: ", "), gift.price.map(money)]
+            .compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func planButton(for name: String, action: @escaping () async -> Void) -> some View {
         Button { Task { await action() } } label: {
             Text("Plan to buy").fixedSize(horizontal: false, vertical: true)
@@ -556,9 +581,10 @@ struct NativeIdeasView: View {
         model.error = nil
         defer { working = false }
         do {
-            _ = try await model.client.selectIdea(id: idea.id)
+            let conversion = try await model.client.selectIdea(id: idea.id)
             model.inbox = model.inbox?.removingIdea(id: idea.id)
             await model.reload()
+            if let gift = model.gifts.first(where: { $0.id == conversion.giftId }) { await offerPlacement(for: gift) }
         } catch { model.handle(error) }
     }
 
@@ -566,7 +592,34 @@ struct NativeIdeasView: View {
         guard !working else { return }
         working = true
         defer { working = false }
-        _ = await model.changeGiftStatus(gift, to: .selected)
+        if let planned = await model.changeGiftStatus(gift, to: .selected) { await offerPlacement(for: planned) }
+    }
+
+    /// After "Plan to buy", offer the next open event that already plans for this person.
+    private func offerPlacement(for gift: Gift) async {
+        guard !model.fixture, let person = gift.recipientIds.first,
+              let plans = try? await model.client.eventPlans() else { return }
+        let today = Calendar.current.startOfDay(for: .now)
+        let next = plans
+            .filter { !$0.closed && $0.date.date >= today && !gift.isPlaced(inEvent: $0.id) }
+            .filter { $0.envelopes.contains { $0.personId == person && $0.isOwn != true } }
+            .min { $0.date.date < $1.date.date }
+        guard let next, let envelope = next.envelopes.first(where: { $0.personId == person }) else { return }
+        placementOffer = PlacementOffer(giftID: gift.id, giftName: gift.name, target: EventGiftTarget(
+            eventID: next.id, eventName: next.name, personID: person, personName: envelope.personName
+        ))
+    }
+
+    private func place(_ offer: PlacementOffer) async {
+        guard !working else { return }
+        working = true
+        defer { working = false }
+        do {
+            var update = GiftUpdate()
+            update.occurrenceId = offer.target.eventID
+            _ = try await model.client.updateGift(id: offer.giftID, update)
+            await model.reload()
+        } catch { model.handle(error) }
     }
 }
 
