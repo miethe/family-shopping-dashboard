@@ -275,6 +275,12 @@ public actor APIClient {
         try await request("/api/v1/auth/me")
     }
 
+    /// Whether password sign-up is open; nil when the server cannot say (older servers).
+    public func registrationOpen() async -> Bool? {
+        let status: RegistrationStatus? = try? await request("/api/v1/auth/registration", authenticated: false)
+        return status?.open
+    }
+
     public func dashboard() async throws -> Dashboard {
         try await request("/api/v1/dashboard")
     }
@@ -426,6 +432,10 @@ private struct AppleSignInRequest: Encodable {
     let identityToken: String
     let nonce: String
     let setupCode: String?
+}
+
+private struct RegistrationStatus: Decodable {
+    let open: Bool
 }
 
 private struct RefreshRequest: Encodable {

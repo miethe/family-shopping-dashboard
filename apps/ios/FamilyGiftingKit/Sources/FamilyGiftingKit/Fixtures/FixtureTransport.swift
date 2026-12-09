@@ -40,6 +40,9 @@ public actor FixtureTransport: HTTPTransport {
         if path == "/health", method == "GET" {
             return try json(["status": "healthy", "db": "connected"])
         }
+        if path == "/api/v1/auth/registration", method == "GET" {
+            return try json(["open": true])
+        }
 
         let fixtures = try loadFixtures()
         guard let user = fixtures["user"] as? Object else { throw APIError.invalidPayload }

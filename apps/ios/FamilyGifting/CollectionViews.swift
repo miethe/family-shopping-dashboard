@@ -25,8 +25,15 @@ struct MoreView: View {
                         Text(model.christmas ? "Christmas is ready to party." : "A little celebration when your events are near.").font(ConfettiFont.detail)
                     }
                 }
-                Text(model.address).font(ConfettiFont.caption).textSelection(.enabled)
-                Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { Task { await model.signOut() } }.frame(minHeight: 44)
+                ConfettiCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(model.signedInName.map { "Signed in as \($0)" } ?? "Signed in").font(ConfettiFont.subheading)
+                            .accessibilityIdentifier("more-signed-in-as")
+                        Text(model.address).font(ConfettiFont.caption).foregroundStyle(ConfettiColor.muted).textSelection(.enabled)
+                        Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { Task { await model.signOut() } }
+                            .buttonStyle(ConfettiButtonStyle(.secondary))
+                    }
+                }
             }.padding(20)
         }.background(theme.paper)
     }

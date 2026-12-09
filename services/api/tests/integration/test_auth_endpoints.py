@@ -315,3 +315,15 @@ async def test_refresh_token_unauthenticated(client: AsyncClient) -> None:
 
     # Assert
     assert response.status_code in [401, 403]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("household", "expected"), [("", True), ("family@example.com", False)])
+async def test_registration_status_tells_sign_in_whether_to_offer_sign_up(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, household: str, expected: bool
+) -> None:
+    """F3: the sign-in screen hides "Create an account" when registration is closed."""
+    monkeypatch.setattr(settings, "APPLE_HOUSEHOLD_EMAILS", household)
+    response = await client.get("/api/v1/auth/registration")
+    assert response.status_code == 200
+    assert response.json() == {"open": expected}

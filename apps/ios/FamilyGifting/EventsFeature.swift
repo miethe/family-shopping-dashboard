@@ -847,6 +847,7 @@ struct NativeEventPlanView: View {
     @State private var showCloseConfirmation = false
     @State private var showingRecipients = false
     @State private var hoveredPhase: EventPlanPhase?
+    @State private var addingGift: EventGiftTarget?
 
     var body: some View {
         ScrollView {
@@ -884,6 +885,9 @@ struct NativeEventPlanView: View {
             if let plan {
                 NativeEventRecipients(model: model, eventID: plan.id, onUpdate: store)
             }
+        }
+        .sheet(item: $addingGift) { target in
+            AddEventGiftSheet(model: model, target: target) { Task { await load() } }
         }
     }
 
@@ -996,6 +1000,10 @@ struct NativeEventPlanView: View {
             Button("Start a plan") { Task { await createPlan(for: event.id, date: date) } }
                 .buttonStyle(ConfettiButtonStyle(model.people.isEmpty ? .primary : .secondary))
                 .disabled(busy)
+            if event.type == .holiday && !model.people.isEmpty {
+                Text("Or start an empty plan and add recipients yourself.")
+                    .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
+            }
         }
     }
 
@@ -1022,7 +1030,10 @@ struct NativeEventPlanView: View {
                         Text("Gift limit \(limit)").font(ConfettiFont.detail)
                     }
                     if envelope.gifts.isEmpty {
-                        Text("No gifts planned").font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
+                        let saved = model.gifts.ideas(for: envelope.personId, notIn: event.id).count
+                        Text(saved == 0 ? "No gifts planned"
+                             : "No gifts planned · \(saved) \(saved == 1 ? "idea" : "ideas") saved")
+                            .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)
                     }
                     ForEach(Array(envelope.gifts.enumerated()), id: \.offset) { _, gift in
                         Divider()
@@ -1053,6 +1064,13 @@ struct NativeEventPlanView: View {
                             ConfettiStatusPill(title: gift.phase.title, tone: phaseTone(gift.phase))
                         }
                         if let price = gift.price { Text(money(price)).font(ConfettiFont.detail) }
+                    }
+                    if !event.closed && !model.fixture {
+                        Divider()
+                        AddEventGiftButton(target: EventGiftTarget(
+                            eventID: event.id, eventName: event.name,
+                            personID: envelope.personId, personName: envelope.personName
+                        )) { addingGift = $0 }
                     }
                 }
             }

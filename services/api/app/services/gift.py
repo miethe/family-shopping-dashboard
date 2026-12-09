@@ -10,10 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ValidationError
 from app.repositories.creator_wish import (
     WISH_STATUSES,
+    promote_stale_wish,
     remember_wish,
     revise_wish,
     save_wish_fields,
     validate_wish_changes,
+    viewer_person_id,
 )
 from app.repositories.gift import GiftRepository
 from app.repositories.gift_visibility import masked_wish_ids, with_creator_wishes
@@ -374,8 +376,9 @@ class GiftService:
             if changes.get(field) is None:
                 changes.pop(field, None)
         wish = await self.repo.lock_masked_wish(gift_id)
-        if wish is not None:
-            return await self._update_wish(wish, changes)
+        if wish is not None and not await promote_stale_wish(self.session, wish):
+            unbound = await viewer_person_id(self.session) is None
+            return await self._update_wish(wish, changes, unbound=unbound)
 
         # Serialize purchase attribution and creator draft edits with other changes.
         records_purchase = data.status == GiftStatus.PURCHASED or data.purchase_date is not None
@@ -428,7 +431,8 @@ class GiftService:
         return (await self._responses([refreshed or gift]))[0]
 
     @with_creator_wishes
-    async def _update_wish(self, gift: Gift, changes: dict) -> GiftResponse:
+    async def _update_wish(self, gift: Gift, changes: dict, *, unbound: bool = False) -> GiftResponse:
+        occurrence_id = changes.pop("occurrence_id", None) if unbound else None
         validate_wish_changes(gift, changes)
         image = changes.get("image_url")
         if image and image != gift.creator_wish["image_url"]:
@@ -436,6 +440,10 @@ class GiftService:
             if key and not await owns_upload(self.session, key, self.session.info["gift_viewer_id"]):
                 raise ValidationError(message="Choose an image uploaded by your account")
         await revise_wish(self.session, gift, changes)
+        if occurrence_id is not None:
+            # An unbound creator may be planning for someone else: place the shared gift
+            # in the recipients' envelopes, but never move placements they cannot see.
+            await self.repo.place_unplaced_wish(gift, occurrence_id)
         refreshed = await self.repo.get_with_relations(gift.id)
         response = self._wish_response(refreshed)
         await self.repo.commit()

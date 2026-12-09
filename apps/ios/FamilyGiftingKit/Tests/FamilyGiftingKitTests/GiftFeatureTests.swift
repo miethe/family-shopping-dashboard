@@ -59,6 +59,28 @@ struct GiftFeatureTests {
         #expect(updated.total == 1)
     }
 
+    @Test func personIdeasLeaveOutGiftsAlreadyInTheEventAndOtherRecipients() throws {
+        func idea(_ id: Int, people: String, holidays: String = "null", status: String = "idea") throws -> Gift {
+            let json = GiftFeaturePayload.gift
+                .replacingOccurrences(of: #""id":8,"#, with: "\"id\":\(id),\"status_holidays\":\(holidays),")
+                .replacingOccurrences(of: #""status":"purchased""#, with: "\"status\":\"\(status)\"")
+                .replacingOccurrences(of: #""person_ids":[3],"gift_people":[{"person_id":3,"role":"recipient"}]"#,
+                                      with: "\"person_ids\":\(people),\"gift_people\":[]")
+            return try WireFormat.decoder().decode(Gift.self, from: Data(json.utf8))
+        }
+        let christmas = #"[{"id":5,"name":"Christmas","date":"2026-12-25","closed":false}]"#
+        let gifts = [
+            try idea(1, people: "[3]"),
+            try idea(2, people: "[3,4]", status: "selected"),
+            try idea(3, people: "[3]", holidays: christmas),
+            try idea(4, people: "[4]"),
+            try idea(5, people: "[3]", status: "received"),
+        ]
+        #expect(gifts.ideas(for: 3, notIn: 5).map(\.id) == [1, 2])
+        #expect(gifts.ideas(for: 3, notIn: 9).map(\.id) == [1, 2, 3])
+        #expect(gifts.ideas(for: 7, notIn: 5).isEmpty)
+    }
+
     private func gift(catalogStatus: String = "purchased", listStatus: String = "selected") throws -> Gift {
         let json = GiftFeaturePayload.gift
             .replacingOccurrences(of: #""status":"purchased""#, with: "\"status\":\"\(catalogStatus)\"")

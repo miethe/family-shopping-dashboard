@@ -11,6 +11,7 @@ struct OpenAPIContractTests {
         let client = APIClient(address: .fixture, transport: transport, tokenStore: MemoryTokenStore())
         let date = try #require(CalendarDate("2026-12-09"))
         _ = try await client.health()
+        #expect(await client.registrationOpen() == true)
         _ = try await client.register(email: "sam@hartwell.example", password: "fixture-password")
         _ = try await client.appleChallenge()
         _ = try await client.loginWithApple(identityToken: "fixture-apple-token", nonce: "fixture-nonce",

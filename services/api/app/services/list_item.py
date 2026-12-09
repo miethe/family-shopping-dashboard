@@ -7,7 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError
 from app.models.list_item import ListItem, ListItemStatus
-from app.repositories.creator_wish import prepare_wish_item, remember_wish_item, save_wish_fields
+from app.repositories.creator_wish import (
+    prepare_wish_item,
+    remember_wish_item,
+    save_wish_fields,
+)
 from app.repositories.gift_visibility import masked_wish_ids, with_creator_wishes
 from app.repositories.list_item import ListItemRepository
 from app.schemas.gift import GiftSummary
@@ -336,6 +340,8 @@ class ListItemService:
             Broadcasts STATUS_CHANGED event after successful update.
         """
         wish_item = await self.repo.lock_masked_wish_item(item_id)
+        if wish_item is not None and await self.repo.promote_stale_wish_gift(wish_item.gift_id):
+            wish_item = None
         if wish_item is not None:
             if status not in (ListItemStatus.idea, ListItemStatus.selected):
                 raise ValueError("Wish list status must be idea or selected")

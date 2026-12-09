@@ -7647,6 +7647,19 @@
         "title": "RegistrationResponse",
         "type": "object"
       },
+      "RegistrationStatus": {
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open"
+        ],
+        "title": "RegistrationStatus",
+        "type": "object"
+      },
       "RollCallPerson": {
         "properties": {
           "bought": {
@@ -9330,6 +9343,28 @@
           }
         },
         "summary": "Register new user account",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/registration": {
+      "get": {
+        "description": "Lets sign-in screens hide account creation once household access is configured.",
+        "operationId": "registration_status_api_v1_auth_registration_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationStatus"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Whether password sign-up is open",
         "tags": [
           "authentication"
         ]

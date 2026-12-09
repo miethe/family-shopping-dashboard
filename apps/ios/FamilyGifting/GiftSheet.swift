@@ -42,6 +42,7 @@ struct GiftSheet: View {
     }
 
     init(model: AppModel, gift: Gift? = nil, notesOnly: Bool = false, sharedLink: SharedGiftLink? = nil,
+         presetPersonID: Int? = nil, presetOccurrenceID: Int? = nil,
          onSaved: @escaping (Gift) -> Void = { _ in }, onHidden: @escaping () -> Void = {}) {
         self.model = model
         self.onSaved = onSaved
@@ -51,6 +52,10 @@ struct GiftSheet: View {
         _gift = State(initialValue: gift)
         var draft = GiftSheetDraft(gift: gift)
         if let sharedLink { draft.url = sharedLink.url }
+        if gift == nil, let presetPersonID {
+            draft.personIds = [presetPersonID]
+            draft.occurrenceId = presetOccurrenceID
+        }
         _draft = State(initialValue: draft)
         _details = State(initialValue: GiftMoreDetailsDraft(gift: gift))
         _page = State(initialValue: notesOnly ? .details : nil)
