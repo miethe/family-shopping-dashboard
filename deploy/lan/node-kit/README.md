@@ -63,3 +63,9 @@ uploads volume under `/tmp/uploads/catalog-marks`, which is included in its
 existing backups. For a standalone API, set `CATALOG_MARKS_DIR` to an absolute,
 writable directory outside the checkout and run `uv run import-mark` with the
 same arguments. Clients resolve `mark_url` against their configured API base.
+
+## Redeploys are manual
+
+No systemd unit in this kit runs `redeploy`. `deploy.sh` does not check whether anyone is
+using the app. Keep everyone off the app from before a redeploy until you have checked that
+the app is healthy again or that recovery has completed.
