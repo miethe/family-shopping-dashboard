@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "cf14_envelope_public_ids"
-down_revision = "cf13_revoke_changed_pairings"
+down_revision = "cf14_legacy_reveal_keeps"
 branch_labels = None
 depends_on = None
 

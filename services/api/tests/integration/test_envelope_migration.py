@@ -14,7 +14,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy.exc import DBAPIError
 
 API = Path(__file__).parents[2]
-CF13 = "cf13_revoke_changed_pairings"
+CF13 = "cf14_legacy_reveal_keeps"  # cf14 is the parent of the envelope migration
 CF14 = "cf14_envelope_public_ids"
 
 
