@@ -14,6 +14,7 @@ struct NativeWhoNeedsGifts: View {
     @State private var receipt: Receipt?
     @State private var showingRecipients = false
     @State private var dropTarget: Int?
+    @State private var addingGift: EventGiftTarget?
 
     private struct Receipt {
         let match: IdeaMatchReceipt
@@ -48,6 +49,9 @@ struct NativeWhoNeedsGifts: View {
         .refreshable { await load() }
         .sheet(isPresented: $showingRecipients, onDismiss: { Task { await load() } }) {
             NativeEventRecipients(model: model, eventID: eventID, onUpdate: onPlanUpdate)
+        }
+        .sheet(item: $addingGift, onDismiss: { Task { await load() } }) { target in
+            AddEventGiftSheet(model: model, target: target)
         }
     }
 
@@ -89,6 +93,12 @@ struct NativeWhoNeedsGifts: View {
                 }
                 ForEach(roll.people) { person in
                     recipient(person, in: roll)
+                    if !matching && !roll.closed && !model.fixture && person.remaining > 0 {
+                        AddEventGiftButton(target: EventGiftTarget(
+                            eventID: eventID, eventName: roll.name,
+                            personID: person.personId, personName: person.personName
+                        )) { addingGift = $0 }
+                    }
                     if person.id != roll.people.last?.id { Divider() }
                 }
             }
@@ -177,8 +187,11 @@ struct NativeWhoNeedsGifts: View {
     }
 
     private func state(_ person: RollCallPerson) -> some View {
+        let saved = model.gifts.ideas(for: person.personId, notIn: eventID).count
         let label = person.remaining == 0 ? "Done"
-            : person.bought == 0 && person.ideas == 0 ? "Nothing yet" : "\(person.remaining) to go"
+            : person.bought == 0 && person.ideas == 0
+                ? (saved == 0 ? "Nothing yet" : "\(saved) \(saved == 1 ? "idea" : "ideas") saved")
+                : "\(person.remaining) to go"
         return Text(label).font(ConfettiFont.caption)
             .foregroundStyle(person.remaining == 0 ? ConfettiColor.green : ConfettiColor.muted)
     }

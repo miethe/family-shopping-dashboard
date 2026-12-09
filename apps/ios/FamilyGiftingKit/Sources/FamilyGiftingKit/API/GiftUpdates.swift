@@ -92,3 +92,23 @@ public extension IdeaInbox {
         return IdeaInbox(ideas: ideas.filter { $0.id != id }, total: max(0, total - 1))
     }
 }
+
+public extension Gift {
+    /// Recipient links win over legacy person links when both are present.
+    var recipientIds: [Int] {
+        giftPeople.isEmpty ? personIds : giftPeople.filter { $0.role == "recipient" }.map(\.personId)
+    }
+
+    func isPlaced(inEvent eventID: Int) -> Bool {
+        statusHolidays?.contains { $0.id == eventID } == true
+    }
+}
+
+public extension Array where Element == Gift {
+    /// A person's saved gifts that could still go into this event's plan.
+    func ideas(for personID: Int, notIn eventID: Int) -> [Gift] {
+        filter { gift in
+            gift.status != .received && gift.recipientIds.contains(personID) && !gift.isPlaced(inEvent: eventID)
+        }
+    }
+}
