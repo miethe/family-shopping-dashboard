@@ -68,7 +68,7 @@ async def test_creator_adds_own_idea_for_someone_else_to_an_event(
         await async_session.commit()
 
     result = await client.patch(f"{BASE}/gifts/{gift_id}", headers=auth_headers, json={
-        "occurrence_id": event.id,
+        "occurrence_id": event.id, "add_only": True,
     })
     assert result.status_code == 200, result.text
     assert await placed_for(async_session, gift_id) == [kid.id]
@@ -145,3 +145,55 @@ async def test_plan_to_buy_writes_the_status_both_partners_see(
     assert mine.status_code == theirs.status_code == 200, (mine.text, theirs.text)
     assert status_of(mine.json()) == status_of(theirs.json()) == expected
     assert (await client.get(f"{BASE}/gifts/{gift_id}", headers=kid_headers)).status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bound", [False, True])
+async def test_add_cannot_move_an_existing_gift(
+    client, async_session, auth_service, auth_headers, test_user, test_person, test_occasion, bound,
+):
+    kid, _, _ = await household(async_session, auth_service, test_user, test_person)
+    first = await christmas(async_session, test_occasion)
+    second = Occurrence(occasion_id=test_occasion.id, date=date(2027, 12, 25))
+    async_session.add(second)
+    if bound:
+        async_session.add(PersonBinding(user_id=test_user.id, person_id=test_person.id, verified=True))
+    await async_session.commit()
+    created = await client.post(f"{BASE}/gifts", headers=auth_headers, json={
+        "name": "Puzzle", "person_ids": [kid.id], "occurrence_id": first.id,
+    })
+    assert created.status_code == 201, created.text
+    gift_id = created.json()["id"]
+    patch = {"occurrence_id": second.id}
+    if bound:
+        patch["add_only"] = True
+    result = await client.patch(f"{BASE}/gifts/{gift_id}", headers=auth_headers, json=patch)
+    assert result.status_code == 409, result.text
+    assert (await async_session.scalars(
+        select(RecipientEnvelope.occurrence_id)
+        .join(OccurrenceGift, OccurrenceGift.envelope_id == RecipientEnvelope.id)
+        .where(OccurrenceGift.gift_id == gift_id)
+    )).all() == [first.id]
+
+
+@pytest.mark.asyncio
+async def test_unbound_rename_reaches_partner_without_exposing_gift(
+    client, async_session, auth_service, auth_headers, test_user, test_person,
+):
+    kid, partner, recipient = await household(async_session, auth_service, test_user, test_person)
+    created = await client.post(f"{BASE}/gifts", headers=auth_headers, json={
+        "name": "Puzzle", "person_ids": [kid.id],
+    })
+    url = f"{BASE}/gifts/{created.json()['id']}"
+    result = await client.patch(url, headers=auth_headers, json={"name": "Dinosaurs"})
+    assert result.status_code == 200, result.text
+    assert result.json()["name"] == "Dinosaurs"
+    assert (await client.get(url, headers=partner)).json()["name"] == "Dinosaurs"
+    assert (await client.get(url, headers=recipient)).status_code == 404
+
+    # A subsequent private rename by a giver must not be overwritten or disclosed.
+    private = await client.patch(url, headers=partner, json={"name": "Surprise"})
+    assert private.status_code == 200, private.text
+    again = await client.patch(url, headers=auth_headers, json={"name": "Dinosaur puzzle"})
+    assert again.json()["name"] == "Dinosaur puzzle"
+    assert (await client.get(url, headers=partner)).json()["name"] == "Surprise"

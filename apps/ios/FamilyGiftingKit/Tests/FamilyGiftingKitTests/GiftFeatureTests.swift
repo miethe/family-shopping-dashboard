@@ -59,7 +59,7 @@ struct GiftFeatureTests {
         #expect(updated.total == 1)
     }
 
-    @Test func personIdeasLeaveOutGiftsAlreadyInTheEventAndOtherRecipients() throws {
+    @Test func personIdeasLeaveOutGiftsInAnyEventAndOtherRecipients() throws {
         func idea(_ id: Int, people: String, holidays: String = "null", status: String = "idea") throws -> Gift {
             let json = GiftFeaturePayload.gift
                 .replacingOccurrences(of: #""id":8,"#, with: "\"id\":\(id),\"status_holidays\":\(holidays),")
@@ -76,9 +76,24 @@ struct GiftFeatureTests {
             try idea(4, people: "[4]"),
             try idea(5, people: "[3]", status: "received"),
         ]
-        #expect(gifts.ideas(for: 3, notIn: 5).map(\.id) == [1, 2])
-        #expect(gifts.ideas(for: 3, notIn: 9).map(\.id) == [1, 2, 3])
-        #expect(gifts.ideas(for: 7, notIn: 5).isEmpty)
+        #expect(gifts.unplacedIdeas(for: 3).map(\.id) == [1, 2])
+        #expect(gifts.unplacedIdeas(for: 7).isEmpty)
+    }
+
+    @Test func placementCanRequireAnUnplacedGift() throws {
+        var update = GiftUpdate()
+        update.occurrenceId = 9
+        update.addOnly = true
+        let data = try WireFormat.encoder().encode(update)
+        let fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(fields["add_only"] as? Bool == true)
+        #expect(fields["occurrence_id"] as? Int == 9)
+    }
+
+    @Test func pickerFollowsCursorEvenWhenFirstPageHasNoEligibleIdeas() async throws {
+        let transport = GiftMutationTransport(result: #"{"items":[],"has_more":true,"next_cursor":42}"#)
+        let ideas = try await client(using: transport).eventIdeas(for: 3)
+        #expect(ideas.map(\.id) == [8])
     }
 
     private func gift(catalogStatus: String = "purchased", listStatus: String = "selected") throws -> Gift {
@@ -101,6 +116,12 @@ private actor GiftMutationTransport: HTTPTransport {
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         self.request = request
+        if request.url?.query?.contains("cursor=42") == true {
+            let page = """
+            {"items":[\(GiftFeaturePayload.gift)],"has_more":false,"next_cursor":null}
+            """
+            return HTTPResponse(statusCode: 200, body: Data(page.utf8))
+        }
         return HTTPResponse(statusCode: 200, body: result)
     }
 }

@@ -2,7 +2,7 @@ import Foundation
 
 public struct GiftUpdate: Encodable, Sendable {
     public enum Field: String, CodingKey, Sendable {
-        case name, url, notes, price, status, personIds, storeIds, brandId, occurrenceId, imageUrl
+        case name, url, notes, price, status, personIds, storeIds, brandId, occurrenceId, addOnly, imageUrl
         case purchaserId, quantity, salePrice, purchaseDate, additionalUrls, description, priority, source
     }
 
@@ -14,6 +14,7 @@ public struct GiftUpdate: Encodable, Sendable {
     public var personIds: [Int]?
     public var storeIds: [Int]?
     public var brandId: Int?
+    public var addOnly: Bool?
     public var occurrenceId: Int?
     public var imageUrl: String?
     public var purchaserId: Int?
@@ -45,6 +46,7 @@ public struct GiftUpdate: Encodable, Sendable {
         try container.encodeIfPresent(personIds, forKey: .personIds)
         try container.encodeIfPresent(storeIds, forKey: .storeIds)
         try container.encodeIfPresent(brandId, forKey: .brandId)
+        try container.encodeIfPresent(addOnly, forKey: .addOnly)
         try container.encodeIfPresent(occurrenceId, forKey: .occurrenceId)
         try container.encodeIfPresent(imageUrl, forKey: .imageUrl)
         try container.encodeIfPresent(purchaserId, forKey: .purchaserId)
@@ -106,9 +108,28 @@ public extension Gift {
 
 public extension Array where Element == Gift {
     /// A person's saved gifts that could still go into this event's plan.
-    func ideas(for personID: Int, notIn eventID: Int) -> [Gift] {
+    func unplacedIdeas(for personID: Int) -> [Gift] {
         filter { gift in
-            gift.status != .received && gift.recipientIds.contains(personID) && !gift.isPlaced(inEvent: eventID)
+            gift.status != .received && gift.recipientIds.contains(personID) && gift.statusHolidays?.isEmpty != false
         }
+    }
+}
+
+public extension APIClient {
+    func eventIdeas(for personID: Int) async throws -> [Gift] {
+        let revision = sessionRevision
+        var ideas: [Gift] = []
+        var cursor: Int?
+        var seen = Set<Int>()
+        repeat {
+            try Task.checkCancellation()
+            let page = try await gifts(cursor: cursor, personIds: [personID])
+            guard revision == sessionRevision else { throw APIError.sessionChanged }
+            ideas += page.items.unplacedIdeas(for: personID)
+            guard page.hasMore else { break }
+            guard let next = page.nextCursor, seen.insert(next).inserted else { throw APIError.invalidPayload }
+            cursor = next
+        } while true
+        return ideas
     }
 }

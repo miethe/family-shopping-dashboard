@@ -3607,6 +3607,11 @@
       },
       "GiftUpdate": {
         "properties": {
+          "add_only": {
+            "default": false,
+            "title": "Add Only",
+            "type": "boolean"
+          },
           "additional_urls": {
             "anyOf": [
               {
