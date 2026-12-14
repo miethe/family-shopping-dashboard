@@ -1,7 +1,9 @@
 # Nightly pg_dump + uploads tar of the family-gifting pod to node-local ~/family-gifting/backups (keeps 14 nightly).
+# On SUCCESS only, systemd starts the restore-test and the off-node copy (OnSuccess=); they have no timers of their own.
 [Unit]
 Description=Family Gifting nightly backup (pg_dump to node-local disk)
 After=family-gifting.service
+OnSuccess=family-gifting-restoretest.service family-gifting-offnode.service
 
 [Service]
 Type=oneshot
