@@ -1030,7 +1030,7 @@ struct NativeEventPlanView: View {
                         Text("Gift limit \(limit)").font(ConfettiFont.detail)
                     }
                     if envelope.gifts.isEmpty {
-                        let saved = model.gifts.ideas(for: envelope.personId, notIn: event.id).count
+                        let saved = model.gifts.unplacedIdeas(for: envelope.personId).count
                         Text(saved == 0 ? "No gifts planned"
                              : "No gifts planned · \(saved) \(saved == 1 ? "idea" : "ideas") saved")
                             .font(ConfettiFont.detail).foregroundStyle(ConfettiColor.muted)

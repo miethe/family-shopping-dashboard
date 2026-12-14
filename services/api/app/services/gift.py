@@ -375,6 +375,7 @@ class GiftService:
         for field in ("name", "priority", "quantity", "additional_urls", "status"):
             if changes.get(field) is None:
                 changes.pop(field, None)
+        changes.pop("add_only", None)
         wish = await self.repo.lock_masked_wish(gift_id)
         if wish is not None and not await promote_stale_wish(self.session, wish):
             unbound = await viewer_person_id(self.session) is None
@@ -385,6 +386,8 @@ class GiftService:
         existing_gift = await self.repo.lock_for_update(gift_id)
         if existing_gift is None:
             return None
+        if data.add_only and data.occurrence_id is not None:
+            await self.repo.require_unplaced(existing_gift)
         is_creator_draft = (
             existing_gift.creator_user_id == self.session.info.get("gift_viewer_id")
             and existing_gift.creator_wish is not None
@@ -439,11 +442,15 @@ class GiftService:
             key = upload_key(image)
             if key and not await owns_upload(self.session, key, self.session.info["gift_viewer_id"]):
                 raise ValidationError(message="Choose an image uploaded by your account")
-        await revise_wish(self.session, gift, changes)
         if occurrence_id is not None:
-            # An unbound creator may be planning for someone else: place the shared gift
-            # in the recipients' envelopes, but never move placements they cannot see.
-            await self.repo.place_unplaced_wish(gift, occurrence_id)
+            await self.repo.holiday_for_placement(occurrence_id)
+            await self.repo.require_unplaced(gift)
+            await self.repo.place_new_holiday_gift(gift, occurrence_id, gift.creator_wish["person_ids"])
+        # Only propagate an explicit creator rename while the shared name still
+        # matches the snapshot. Preserve any private changes made by a giver.
+        if unbound and "name" in changes and gift.name == gift.creator_wish["name"]:
+            gift.name = changes["name"]
+        await revise_wish(self.session, gift, changes)
         refreshed = await self.repo.get_with_relations(gift.id)
         response = self._wish_response(refreshed)
         await self.repo.commit()

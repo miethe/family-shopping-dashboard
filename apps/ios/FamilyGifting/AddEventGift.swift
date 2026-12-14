@@ -21,7 +21,8 @@ struct AddEventGiftSheet: View {
     @State private var error: String?
     @State private var creating = false
 
-    private var ideas: [Gift] { model.gifts.ideas(for: target.personID, notIn: target.eventID) }
+    @State private var ideas: [Gift] = []
+    @State private var loading = true
 
     var body: some View {
         NavigationStack {
@@ -36,7 +37,9 @@ struct AddEventGiftSheet: View {
                         .buttonStyle(ConfettiButtonStyle(.primary, expands: true))
                         .disabled(busy)
                         .accessibilityIdentifier("add-event-gift-new")
-                    if ideas.isEmpty {
+                    if loading {
+                        ProgressView("Loading ideas")
+                    } else if ideas.isEmpty && error == nil {
                         ConfettiCard {
                             ConfettiEmptyState(
                                 title: "No ideas for \(target.personName) yet",
@@ -44,7 +47,7 @@ struct AddEventGiftSheet: View {
                                 systemImage: "lightbulb"
                             )
                         }
-                    } else {
+                    } else if !ideas.isEmpty {
                         Text("\(target.personName)’s ideas").font(ConfettiFont.heading)
                             .accessibilityAddTraits(.isHeader)
                         ForEach(ideas) { gift in ideaRow(gift) }
@@ -58,6 +61,15 @@ struct AddEventGiftSheet: View {
             .background(theme.paper)
             .navigationTitle("Add a gift")
             .navigationBarTitleDisplayMode(.inline)
+            .task(id: target.id) {
+                loading = true
+                defer { loading = false }
+                do {
+                    ideas = try await model.client.eventIdeas(for: target.personID)
+                } catch {
+                    if !Task.isCancelled { self.error = eventError(error, model: model) }
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
@@ -105,6 +117,7 @@ struct AddEventGiftSheet: View {
         do {
             var update = GiftUpdate()
             update.occurrenceId = target.eventID
+            update.addOnly = true
             _ = try await model.client.updateGift(id: gift.id, update)
             await finish()
         } catch {

@@ -111,14 +111,14 @@ class GiftRepository(BaseRepository[Gift]):
             .execution_options(gift_write_receipt=True, populate_existing=True)
         )
 
-    async def place_unplaced_wish(self, gift: Gift, occurrence_id: int) -> None:
-        await self.holiday_for_placement(occurrence_id)
+    async def require_unplaced(self, gift: Gift) -> None:
+        # Caller holds the gift lock. Check even concealed rows without naming the event.
         placed = await self.session.scalar(
             select(OccurrenceGift.id).where(OccurrenceGift.gift_id == gift.id).limit(1)
             .execution_options(gift_write_receipt=True)
         )
-        if placed is None:
-            await self.place_new_holiday_gift(gift, occurrence_id, gift.creator_wish["person_ids"])
+        if placed is not None:
+            raise AppException("CONFLICT", "This idea cannot be added to the event", 409)
 
     async def record_purchase(self, gift_id: int) -> None:
         await record_purchase_account(self.session, gift_id, self.session.info.get("gift_viewer_id"))

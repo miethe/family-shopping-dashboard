@@ -187,7 +187,7 @@ struct NativeWhoNeedsGifts: View {
     }
 
     private func state(_ person: RollCallPerson) -> some View {
-        let saved = model.gifts.ideas(for: person.personId, notIn: eventID).count
+        let saved = model.gifts.unplacedIdeas(for: person.personId).count
         let label = person.remaining == 0 ? "Done"
             : person.bought == 0 && person.ideas == 0
                 ? (saved == 0 ? "Nothing yet" : "\(saved) \(saved == 1 ? "idea" : "ideas") saved")

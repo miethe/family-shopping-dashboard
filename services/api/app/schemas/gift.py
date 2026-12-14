@@ -173,6 +173,7 @@ class GiftUpdate(BaseModel):
     purchase_date: date | None = None
     additional_urls: list[AdditionalUrl] | None = None
     occurrence_id: int | None = Field(None, gt=0)
+    add_only: bool = False
     brand_id: int | None = Field(None, gt=0)
     store_ids: list[int] | None = None
     person_ids: list[int] | None = None
