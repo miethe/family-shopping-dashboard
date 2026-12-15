@@ -190,6 +190,10 @@ export function EventHome() {
         </summary>
         <div className={styles.shelfBody}><EventCards rows={past} /></div>
       </details>}
+      <Link className={styles.textLink} href="/events/import">
+        Bulk import a gift list →
+      </Link>
+      <br />
       <Link className={styles.textLink} href="/occasions">
         Manage recurring events →
       </Link>

@@ -2,6 +2,7 @@ export interface NavItem { href: string; label: string; icon: string }
 export const navItems = [
   { href: '/dashboard', label: 'Home', icon: 'home' },
   { href: '/events', label: 'Events', icon: 'calendar' },
+  { href: '/events/import', label: 'Bulk import', icon: 'list' },
   { href: '/people', label: 'People', icon: 'people' },
   { href: '/gifts', label: 'Gifts', icon: 'gift' },
   { href: '/ideas', label: 'Ideas', icon: 'idea' },

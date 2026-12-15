@@ -133,6 +133,9 @@ function RollCall({ id, data }: { id: number; data: RollCallData }) {
       <Button asChild variant="outline" className="mb-3 min-h-[44px]">
         <Link href={{ pathname: '/chat', query: { event: id } }}>Chat with Confetti</Link>
       </Button>
+      <Button asChild variant="outline" className="mb-3 ml-2 min-h-[44px]">
+        <Link href={{ pathname: '/events/import', query: { event: id } }}>Bulk import a list</Link>
+      </Button>
       <AgentIntake id={id} data={data} />
       <div className={styles.layout}>
         <section className={styles.roll} aria-labelledby="roll-call-people">
