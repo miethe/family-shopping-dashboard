@@ -17,8 +17,6 @@ final class AppleChatSpeechCapture: ChatSpeechCapture {
     private var capture: CaptureState?
     private var audioObservers: [NSObjectProtocol] = []
 
-    isolated deinit { cancel() }
-
     func requestSpeechPermission() async -> Bool {
         await withCheckedContinuation { continuation in
             // Speech can invoke this callback off the main queue.
