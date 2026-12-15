@@ -1,5 +1,6 @@
 import type { CatalogEntry } from '@/types';
 import { apiClient } from "./client";
+import type { ImportRequestBody } from "@/components/gifting/import-draft";
 
 export const phases = ["considering", "bought", "in_hand", "wrapped", "given"] as const;
 export type Phase = (typeof phases)[number];
@@ -232,6 +233,44 @@ export interface RecipientGroupInput {
   money_target: string | null;
   member_ids: number[];
 }
+export interface ImportProblem {
+  key: string | null;
+  message: string;
+}
+export interface ImportRowResult {
+  key: string;
+  person_id: number | null;
+  person_name: string;
+  person: "created" | "matched";
+  group: string | null;
+  planned: boolean;
+  gifts_created: number;
+  gifts_skipped: number;
+}
+export interface ImportSummary {
+  occurrence_id: number;
+  occurrence_name: string;
+  people_created: number;
+  people_matched: number;
+  recipients_planned: number;
+  gifts_created: number;
+  gifts_skipped: number;
+  groups_created: string[];
+  groups_extended: string[];
+  rows: ImportRowResult[];
+  skipped: { key: string; person_name: string; gift_name: string; reason: string }[];
+}
+export interface ImportPreview {
+  ok: boolean;
+  problems: ImportProblem[];
+  summary: ImportSummary | null;
+}
+export interface ImportReceipt {
+  receipt_id: string;
+  request_id: string;
+  replayed: boolean;
+  summary: ImportSummary;
+}
 const base = "/gifting";
 const rollCallPath = (id: number) => `${base}/occurrences/${id}/roll-call`;
 export const giftingApi = {
@@ -257,6 +296,10 @@ export const giftingApi = {
       action: input.action,
       preview_token: input.preview_token,
     }),
+  previewImport: (input: ImportRequestBody) =>
+    apiClient.post<ImportPreview>(`${base}/import/preview`, input),
+  confirmImport: (input: ImportRequestBody) =>
+    apiClient.post<ImportReceipt>(`${base}/import/confirm`, input),
   undoAction: (receiptId: string) =>
     apiClient.post<GiftingActionReceipt>(`${base}/actions/receipts/${encodeURIComponent(receiptId)}/undo`),
   create: (data: {
