@@ -13,14 +13,11 @@ the shell, and `SCRATCH` set to an absolute directory on the scratch volume, run
 from the repository root:
 
 ```sh
-apps/ios/scripts/testflight_upload.sh --version 0.1.0 --build 15 --output-dir "$SCRATCH/confetti-testflight-0.1.0-15"
+apps/ios/Scripts/testflight_upload.sh --version 0.1.0 --build 15 --output-dir "$SCRATCH/confetti-testflight-0.1.0-15"
 ```
 
-The folder is lower-case `scripts`. Git also tracks a capitalised `apps/ios/Scripts`
-with the Python helpers; macOS merges the two on a case-insensitive volume, but the
-upload script is missing from the capitalised path on a case-sensitive one. Add
-`--dry-run` to check the arguments without building, or `--skip-upload` to archive
-and validate without uploading.
+Add `--dry-run` to check the arguments without building, or `--skip-upload` to
+archive and validate without uploading.
 
 The output directory must be used for this build only: the script replaces its
 archive, export and receipt. Success is `"upload": "submitted"` in `receipt.json`
