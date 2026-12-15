@@ -218,7 +218,8 @@ public actor APIClient {
         if sameAccess && rejected && saved.expiresAt > .now {
             guard canRotate else {
                 try await confirmWebRejection(saved, at: origin, revision: revision)
-                return nil
+                // The session is still good. Let the page reload with it once, then stop.
+                return allowReplacement ? saved : nil
             }
             recovered = try await rotate(saved)
         } else {

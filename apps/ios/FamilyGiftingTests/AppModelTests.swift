@@ -79,7 +79,10 @@ final class AppModelTests: XCTestCase {
             store.write(try JSONDecoder().decode(SessionCredential.self, from: JSONSerialization.data(withJSONObject: fields)))
         } else {
             let unrelated = await model.recoverWebSession(issue, destination: destination, origin: .fixture, presented: original)
-            XCTAssertEqual(unrelated, .blocked)
+            XCTAssertEqual(unrelated, .recovered(original), "a valid session should reload, not dead-end")
+            XCTAssertTrue(model.signedIn)
+            let repeated = await model.recoverWebSession(issue, destination: destination, origin: .fixture, presented: original)
+            XCTAssertEqual(repeated, .blocked, "a page that keeps failing must not reload forever")
             XCTAssertTrue(model.signedIn)
             XCTAssertEqual(store.read(), original)
             await transport.setAccountStatus(503)
@@ -101,7 +104,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(store.read()?.userID, original.userID)
         let paths = await transport.authPaths
         XCTAssertEqual(Array(paths.dropFirst(pathCount)),
-                       issue == .expired ? [] : Array(repeating: "/api/v1/auth/me", count: 3))
+                       issue == .expired ? [] : Array(repeating: "/api/v1/auth/me", count: 4))
         await model.resume() // Same callback as sheet dismissal.
         XCTAssertFalse(model.signedIn)
         XCTAssertNil(model.web)

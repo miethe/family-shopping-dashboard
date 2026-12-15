@@ -203,7 +203,9 @@ private struct SessionPage: View {
             let result = await recover(issue)
             guard !Task.isCancelled else { return }
             switch result {
-            case .recovered: break // The new credential replaces this page.
+            case .recovered(let next):
+                // A new credential replaces this page. The same one only needs a reload.
+                if next.accessToken == session.token, next.expiresAt == session.expiresAt { self.phase = .loading }
             case .retry: self.phase = .retryRecovery(issue)
             case .blocked: self.phase = .blocked
             }
