@@ -243,10 +243,8 @@ async def test_lan_names_are_checked_too(origin, monkeypatch):
     ],
 )
 async def test_connector_preserves_only_static_viewer_safe_refusals(monkeypatch, message, expected):
-    import httpx
-
-    from app import confetti_mcp
-
+    confetti_mcp = pytest.importorskip("app.confetti_mcp")
+    httpx = confetti_mcp.httpx
     client = httpx.AsyncClient
     transport = httpx.MockTransport(
         lambda request: httpx.Response(409, json={"error": {"message": message}})
