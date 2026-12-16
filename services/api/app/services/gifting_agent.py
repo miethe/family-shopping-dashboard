@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 
-from app.core.exceptions import AppException, NotFoundError
+from app.core.config import settings
+from app.core.exceptions import AppException, ForbiddenError, NotFoundError
 from app.repositories.gifting_agent import GiftingAgentRepository
 
 PREFIX = "cfa_"
@@ -23,7 +24,13 @@ class GiftingAgentService:
     def __init__(self, session):
         self.repo = GiftingAgentRepository(session)
 
+    @staticmethod
+    def require_pairing():
+        if settings.GIFTING_ASSISTANT == "off":
+            raise ForbiddenError(message="The gifting assistant is off; new pairing is disabled.")
+
     async def start(self, digest):
+        self.require_pairing()
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(12))
         expires = datetime.now(UTC) + timedelta(minutes=5)
         try:
@@ -33,6 +40,7 @@ class GiftingAgentService:
         return code, expires
 
     async def approve(self, code, viewer):
+        self.require_pairing()
         expires = datetime.now(UTC) + timedelta(hours=8)
         if not await self.repo.approve(credential_digest(code), viewer, expires):
             raise NotFoundError(message="Pairing code is invalid or expired")

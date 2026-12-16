@@ -42,3 +42,33 @@ def test_familiar_gifting_phrases_do_not_set_a_target(phrase, kind, name):
 def test_spoken_group_reference(stored, spoken):
     assert group_name_matches(stored, spoken)
     assert not group_name_matches(stored, "friends")
+
+
+@pytest.mark.parametrize(
+    ("phrase", "kind"),
+    [
+        ("Add recipient Taylor", "plan_recipient"),
+        ("Add Taylor", "plan_recipient"),
+        ("Save idea puzzle for Taylor", "save_idea"),
+        ("Save idea Jo likes puzzles for Taylor", "save_idea"),
+        ("Save idea group game for Taylor", "save_idea"),
+        ("Save idea event planner for Taylor", "save_idea"),
+        ("Add event Secret Santa on December 20", "create_event"),
+        ("Add Taylor to group Teachers", "add_to_group"),
+        ("Put Taylor in Teachers", "add_to_group"),
+        ("Taylor likes puzzles and tea", "add_interests"),
+    ],
+)
+def test_intake_phrases_preserve_gift_and_recipient_meanings(phrase, kind):
+    assert parse(phrase).kind == kind
+
+
+def test_yearless_event_dates_resolve_to_next_date():
+    from datetime import date
+
+    from app.services.gifting_chat import parse_event_date
+
+    assert parse_event_date("December 20", date(2026, 12, 15)) == date(2026, 12, 20)
+    assert parse_event_date("December 20", date(2026, 12, 21)) == date(2027, 12, 20)
+    assert parse_event_date("February 29", date(2026, 12, 21)) == date(2028, 2, 29)
+    assert parse_event_date("2027-12-20") == date(2027, 12, 20)

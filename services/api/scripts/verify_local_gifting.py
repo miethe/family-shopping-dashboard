@@ -116,9 +116,11 @@ class SyntheticAPI(ConfettiAPI):
 local_choices = iter([False, True])
 
 async def approve(review):
-    assert "Fixture Puzzle" in review and "buyer@example.test" in review
-    assert "preview_token" not in review
-    return next(local_choices)
+    assert "buyer@example.test" in review and "preview_token" not in review
+    if "Fixture Puzzle" in review:
+        return next(local_choices)
+    assert "Synthetic" in review
+    return True
 
 create_server(SyntheticAPI(credentials["origin"], "fixture"), approve=approve).run()
 """
@@ -175,6 +177,40 @@ async def mcp_walk(origin, paired_buyer, paired_recipient, occurrence_id, recipi
                 await call(client, "gifting_receipt", {"receipt_id": receipt["receipt_id"]})
                 == receipt
             )
+            # Both agent clients use the same reviewed interface; only the local
+            # approval dialog is injected for this synthetic rehearsal.
+            chain = []
+
+            async def apply(action):
+                review = await call(client, "gifting_preview", {"action": action})
+                assert "preview_token" not in review
+                result = await call(client, "gifting_confirm", {"request_id": review["request_id"]})
+                assert (
+                    await call(client, "gifting_confirm", {"request_id": review["request_id"]})
+                    == result
+                )
+                chain.append(result)
+                return result
+
+            created = await apply(
+                {"type": "create_event", "name": "Synthetic MCP gathering", "date": "2027-12-21"}
+            )
+            event_id = created["occurrence_id"]
+            person = await apply(
+                {
+                    "type": "create_recipient",
+                    "occurrence_id": event_id,
+                    "name": "Synthetic MCP Taylor",
+                    "target": 2,
+                }
+            )
+            person_id = person["person_id"]
+            common = {"occurrence_id": event_id, "person_id": person_id}
+            await apply({"type": "add_to_group", **common, "group_name": "Synthetic Teachers"})
+            await apply(
+                {"type": "add_interests", **common, "interests": ["puzzles", " Puzzles ", "tea"]}
+            )
+            await apply({"type": "save_idea", **common, "name": "Synthetic MCP puzzle"})
     async with stdio_client(session_parameters(paired_recipient)) as (read, write):
         async with ClientSession(read, write) as client:
             await client.initialize()
@@ -186,10 +222,39 @@ async def mcp_walk(origin, paired_buyer, paired_recipient, occurrence_id, recipi
                 "gifting_receipt", {"receipt_id": receipt["receipt_id"]}
             )
             assert result.isError
-    print(
-        "MCP stdio: two profiles, discovery, scoped read, preview, "
-        "denial, approval, replay, receipt"
+    return chain
+
+
+def verify_undone_rows(chain):
+    from sqlalchemy import create_engine, func, select
+
+    from app.core.config import settings
+    from app.models.gift import Gift
+    from app.models.occasion import Occasion
+    from app.models.occurrence import (
+        Occurrence,
+        OccurrenceGroup,
+        OccurrenceGroupMember,
+        RecipientEnvelope,
     )
+    from app.models.person import Person
+
+    engine = create_engine(settings.DATABASE_URL.replace("+aiosqlite", ""))
+    try:
+        with engine.connect() as conn:
+            for model, condition in (
+                (Occurrence, Occurrence.id == chain[0]["occurrence_id"]),
+                (Occasion, Occasion.name == "Synthetic MCP gathering"),
+                (Person, Person.id == chain[1]["person_id"]),
+                (RecipientEnvelope, RecipientEnvelope.occurrence_id == chain[0]["occurrence_id"]),
+                (OccurrenceGroup, OccurrenceGroup.occurrence_id == chain[0]["occurrence_id"]),
+                (OccurrenceGroupMember, OccurrenceGroupMember.person_id == chain[1]["person_id"]),
+                (Gift, Gift.id == chain[-1]["gift_id"]),
+            ):
+                assert conn.scalar(select(func.count()).select_from(model).where(condition)) == 0
+    finally:
+        engine.dispose()
+    print("MCP create event → person → group → interests → idea → replay; web Undo: all rows gone")
 
 
 def http_walk(client, occurrence_id, people):
@@ -284,6 +349,55 @@ def http_walk(client, occurrence_id, people):
         return client.post(
             ACTIONS + "/receipts/" + receipt["receipt_id"] + "/undo", headers=headers
         )
+
+    # Check the deterministic front on the same synthetic HTTP server.
+    for phrase in ("Add recipient Taylor", "Add Taylor"):
+        reply = talk(phrase, occurrence_id=occurrence_id)
+        assert reply["preview"] is None and reply["followup"]["kind"] == "target"
+    for phrase in ("Save idea puzzle for Robin", "Save idea Robin likes group event for Robin"):
+        reply = talk(phrase, occurrence_id=occurrence_id)
+        assert reply["preview"]["action"]["type"] == "save_idea"
+    event_review = talk("Add event Synthetic Santa on December 20")["preview"]
+    assert event_review["action"]["type"] == "create_event"
+    assert event_review["occurrence_date"].endswith("-12-20")
+    for phrase in ("Add Robin to group Teachers", "Put Robin in Teachers"):
+        reply = talk(phrase, occurrence_id=occurrence_id)
+        assert reply["preview"]["group_is_new"] is True
+    reply = talk("Robin likes puzzles and tea", occurrence_id=occurrence_id)
+    assert reply["preview"]["interests_added"] == ["puzzles", "tea"]
+    ambiguous_group = talk("Put Lee in Teachers", occurrence_id=occurrence_id)
+    assert ambiguous_group["preview"] is None and ambiguous_group["followup"]["kind"] == "recipient"
+
+    from app.core.config import settings
+
+    original_mode = settings.GIFTING_ASSISTANT
+    try:
+        for mode in ("included", "byo", "off"):
+            settings.GIFTING_ASSISTANT = mode
+            status = client.post(
+                CHAT + "/message", headers=buyer, json={"message": "Who still needs gifts?"}
+            ).status_code
+            assert status == (200 if mode == "included" else 403)
+            assert client.get(CHAT + "/context", headers=auth(paired_buyer)).status_code == (
+                403 if mode == "off" else 200
+            )
+            # Signed-in web previews stay available in every mode.
+            ok(
+                client.post(
+                    ACTIONS + "/preview", headers=buyer, json=request(event_review["action"])
+                )
+            )
+            pairing = client.post(
+                CHAT + "/pair/start",
+                json={"credential_digest": credential_digest("cfa_" + secrets.token_urlsafe(32))},
+            )
+            assert pairing.status_code == (403 if mode == "off" else 201)
+    finally:
+        settings.GIFTING_ASSISTANT = original_mode
+    print(
+        "Chat: event without selection, group phrases, interests, ambiguity, "
+        "old gift phrases; included/byo/off"
+    )
 
     event = talk("Who still needs gifts?")
     assert event["followup"]["kind"] == "occurrence" and event["preview"] is None
@@ -380,7 +494,27 @@ def main():
             assert server.started
             with httpx.Client(base_url=origin, trust_env=False) as client:
                 buyer, recipient, person = http_walk(client, occurrence_id, people)
-                asyncio.run(mcp_walk(origin, buyer, recipient, occurrence_id, person))
+                chain = asyncio.run(mcp_walk(origin, buyer, recipient, occurrence_id, person))
+                web_buyer = auth(
+                    ok(
+                        client.post(
+                            PREFIX + "/auth/login",
+                            json={
+                                "email": "buyer@example.test",
+                                "password": PASSWORD,
+                            },
+                        )
+                    )["token"]["access_token"]
+                )
+                for receipt in reversed(chain):
+                    result = ok(
+                        client.post(
+                            ACTIONS + "/receipts/" + receipt["receipt_id"] + "/undo",
+                            headers=web_buyer,
+                        )
+                    )
+                    assert result["status"] == "undone"
+                verify_undone_rows(chain)
                 ok(client.post(CHAT + "/pair/revoke", headers=auth(buyer)), 204)
                 assert client.get(PREFIX + "/auth/me", headers=auth(buyer)).status_code == 401
                 assert client.get(PREFIX + "/auth/me", headers=auth(recipient)).status_code == 200

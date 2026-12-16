@@ -14,6 +14,9 @@ ActionType = Literal[
     "create_recipient",
     "set_budget",
     "mark_bought",
+    "create_event",
+    "add_to_group",
+    "add_interests",
 ]
 ActionPhase = Literal["bought", "considering"]
 DatabaseId = Annotated[int, Field(strict=True, gt=0, le=2_147_483_647)]
@@ -92,8 +95,43 @@ class MarkBought(RecipientAction):
         return GiftAction.normalize_price(value)
 
 
+ShortText = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$"
+    ),
+]
+
+
+class CreateEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["create_event"]
+    name: ShortText
+    date: date
+    occasion_type: Literal["holiday", "recurring", "other"] = "other"
+
+
+class AddToGroup(RecipientAction):
+    type: Literal["add_to_group"]
+    person_id: DatabaseId
+    group_name: ShortText
+
+
+class AddInterests(RecipientAction):
+    type: Literal["add_interests"]
+    person_id: DatabaseId
+    interests: list[ShortText] = Field(min_length=1, max_length=10)
+
+
 GiftingOperation = Annotated[
-    GiftAction | PlanRecipient | CreateRecipient | SetBudget | MarkBought,
+    GiftAction
+    | PlanRecipient
+    | CreateRecipient
+    | SetBudget
+    | MarkBought
+    | CreateEvent
+    | AddToGroup
+    | AddInterests,
     Field(discriminator="type"),
 ]
 
@@ -148,6 +186,8 @@ class ActionPreview(PreviewDetails):
     gift_name: str | None = None
     gift_quantity: int | None = None
     unit_price_before: Decimal | None = None
+    group_is_new: bool | None = None
+    interests_added: list[str] | None = None
 
 
 class ActionReceipt(BaseModel):

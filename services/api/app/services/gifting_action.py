@@ -18,12 +18,17 @@ from app.schemas.gifting_action import (
     ActionPreview,
     ActionReceipt,
     ActionRequest,
+    AddInterests,
+    AddToGroup,
+    CreateEvent,
     CreateRecipient,
     GiftAction,
     MarkBought,
     PlanRecipient,
 )
-from app.services.gifting import roll_call_counts
+from app.services.gifting import GiftingService, roll_call_counts
+
+INTAKE_ACTIONS = (CreateEvent, AddToGroup, AddInterests)
 
 PREVIEW_LIFETIME = timedelta(minutes=10)
 
@@ -136,7 +141,8 @@ class GiftingActionService:
         envelope_state = self.envelope_state(envelope) if envelope else None
         placements = (
             await self.repo.plan_placements(actor_id, envelope.id if envelope else None)
-            if person_row else []
+            if person_row
+            else []
         )
         state = [
             binding,
@@ -300,6 +306,8 @@ class GiftingActionService:
             await self.check_receipt_scope(receipt, actor_id, lock=False)
             raise conflict("This request ID has already been used")
         action = request.action
+        if isinstance(action, INTAKE_ACTIONS):
+            return await self.preview_intake(request, actor_id, binding)
         if not isinstance(action, (GiftAction, MarkBought)):
             return await self.preview_plan(request, actor_id, binding)
         row = None
@@ -359,6 +367,8 @@ class GiftingActionService:
                 return receipt_view(receipt)
 
             action = request.action
+            if isinstance(action, INTAKE_ACTIONS):
+                return await self.confirm_intake(request, actor_id, binding, request_digest)
             if not isinstance(action, (GiftAction, MarkBought)):
                 return await self.confirm_plan(request, actor_id, binding, request_digest)
             previous = None
@@ -410,6 +420,12 @@ class GiftingActionService:
         return digest([placement_snapshot(row), relationships])
 
     async def check_receipt_scope(self, receipt, actor_id, *, lock: bool):
+        if receipt.action_type == "create_event":
+            if receipt.undone_at is None:
+                if lock:
+                    await self.repo.lock_occurrence(receipt.occurrence_id)
+                await self.repo.plan_event(receipt.occurrence_id)
+            return None, []
         if receipt.gift_id is None:
             if lock:
                 await self.repo.lock_occurrence(receipt.occurrence_id)
@@ -452,6 +468,8 @@ class GiftingActionService:
             target, rows = await self.check_receipt_scope(receipt, actor_id, lock=True)
             if receipt.undone_at is not None:
                 return receipt_view(receipt)
+            if receipt.action_type in {"create_event", "add_to_group", "add_interests"}:
+                return await self.undo_intake(receipt, actor_id)
             if receipt.gift_id is None:
                 return await self.undo_plan(receipt, actor_id)
             require_open(target[0])
@@ -470,3 +488,213 @@ class GiftingActionService:
                     raise conflict("This gift changed after the action and could not be undone")
                 await self.repo.compensate(receipt)
             return receipt_view(receipt)
+
+    @staticmethod
+    def row_snapshot(row):
+        model, revision = row
+        return [
+            revision,
+            {prop.key: getattr(model, prop.key) for prop in inspect(model).mapper.column_attrs},
+        ]
+
+    def event_revision(self, row):
+        event, occasion, event_rev, occasion_rev = row
+        return digest(
+            [self.row_snapshot((event, event_rev)), self.row_snapshot((occasion, occasion_rev))]
+        )
+
+    async def intake_state(self, action, actor_id, binding, *, lock):
+        if isinstance(action, CreateEvent):
+            if lock:
+                await self.repo.lock_event_names()
+            if await self.repo.matching_events(action.name, action.date):
+                raise conflict("An event with that name and date already exists.")
+            return [binding], None, None, None, None
+        if isinstance(action, AddInterests) and settings.FAMILY_RECORD_INTERESTS_ENABLED:
+            raise conflict(
+                "Add interests in the person's profile while family-record interests are enabled."
+            )
+        if lock:
+            await self.repo.lock_occurrence(action.occurrence_id)
+        event = await self.repo.plan_event(action.occurrence_id)
+        require_open(event[0])
+        person, _ = await self.repo.plan_person(
+            action.occurrence_id, action.person_id, actor_id, lock=lock
+        )
+        state = [binding, event[2], event[1], event[0].date, person[0].display_name]
+        group = None
+        added = None
+        if isinstance(action, AddToGroup):
+            group = await self.repo.action_group(action.occurrence_id, action.group_name, lock=lock)
+            seed = []
+            if group is None:
+                # An event group overrides the legacy/default card. Preserve its
+                # current visible membership, exactly as the reviewed import does.
+                view = await GiftingService(self.repo.session).recipient_groups(
+                    action.occurrence_id, actor_id
+                )
+                card = next(
+                    (
+                        card
+                        for card in view.groups
+                        if card.name.casefold() == action.group_name.casefold()
+                    ),
+                    None,
+                )
+                seed = sorted(person.person_id for person in card.people) if card else []
+            if action.person_id in seed or (
+                group and await self.repo.group_member(group[0].id, action.person_id, lock=lock)
+            ):
+                raise conflict("This recipient is already in that group.")
+            state.append([self.row_snapshot(group) if group else None, seed])
+        else:
+            previous = person[0].interests or []
+            known = {value.strip().casefold() for value in previous}
+            added = []
+            for value in action.interests:
+                if value.casefold() not in known:
+                    added.append(value)
+                    known.add(value.casefold())
+            if not added:
+                raise conflict("Those interests are already recorded.")
+            state.append([person[1], person[0].interests, added])
+        return state, event, person, group, added
+
+    async def preview_intake(self, request, actor_id, binding):
+        action = request.action
+        state, event, person, group, added = await self.intake_state(
+            action, actor_id, binding, lock=False
+        )
+        expiry = int((datetime.now(UTC) + PREVIEW_LIFETIME).timestamp())
+        return ActionPreview(
+            request_id=request.request_id,
+            action=action,
+            preview_token=signed_preview(actor_id, request, state, expiry),
+            expires_at=datetime.fromtimestamp(expiry, UTC),
+            occurrence_name=event[1] if event else action.name,
+            occurrence_date=event[0].date if event else action.date,
+            recipient_name=person[0].display_name if person else "",
+            phase=None,
+            coverage=ActionCoverage(
+                target=None,
+                bought_before=0,
+                bought_after=0,
+                ideas_before=0,
+                ideas_after=0,
+                remaining_before=0,
+                remaining_after=0,
+            ),
+            group_is_new=(group is None) if isinstance(action, AddToGroup) else None,
+            interests_added=added,
+        )
+
+    async def confirm_intake(self, request, actor_id, binding, request_digest):
+        action = request.action
+        state, event, person, group, added = await self.intake_state(
+            action, actor_id, binding, lock=True
+        )
+        self.validate_preview(actor_id, request, state)
+        if isinstance(action, CreateEvent):
+            created = await self.repo.add_action_event(action)
+            revision = self.event_revision(await self.repo.event_snapshot(created.id))
+            previous = {}
+            occurrence_id, person_id = created.id, 0
+        elif isinstance(action, AddToGroup):
+            previous = {"created_group": group is None}
+            saved = (
+                group[0]
+                if group
+                else await self.repo.add_event_group(action.occurrence_id, action.group_name)
+            )
+            await self.repo.add_group_members(saved.id, {action.person_id, *state[-1][1]})
+            current = await self.repo.action_group(action.occurrence_id, action.group_name)
+            member = await self.repo.group_member(saved.id, action.person_id)
+            previous.update(
+                group_id=saved.id,
+                group_name=saved.name,
+                group_revision=digest(self.row_snapshot(current)),
+            )
+            revision = digest(self.row_snapshot(member))
+            occurrence_id, person_id = action.occurrence_id, action.person_id
+        else:
+            _, envelope = await self.repo.plan_person(
+                action.occurrence_id, action.person_id, actor_id, lock=True
+            )
+            previous = {
+                "interests": person[0].interests,
+                "envelope": digest(self.row_snapshot(envelope)) if envelope else None,
+                "plan_revision": self.plan_revision(person, envelope) if envelope else None,
+            }
+            person[0].interests = [*(person[0].interests or []), *added]
+            await self.repo.flush_plan()
+            current, _ = await self.repo.plan_person(
+                action.occurrence_id, action.person_id, actor_id, lock=True
+            )
+            revision = digest([current[1], current[0].interests])
+            occurrence_id, person_id = action.occurrence_id, action.person_id
+        receipt = self.repo.add_receipt(
+            actor_id,
+            request,
+            None,
+            request_digest,
+            revision,
+            occurrence_id=occurrence_id,
+            person_id=person_id,
+            previous=previous,
+        )
+        return receipt_view(receipt)
+
+    async def undo_intake(self, receipt, actor_id):
+        message = "This change was edited or is now in use and could not be undone."
+        if receipt.action_type == "create_event":
+            row = await self.repo.event_snapshot(receipt.occurrence_id, lock=True)
+            if (
+                row is None
+                or self.event_revision(row) != receipt.applied_revision
+                or not await self.repo.event_is_empty(row[0], row[1])
+            ):
+                raise conflict(message)
+            await self.repo.remove_action_event(row[0], row[1])
+        else:
+            event, _, _ = await self.repo.plan_event(receipt.occurrence_id)
+            require_open(event)
+            person, _ = await self.repo.plan_person(
+                event.id, receipt.person_id, actor_id, lock=True
+            )
+            if receipt.action_type == "add_interests":
+                if settings.FAMILY_RECORD_INTERESTS_ENABLED:
+                    raise conflict(
+                        "Undo interests in the person's profile "
+                        "while family-record interests are enabled."
+                    )
+                if digest([person[1], person[0].interests]) != receipt.applied_revision:
+                    raise conflict(message)
+                person[0].interests = receipt.previous["interests"]
+                await self.repo.flush_plan()
+                current, envelope = await self.repo.plan_person(
+                    event.id, receipt.person_id, actor_id, lock=True
+                )
+                old = receipt.previous
+                if (
+                    envelope
+                    and old.get("plan_revision")
+                    and digest(self.row_snapshot(envelope)) == old["envelope"]
+                ):
+                    await self.repo.restore_prior_plan_revision(
+                        receipt, old["plan_revision"], self.plan_revision(current, envelope)
+                    )
+            else:
+                old = receipt.previous
+                member = await self.repo.group_member(old["group_id"], receipt.person_id, lock=True)
+                if member is None or digest(self.row_snapshot(member)) != receipt.applied_revision:
+                    raise conflict(message)
+                group = await self.repo.action_group(event.id, old["group_name"], lock=True)
+                await self.repo.remove_action_member(old["group_id"], receipt.person_id)
+                if (
+                    old["created_group"]
+                    and group
+                    and digest(self.row_snapshot(group)) == old["group_revision"]
+                ):
+                    await self.repo.remove_empty_action_group(old["group_id"])
+        receipt.undone_at = datetime.now(UTC)
+        return receipt_view(receipt)

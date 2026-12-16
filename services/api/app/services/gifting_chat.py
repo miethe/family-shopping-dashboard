@@ -2,7 +2,7 @@
 
 import re
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 from jose import JWTError, jwt
@@ -14,12 +14,15 @@ from app.schemas.gifting_action import ActionConfirmation, ActionRequest
 from app.schemas.gifting_chat import ChatReply, Followup, Message, Option, Selection
 from app.services.gifting import GiftingService
 from app.services.gifting_action import GiftingActionService, digest
+from app.services.gifting_assistant import require_chat
 
 AUDIENCE = "confetti-local-chat"
 PRICE = r"([0-9]{1,8}(?:\.[0-9]{1,2})?)"
 HELP = (
     "Ask who still needs gifts, plan gifts for a recipient, save an idea, "
-    "record a purchase, or set a recipient budget."
+    "record a purchase, or set a recipient budget. Add event Secret Santa on December 20; "
+    "put Taylor in group Teachers; Taylor likes puzzles and tea. "
+    "Dates without a year mean the next such date; every change needs review and confirmation."
 )
 GIFT_INTENTS = {"record_purchase", "save_idea"}
 
@@ -34,6 +37,9 @@ class Intent(BaseModel):
     event_name: str | None = None
     person_id: int | None = None
     create: bool = False
+    event_date: date | None = None
+    group_name: str | None = None
+    interests: list[str] | None = None
 
 
 def parse(message: str) -> Intent | None:
@@ -81,13 +87,58 @@ def parse(message: str) -> Intent | None:
             else "record_purchase"
         )
         return Intent(kind=kind, recipient=person, gift=gift, price=price, event_name=event)
+    if match := re.fullmatch(r"(?:add|create) event (.+?) on (.+)", message, re.I):
+        try:
+            event_date = parse_event_date(match[2])
+        except ValueError:
+            return Intent(kind="invalid_date")
+        return Intent(kind="create_event", event_name=match[1], event_date=event_date)
+    if match := re.fullmatch(r"(?:add (.+?) to group|put (.+?) in(?: group)?) (.+)", message, re.I):
+        first, second, group = match.groups()
+        return Intent(
+            kind="add_to_group", recipient=first or second, group_name=group, event_name=event
+        )
     if match := re.fullmatch(
         r"(?:add (?:a )?(?:recipient\s+)?|create recipient\s+)(.+)", message, re.I
     ):
         return Intent(kind="plan_recipient", recipient=match[1], event_name=event)
     if match := re.fullmatch(r"(?:we|i) need (?:to (?:get|buy) )?(.+?) gifts?", message, re.I):
         return Intent(kind="plan_recipient", recipient=match[1], event_name=event)
+    if match := re.fullmatch(r"(.+?) likes (.+)", message, re.I):
+        return Intent(
+            kind="add_interests",
+            recipient=match[1],
+            interests=re.split(r"\s+and\s+|\s*,\s*", match[2]),
+            event_name=event,
+        )
     return None
+
+
+def parse_event_date(value: str, today: date | None = None) -> date:
+    today = today or date.today()
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError:
+        pass
+    for fmt in ("%B %d, %Y", "%B %d %Y", "%b %d, %Y", "%b %d %Y"):
+        try:
+            return datetime.strptime(value.strip(), fmt).date()
+        except ValueError:
+            pass
+    for fmt in ("%B %d", "%b %d"):
+        try:
+            # Leap-year template lets February 29 resolve to its next valid occurrence.
+            parsed = datetime.strptime(value.strip() + " 2000", fmt + " %Y").date()
+        except ValueError:
+            continue
+        for year in range(today.year, today.year + 9):
+            try:
+                candidate = date(year, parsed.month, parsed.day)
+            except ValueError:
+                continue
+            if candidate >= today:
+                return candidate
+    raise ValueError("Use a full date or a month and day")
 
 
 def match_name(rows, value, key):
@@ -253,6 +304,7 @@ class GiftingChatService:
         return await self.resolve(intent, viewer, binding, continuing_gift=True)
 
     async def message(self, message: Message, viewer: int) -> ChatReply:
+        require_chat()
         binding = await self.binding(viewer)
         if message.continuation:
             payload = self.decode_continuation(message.continuation, viewer, binding)
@@ -272,6 +324,28 @@ class GiftingChatService:
         def ask(kind, reply, options=()):
             return self.continuation(viewer, binding, intent, kind, reply, options)
 
+        if intent.kind == "invalid_date":
+            return ChatReply(reply="Which date? Use a month and day, or YYYY-MM-DD, and ask again.")
+        if intent.kind == "create_event":
+            try:
+                request = ActionRequest.model_validate(
+                    {
+                        "request_id": uuid4(),
+                        "action": {
+                            "type": "create_event",
+                            "name": intent.event_name,
+                            "date": intent.event_date,
+                        },
+                    }
+                )
+                preview = await self.actions.preview(request, viewer)
+                return ChatReply(
+                    reply="Review the event name and full date before confirming.", preview=preview
+                )
+            except ValidationError:
+                return ChatReply(reply="Check the event name and date and try again.")
+            except AppException as exc:
+                return ChatReply(reply=exc.message)
         if not intent.occurrence_id or intent.event_name:
             events = [
                 (event, occasion)
@@ -418,6 +492,10 @@ class GiftingChatService:
             action["target"] = intent.target
         elif intent.kind == "set_budget":
             action["amount"] = intent.price
+        elif intent.kind == "add_to_group":
+            action["group_name"] = intent.group_name
+        elif intent.kind == "add_interests":
+            action["interests"] = intent.interests
         else:
             person = next(
                 (row for row in data["people"] if row["person_id"] == intent.person_id), None
@@ -457,7 +535,12 @@ class GiftingChatService:
             request = ActionRequest.model_validate({"request_id": uuid4(), "action": action})
             preview = await self.actions.preview(request, viewer)
         except ValidationError:
-            return ChatReply(reply="Check the recipient name, gift count, or amount and try again.")
+            return ChatReply(
+                reply=(
+                    "Check the names, gift count, amount, or interests "
+                    "(1 to 10 short entries) and try again."
+                )
+            )
         except AppException as exc:
             return ChatReply(reply=exc.message)
         if continuing_gift and preview.coverage.target_before != intent.target:

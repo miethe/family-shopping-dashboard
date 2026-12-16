@@ -15,8 +15,11 @@ from app.schemas.gifting_action import (
     GiftActionPreview,
 )
 from app.services.gifting_action import GiftingActionService
+from app.services.gifting_assistant import require_connector
 
-router = APIRouter(prefix="/gifting/actions", tags=["gifting actions"])
+router = APIRouter(
+    prefix="/gifting/actions", tags=["gifting actions"], dependencies=[Depends(require_connector)]
+)
 
 
 def service(session: AsyncSession = Depends(get_gift_db)) -> GiftingActionService:
