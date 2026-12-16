@@ -14,7 +14,6 @@ from app.models.gift_person import GiftPerson, GiftPersonRole
 from app.models.gifting_action import GiftingActionReceipt
 from app.models.occurrence import (
     OccurrenceGift,
-    OccurrenceGroup,
     OccurrenceGroupMember,
     RecipientEnvelope,
 )
@@ -108,21 +107,6 @@ class GiftingImportRepository(GiftingActionRepository):
             )
         )
         return set(rows)
-
-    async def add_event_group(self, occurrence_id: int, name: str):
-        group = OccurrenceGroup(
-            occurrence_id=occurrence_id, name=name, name_key=name.casefold(), shape="per_person"
-        )
-        self.session.add(group)
-        await self.session.flush()
-        return group
-
-    async def add_group_members(self, group_id: int, person_ids):
-        self.session.add_all(
-            OccurrenceGroupMember(group_id=group_id, person_id=person_id)
-            for person_id in sorted(person_ids)
-        )
-        await self.session.flush()
 
     def add_import_receipt(self, actor_id, request, digest, summary):
         row = GiftingActionReceipt(

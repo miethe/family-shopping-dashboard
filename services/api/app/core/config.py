@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     HOUSEHOLD_EMAILS: str = ""
     HOUSEHOLD_OWNER_USER_ID: int | None = Field(default=None, ge=1)
     FAMILY_RECORD_INTERESTS_ENABLED: bool = False
+    GIFTING_ASSISTANT: Literal["included", "byo", "off"] = "included"
     LOOKUP_PROVIDER: Literal["estate", "brave", "off"] = "off"
     LOOKUP_ESTATE_SEARCH_URL: str = ""
     LOOKUP_PREMIUM_REQUIRED: bool = False

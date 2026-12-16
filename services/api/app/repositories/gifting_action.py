@@ -4,7 +4,18 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import Integer, delete, exists, func, literal, literal_column, or_, select, text
+from sqlalchemy import (
+    Integer,
+    delete,
+    exists,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -20,7 +31,13 @@ from app.models.gift_reveal import GiftPurchaseAccount, GiftRecipientHold, GiftR
 from app.models.gifting_action import GiftingActionReceipt
 from app.models.list_item import ListItem
 from app.models.occasion import Occasion
-from app.models.occurrence import Occurrence, OccurrenceGift, RecipientEnvelope
+from app.models.occurrence import (
+    Occurrence,
+    OccurrenceGift,
+    OccurrenceGroup,
+    OccurrenceGroupMember,
+    RecipientEnvelope,
+)
 from app.models.person import Person
 from app.models.person_binding import PersonBinding
 from app.models.store import GiftStore
@@ -332,13 +349,16 @@ class GiftingActionRepository(GiftingRepository):
         *,
         person_id=None,
         previous=None,
+        occurrence_id=None,
     ):
         row = GiftingActionReceipt(
             id=uuid4(),
             actor_id=actor_id,
             request_id=request.request_id,
             action_type=request.action.type,
-            occurrence_id=request.action.occurrence_id,
+            occurrence_id=occurrence_id
+            if occurrence_id is not None
+            else request.action.occurrence_id,
             person_id=person_id if person_id is not None else request.action.person_id,
             gift_id=item.gift_id if item is not None else None,
             placement_id=item.id if item is not None else None,
@@ -421,3 +441,140 @@ class GiftingActionRepository(GiftingRepository):
         )
         await self.session.execute(delete(Gift.__table__).where(Gift.__table__.c.id == gift_id))
         receipt.undone_at = datetime.now(UTC)
+
+    async def lock_event_names(self):
+        if self.postgres:
+            await self.session.execute(
+                text("LOCK TABLE occasions, occurrences IN SHARE ROW EXCLUSIVE MODE")
+            )
+
+    async def matching_events(self, name, date):
+        rows = await self.session.execute(
+            select(Occasion.name)
+            .join(Occurrence, Occurrence.occasion_id == Occasion.id)
+            .where(Occurrence.date == date)
+        )
+        return any(label.strip().casefold() == name.casefold() for label in rows.scalars())
+
+    async def add_action_event(self, action):
+        occasion = Occasion(name=action.name, date=action.date, type=action.occasion_type)
+        self.session.add(occasion)
+        await self.session.flush()
+        event = Occurrence(occasion_id=occasion.id, date=action.date)
+        self.session.add(event)
+        await self.session.flush()
+        return event
+
+    async def event_snapshot(self, event_id, *, lock=False):
+        query = (
+            select(Occurrence, Occasion, self.revision(Occurrence), self.revision(Occasion))
+            .join(Occasion, Occasion.id == Occurrence.occasion_id)
+            .where(Occurrence.id == event_id)
+            .execution_options(populate_existing=True)
+        )
+        if lock:
+            query = query.with_for_update()
+        return (await self.session.execute(query)).one_or_none()
+
+    async def event_is_empty(self, event, occasion):
+        checks = []
+        # Include even concealed dependents without describing them in a conflict.
+        for table in Base.metadata.tables.values():
+            for fk in table.foreign_keys:
+                if fk.column.table is Occurrence.__table__:
+                    checks.append(exists().where(fk.parent == event.id))
+                elif fk.column.table is Occasion.__table__ and table is not Occurrence.__table__:
+                    checks.append(exists().where(fk.parent == occasion.id))
+        checks.append(
+            exists().where(Occurrence.occasion_id == occasion.id, Occurrence.id != event.id)
+        )
+        for model, kind, identifier in (
+            (Comment, "occurrence", event.id),
+            (Comment, "occasion", occasion.id),
+            (EntityBudget, "occurrence", event.id),
+            (EntityBudget, "occasion", occasion.id),
+        ):
+            table = model.__table__.c
+            type_col = table.parent_type if model is Comment else table.entity_type
+            id_col = table.parent_id if model is Comment else table.entity_id
+            checks.append(exists().where(type_col == kind, id_col == identifier))
+        return not await self.session.scalar(select(or_(*checks)))
+
+    async def remove_action_event(self, event, occasion):
+        await self.session.execute(delete(Occurrence).where(Occurrence.id == event.id))
+        await self.session.execute(delete(Occasion).where(Occasion.id == occasion.id))
+
+    async def action_group(self, occurrence_id, name, *, lock=False):
+        query = (
+            select(OccurrenceGroup, self.revision(OccurrenceGroup))
+            .where(
+                OccurrenceGroup.occurrence_id == occurrence_id,
+                OccurrenceGroup.name_key == name.casefold(),
+            )
+            .execution_options(populate_existing=True)
+        )
+        if lock:
+            query = query.with_for_update()
+        return (await self.session.execute(query)).one_or_none()
+
+    async def group_member(self, group_id, person_id, *, lock=False):
+        query = (
+            select(OccurrenceGroupMember, self.revision(OccurrenceGroupMember))
+            .where(
+                OccurrenceGroupMember.group_id == group_id,
+                OccurrenceGroupMember.person_id == person_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if lock:
+            query = query.with_for_update()
+        return (await self.session.execute(query)).one_or_none()
+
+    async def remove_action_member(self, group_id, person_id):
+        await self.session.execute(
+            delete(OccurrenceGroupMember).where(
+                OccurrenceGroupMember.group_id == group_id,
+                OccurrenceGroupMember.person_id == person_id,
+            )
+        )
+
+    async def remove_empty_action_group(self, group_id):
+        if not await self.session.scalar(
+            select(exists().where(OccurrenceGroupMember.group_id == group_id))
+        ):
+            await self.session.execute(
+                delete(OccurrenceGroup).where(OccurrenceGroup.id == group_id)
+            )
+
+    async def add_event_group(self, occurrence_id: int, name: str):
+        group = OccurrenceGroup(
+            occurrence_id=occurrence_id, name=name, name_key=name.casefold(), shape="per_person"
+        )
+        self.session.add(group)
+        await self.session.flush()
+        return group
+
+    async def add_group_members(self, group_id: int, person_ids):
+        self.session.add_all(
+            OccurrenceGroupMember(group_id=group_id, person_id=person_id)
+            for person_id in sorted(person_ids)
+        )
+        await self.session.flush()
+
+    async def restore_prior_plan_revision(self, receipt, before, after):
+        # A compensated interest write is the only change allowed between these versions.
+        # Keep other edits protected by matching the complete prior plan revision.
+        await self.session.execute(
+            update(GiftingActionReceipt)
+            .where(
+                GiftingActionReceipt.actor_id == receipt.actor_id,
+                GiftingActionReceipt.occurrence_id == receipt.occurrence_id,
+                GiftingActionReceipt.person_id == receipt.person_id,
+                GiftingActionReceipt.action_type.in_(
+                    ["create_recipient", "plan_recipient", "set_budget"]
+                ),
+                GiftingActionReceipt.undone_at.is_(None),
+                GiftingActionReceipt.applied_revision == before,
+            )
+            .values(applied_revision=after)
+        )

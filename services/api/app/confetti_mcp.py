@@ -30,6 +30,16 @@ from app.services.gifting_agent import PREFIX as CREDENTIAL_PREFIX
 from app.services.gifting_agent import credential_digest
 
 PREFIX = "/api/v1"
+# Static, viewer-safe refusals from the reviewed interface. Other backend text
+# remains concealed behind the existing generic status messages.
+PLAIN_REFUSALS = {
+    "An event with that name and date already exists.",
+    "This recipient is already in that group.",
+    "Those interests are already recorded.",
+    "Add interests in the person's profile while family-record interests are enabled.",
+    "The gifting assistant is off on this instance.",
+    "The gifting assistant is off; new pairing is disabled.",
+}
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 REVIEWED_WRITE = ToolAnnotations(
     readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False
@@ -194,6 +204,13 @@ class ConfettiAPI:
         if response.status_code == 401:
             raise NotPairedError("Approve this pairing from your signed-in Confetti account.")
         if response.status_code >= 300:
+            if response.status_code in {403, 409}:
+                try:
+                    message = response.json().get("error", {}).get("message")
+                except (ValueError, AttributeError):
+                    message = None
+                if isinstance(message, str) and message in PLAIN_REFUSALS:
+                    raise RuntimeError(message)
             messages = {
                 403: "This account cannot access that Confetti operation.",
                 404: "Confetti could not find that record in this account's view.",
@@ -234,17 +251,26 @@ def preview_details(preview):
 def approval_text(preview: ActionPreview, email: str) -> str:
     action = preview.action.model_dump(mode="json")
     operation = action.pop("type").replace("_", " ")
-    event_id = action.pop("occurrence_id")
+    event_id = action.pop("occurrence_id", None)
     person_id = action.pop("person_id", None)
     recipient_id = f" (#{person_id})" if person_id is not None else ""
     coverage = preview.coverage
+    if preview.action.type == "add_interests":
+        action.pop("interests", None)
     lines = [
         f"Account: {email}",
-        f"Event: {preview.occurrence_name} ({preview.occurrence_date}, #{event_id})",
+        f"Event: {preview.occurrence_name} ({preview.occurrence_date}"
+        + (f", #{event_id})" if event_id is not None else ", new event)"),
         f"Recipient: {preview.recipient_name}{recipient_id}",
         f"Change: {operation}",
         ", ".join(f"{key.replace('_', ' ')}: {value}" for key, value in action.items()),
     ]
+    if preview.action.type == "add_to_group":
+        lines.append(
+            "Group: " + ("create new group" if preview.group_is_new else "add to existing group")
+        )
+    if preview.action.type == "add_interests":
+        lines.append("Interests to append: " + ", ".join(preview.interests_added or []))
     if preview.gift_name is not None:
         lines.append(f"Gift: {preview.gift_name} · quantity {preview.gift_quantity}")
         if action.get("unit_price") is None:
@@ -305,7 +331,10 @@ def create_server(api, approve=mac_approval):
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     async def gifting_preview(action: GiftingOperation) -> dict[str, Any]:
-        """Review one exact gift, budget, or recipient change. A target must be explicit."""
+        """Review one exact event, group, interests, gift, budget, or recipient change.
+
+        A target must be explicit.
+        """
         profile, token = await viewer()
         request_id = uuid4()
         data = await api.request(
