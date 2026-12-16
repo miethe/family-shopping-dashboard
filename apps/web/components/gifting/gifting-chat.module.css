@@ -70,11 +70,24 @@
 .error { color: rgb(var(--cranberry)); }
 .composer { border-top: 1px solid rgb(var(--line)); }
 .composer > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: end; }
+.composerActions { display: flex; align-items: center; gap: .375rem; }
+.composerActions button { min-width: 44px; min-height: 44px; }
 .composer textarea { resize: vertical; max-height: 9rem; }
 
 @media (max-width: 767px) {
-  .panel { max-height: max(29rem, calc(100dvh - 16rem - env(safe-area-inset-bottom))); }
+  .panel {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-height: 0;
+    max-height: none;
+  }
   .event, .thread, .composer { padding: .75rem; }
+  .thread {
+    min-height: min(12rem, 24dvh);
+    max-height: clamp(8rem, 27dvh, 24rem);
+  }
+  .composer > div { display: flex; flex-wrap: wrap; }
+  .composer textarea { flex: 1 1 min(100%, 9rem); }
+  .composerActions { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
   .followup .controls { display: grid; }
   .followup .controls button { justify-content: flex-start; text-align: left; }
 }

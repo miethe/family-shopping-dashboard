@@ -48,6 +48,7 @@ final class AppModel {
     var christmas = false
     var loaded = false
     var web: WebDestination?
+    private var webRecoveryUsed = false
     var native: WebDestination?
     var addIdea = false
     var captureSaved = false
@@ -181,6 +182,7 @@ final class AppModel {
             clearData()
             offlineUserID = retainedUser
             signedIn = false
+            credential = nil
             web = nil; native = nil; showIdeas = false
             error = apiError.localizedDescription
         } else if let apiError = problem as? APIError, apiError.isUnauthorized {
@@ -359,6 +361,7 @@ final class AppModel {
         appleNonce = nil
         appleNeedsPassword = false
         presentationRevision += 1
+        web = nil
         sessionChanging = true
         defer { sessionChanging = false }
         bindExtensions(to: nil)
@@ -369,6 +372,7 @@ final class AppModel {
 
     private func clearData() {
         presentationRevision += 1
+        web = nil
         appleLinkStatus = nil
         appleLinkError = nil
         offerAppleLinkAfterPassword = false
@@ -387,7 +391,9 @@ final class AppModel {
         await importSharedIdeas()
         guard revision == presentationRevision, signedIn, !sessionChanging else { return }
         do {
-            credential = try await client.usableSession()
+            let refreshed = try await client.usableSession()
+            guard revision == presentationRevision, !sessionChanging else { return }
+            credential = refreshed
             let user = try await client.me()
             guard revision == presentationRevision, !sessionChanging else { return }
             if let previous = account, previous != address + "#" + String(user.id) {
@@ -463,7 +469,50 @@ final class AppModel {
         if path == "/ideas" { showIdeas = true }
         else if path.hasPrefix("/people/") || path.hasPrefix("/gifts/") || path.hasPrefix("/occasions/") {
             native = WebDestination(path: path, title: title)
-        } else { web = WebDestination(path: path, title: title) }
+        } else {
+            webRecoveryUsed = false
+            web = WebDestination(path: path, title: title)
+        }
+    }
+
+    func recoverWebSession(
+        _ issue: WebSessionIssue, destination: WebDestination, origin: ServerAddress,
+        presented: SessionCredential
+    ) async -> WebRecoveryResult {
+        let revision = presentationRevision
+        func isCurrent() -> Bool {
+            !Task.isCancelled && signedIn && !sessionChanging && web?.id == destination.id &&
+                revision == presentationRevision && address == origin.url.absoluteString
+        }
+        guard isCurrent() else { return .blocked }
+        if issue == .logout {
+            await signOut()
+            return .blocked
+        }
+        do {
+            let recovered = try await client.recoverWebSession(
+                presented, at: origin, rejected: issue == .unauthorized, allowReplacement: !webRecoveryUsed
+            )
+            guard isCurrent(), !webRecoveryUsed, let recovered else { return .blocked }
+            webRecoveryUsed = true
+            credential = recovered
+            return .recovered(recovered)
+        } catch {
+            guard isCurrent() else { return .blocked }
+            if let apiError = error as? APIError {
+                if apiError == .expiredSession {
+                    handle(apiError)
+                    return .blocked
+                }
+                if case .server(let status, _) = apiError, status == 429 || status >= 500 {
+                    return .retry
+                }
+            }
+            if error is URLError {
+                return .retry
+            }
+            return .blocked
+        }
     }
     private func ideaJournal() -> IdeaQueue {
         if let queue { return queue }
@@ -586,7 +635,7 @@ final class AppModel {
 }
 
 struct WebDestination: Identifiable {
-    var id: String { path }
+    let id = UUID()
     let path: String
     let title: String
 }

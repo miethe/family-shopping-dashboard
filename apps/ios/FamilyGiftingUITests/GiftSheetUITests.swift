@@ -102,7 +102,7 @@ final class GiftSheetUITests: XCTestCase {
     func testPasteLinkReviewThenPickLookupResults() {
         let app = launchGifts(lookup: "available")
         app.buttons["Add gift"].tap()
-        pasteLink("https://cloud-cart.example/blocks", into: app)
+        guard pasteLink("https://cloud-cart.example/blocks", into: app) else { return }
         let confirm = app.buttons["Looks right"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Save idea"].isEnabled)
@@ -143,7 +143,7 @@ final class GiftSheetUITests: XCTestCase {
         let app = launchGifts()
         app.buttons["Add gift"].tap()
         let link = "https://cloud-cart.example/refused"
-        pasteLink(link, into: app)
+        guard pasteLink(link, into: app) else { return }
         let refusal = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "That shop would not share details. We kept the link.")).firstMatch
         XCTAssertTrue(refusal.waitForExistence(timeout: 8))
         XCTAssertEqual(app.textFields["gift-link"].value as? String, link)
@@ -176,18 +176,40 @@ final class GiftSheetUITests: XCTestCase {
     }
 
     @MainActor
-    private func pasteLink(_ url: String, into app: XCUIApplication) {
-        UIPasteboard.general.string = url
+    private func pasteLink(_ url: String, into app: XCUIApplication) -> Bool {
         let field = app.textFields["gift-link"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.press(forDuration: 1.2)
+        guard field.waitForExistence(timeout: 5) else {
+            XCTFail("Gift link field did not appear")
+            return false
+        }
         let paste = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Paste")).firstMatch
-        if paste.waitForExistence(timeout: 4) { paste.tap() }
-        else { field.typeKey("v", modifierFlags: .command) }
         let allow = app.alerts.buttons["Allow Paste"]
-        if allow.exists { allow.tap() }
-        XCTAssertEqual(field.value as? String, url)
-        field.typeText("\n")
+        let pasteResult = NSPredicate { _, _ in field.value as? String == url || allow.exists }
+
+        for _ in 0..<2 {
+            field.tap()
+            UIPasteboard.general.string = url
+            field.press(forDuration: 1.2)
+            if paste.waitForExistence(timeout: 4) { paste.tap() }
+            else { field.typeKey("v", modifierFlags: .command) }
+
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pasteResult, object: nil)], timeout: 3)
+            if allow.exists {
+                allow.tap()
+                let pasted = NSPredicate(format: "value == %@", url)
+                _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pasted, object: field)], timeout: 3)
+            }
+
+            let value = field.value as? String
+            if value == url {
+                field.typeText("\n")
+                return true
+            }
+            guard value == field.placeholderValue || value == "" else { break }
+        }
+
+        XCTFail("Pasting \(url) into the gift link field left \(String(describing: field.value))")
+        return false
     }
 
     @MainActor

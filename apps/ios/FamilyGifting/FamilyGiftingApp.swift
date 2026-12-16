@@ -60,11 +60,13 @@ struct RootView: View {
         .sheet(isPresented: $model.addIdea, onDismiss: { if model.captureSaved { model.captureSaved = false; model.showIdeas = true } }) { AddIdeaView(model: model) }
         .sheet(item: $model.web, onDismiss: { Task { await model.resume() } }) { destination in
             NavigationStack {
-                if let credential = model.credential, let origin = URL(string: model.address) {
-                    SessionWebView(origin: origin, path: destination.path, token: credential.accessToken,
-                                   expiresAt: credential.expiresAt, onSessionExpired: {
-                        Task { await model.signOut(); model.error = "Your session has ended. Please sign in again." }
-                    }, isPreview: model.fixture)
+                if model.web?.id == destination.id, model.signedIn, let credential = model.credential,
+                   let origin = try? ServerAddress(model.address) {
+                    SessionWebView(origin: origin.url, path: destination.path, credential: credential,
+                                   isPreview: model.fixture) { issue, presented in
+                        await model.recoverWebSession(issue, destination: destination, origin: origin, presented: presented)
+                    }
+                    .id(destination.id)
                     .navigationTitle(destination.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.web = nil } } }
@@ -93,7 +95,9 @@ struct AppShell: View {
                     ToolbarItem(placement: .topBarLeading) {
                         TogetherBow(size: 30).accessibilityLabel("Family Gifting")
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Chat") { model.open("/chat", title: "Chat") }
+                            .frame(minWidth: 44, minHeight: 44)
                         Button { model.addIdea = true } label: { Label("Add idea", systemImage: "plus") }
                             .frame(minWidth: 44, minHeight: 44)
                     }

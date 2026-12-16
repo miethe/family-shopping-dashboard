@@ -195,6 +195,60 @@ public actor APIClient {
         return try saveToken(token, userID: previous?.userID)
     }
 
+    /// Recover an embedded page without revoking the native session on a web 401.
+    public func recoverWebSession(
+        _ presented: SessionCredential, at origin: ServerAddress, rejected: Bool, allowReplacement: Bool = true
+    ) async throws -> SessionCredential? {
+        guard address == origin, presented.origin == nil || presented.origin == origin.url else {
+            throw APIError.sessionChanged
+        }
+        guard !tokenRevoked, let saved = try tokenStore.read(), !saved.accessToken.isEmpty else {
+            throw APIError.missingSession
+        }
+        let sameAccess = saved.accessToken == presented.accessToken
+        guard saved.origin == nil || saved.origin == origin.url,
+              saved.userID == presented.userID, sameAccess || saved.userID != nil else {
+            throw APIError.sessionChanged
+        }
+
+        let canRotate = nativeSessionsEnabled && saved.refreshToken != nil
+        if !allowReplacement && (!sameAccess || canRotate) { return nil }
+        let revision = sessionRevision
+        let recovered: SessionCredential?
+        if sameAccess && rejected && saved.expiresAt > .now {
+            guard canRotate else {
+                try await confirmWebRejection(saved, at: origin, revision: revision)
+                // The session is still good. Let the page reload with it once, then stop.
+                return allowReplacement ? saved : nil
+            }
+            recovered = try await rotate(saved)
+        } else {
+            recovered = try await usableSession()
+        }
+        guard revision == sessionRevision else { throw APIError.sessionChanged }
+        guard let recovered, recovered.expiresAt > .now else { throw APIError.expiredSession }
+        // Rotation must advance the bearer, otherwise reloading would replay the failure.
+        return recovered.accessToken == presented.accessToken ? nil : recovered
+    }
+
+    private func confirmWebRejection(_ credential: SessionCredential, at origin: ServerAddress, revision: Int) async throws {
+        // A page can report a 401 from an API call unrelated to session validity.
+        var request = URLRequest(url: try origin.endpoint("/api/v1/auth/me", query: []))
+        request.setValue("Bearer \(credential.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let response = try await transport.send(request)
+        try Task.checkCancellation()
+        guard sessionRevision == revision, try tokenStore.read() == credential else { throw APIError.sessionChanged }
+        if response.statusCode == 401 {
+            // Preserve the identity used by the offline journal, including legacy token fingerprints.
+            try tokenStore.write(SessionCredential(accessToken: credential.accessToken, expiresAt: .distantPast,
+                                                   origin: origin.url, userID: credential.userID))
+            sessionRevision += 1
+            throw APIError.expiredSession
+        }
+        guard (200..<300).contains(response.statusCode) else { throw APIError.response(response) }
+    }
+
     private func rotate(_ credential: SessionCredential) async throws -> SessionCredential {
         if let rotation { return try await rotation.value }
         guard let refresh = credential.refreshToken, credential.refreshExpiresAt.map({ $0 > .now }) == true else {
@@ -216,7 +270,7 @@ public actor APIClient {
         let body = try WireFormat.encoder().encode(RefreshRequest(refreshToken: refresh))
         let token: TokenResponse
         do {
-            token = try await sendRotation(body, startedAt: start)
+            token = try await sendRotation(body, startedAt: start, revision: revision)
         } catch let error as URLError {
             guard revision == sessionRevision else { throw APIError.sessionChanged }
             if requestWasNeverSent(error) && credential.refreshStartedAt == nil {
@@ -224,17 +278,19 @@ public actor APIClient {
             }
             guard error.code == .timedOut || error.code == .networkConnectionLost,
                   Date.now.timeIntervalSince(start) < 25 else { throw error }
-            let recovered = try await sendRotation(body, startedAt: start)
+            let recovered = try await sendRotation(body, startedAt: start, revision: revision)
             return try finishRotation(recovered, credential: credential, revision: revision, start: start)
         }
         return try finishRotation(token, credential: credential, revision: revision, start: start)
     }
 
-    private func sendRotation(_ body: Data, startedAt: Date) async throws -> TokenResponse {
+    private func sendRotation(_ body: Data, startedAt: Date, revision: Int) async throws -> TokenResponse {
+        guard revision == sessionRevision else { throw APIError.sessionChanged }
         guard Date.now.timeIntervalSince(startedAt) < 25 else { throw APIError.expiredSession }
         do {
             return try await request("/api/v1/auth/session/refresh", method: "POST", body: body, authenticated: false)
         } catch let error as APIError where error.isUnauthorized {
+            guard revision == sessionRevision else { throw APIError.sessionChanged }
             // The stored account still identifies the offline journal. A fresh login is required.
             if let saved = try savedCredential() {
                 let expired = SessionCredential(accessToken: saved.accessToken, expiresAt: .distantPast,

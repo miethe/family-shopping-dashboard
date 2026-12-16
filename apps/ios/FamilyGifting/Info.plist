@@ -44,6 +44,10 @@
 	<string>Take a photo to show what a gift looks like.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to your family's gifting server on your home network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Use the microphone to dictate a chat draft.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe your speech on this device for a chat draft.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Montserrat-Bold.otf</string>

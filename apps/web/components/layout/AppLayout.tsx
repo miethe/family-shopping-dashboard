@@ -7,7 +7,8 @@ import { navItems, isDestinationActive } from './nav-config';
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname=usePathname();
   const label=navItems.find(i=>isDestinationActive(pathname,i.href))?.label || 'Your family';
-  return <div className="club-shell">
+  const isChat = pathname === '/chat' || pathname === '/chat/';
+  return <div className={isChat ? 'club-shell club-shell--chat' : 'club-shell'}>
     <a href="#main-content" className="club-skip">Skip to main content</a>
     <DesktopNav/>
     <div className="club-content min-w-0">

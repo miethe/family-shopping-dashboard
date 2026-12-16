@@ -66,6 +66,8 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         NSCameraUsageDescription: Take a photo to show what a gift looks like.
         NSLocalNetworkUsageDescription: Connect to your family's gifting server on your home network.
+        NSMicrophoneUsageDescription: Use the microphone to dictate a chat draft.
+        NSSpeechRecognitionUsageDescription: Transcribe your speech on this device for a chat draft.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         UISupportedInterfaceOrientations:
