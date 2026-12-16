@@ -40,11 +40,11 @@ function Review({ preview }: { preview: ChatPreview }) {
   return <>
     <h2 id="chat-review">Review change</h2>
     <p className={styles.actionTitle}>{actionLabels[action.type]}</p>
-    <p>{preview.recipient_name} · {preview.occurrence_name} · {dateLabel(preview.occurrence_date)}</p>
+    {action.type !== 'create_event' && <p>{preview.recipient_name} · {preview.occurrence_name} · {dateLabel(preview.occurrence_date)}</p>}
     <dl className={styles.changes}>
       {action.type === 'create_event' && <>
         <div><dt>Event</dt><dd>{action.name}</dd></div>
-        <div><dt>Date</dt><dd>{action.date}</dd></div>
+        <div><dt>Date</dt><dd>{dateLabel(action.date)}</dd></div>
       </>}
       {action.type === 'add_to_group' && <div><dt>Group</dt><dd>{action.group_name} · {preview.group_is_new ? 'New group' : 'Existing group'}</dd></div>}
       {action.type === 'add_interests' && <div><dt>Interests to add</dt><dd>{preview.interests_added?.join(', ')}</dd></div>}
@@ -273,7 +273,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
       if (!isCurrent()) return;
       const saved = await store.save({ receiptId: result.receipt_id }, isCurrent);
       if (!isCurrent()) return;
-      const description = review ? `${actionLabels[result.type]} · ${review.recipient_name} · ${review.occurrence_name}` : actionLabels[result.type];
+      const description = review ? [actionLabels[result.type], review.recipient_name, review.occurrence_name].filter(Boolean).join(' · ') : actionLabels[result.type];
       setReceipt({ result, description, recovered: !review && gift?.requestId !== request_id });
       setConfirmation(null);
       if (!saved) setError('The change was saved. Its confirmation may need to be retried after reload.');
@@ -350,7 +350,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
           }, 'Continue with gift')}>Continue with gift</Button>
           <Button type="button" variant="outline" disabled={Boolean(pending)} onClick={() => setGift(undefined)}>Cancel gift</Button>
         </div>}
-        {receipt.result.type === 'create_event' && receipt.result.status === 'applied' && <Button type="button" variant="outline" disabled={Boolean(pending || preview || followup)} onClick={() => {
+        {receipt.result.type === 'create_event' && receipt.result.status === 'applied' && receipt.result.occurrence_id !== eventId && <Button type="button" variant="outline" disabled={Boolean(pending || preview || followup)} onClick={() => {
           setEventId(receipt.result.occurrence_id);
           resetConversation();
         }}>Switch to created event</Button>}

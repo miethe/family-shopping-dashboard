@@ -360,7 +360,7 @@ const interestsPreview: ChatPreview = {
 };
 
 it.each([
-  { preview: eventPreview, phrase: 'Add event Synthetic Santa on December 20', detail: '2027-12-20' },
+  { preview: eventPreview, phrase: 'Add event Synthetic Santa on December 20', detail: 'EventSynthetic SantaDateDec 20, 2027' },
   { preview: groupPreview, phrase: 'Put Robin Sample in Teachers', detail: 'Teachers · New group' },
   { preview: interestsPreview, phrase: 'Robin Sample likes puzzles and tea', detail: 'puzzles, tea' },
 ])('reviews, confirms and undoes $preview.action.type', async ({ preview, phrase, detail }) => {
@@ -380,7 +380,11 @@ it.each([
   expect(calls.filter(call => call.path === confirmPath)).toHaveLength(0);
   await user.click(button('Confirm change'));
   expect(await screen.findByText('Change saved')).toBeVisible();
-  if (preview.action.type === 'create_event') expect(button('Switch to created event')).toBeEnabled();
+  if (preview.action.type === 'create_event') {
+    expect(review).not.toHaveTextContent('·');
+    expect(screen.getByText('Create event · Synthetic Santa')).toBeVisible();
+    expect(button('Switch to created event')).toBeEnabled();
+  }
   expect(calls.find(call => call.path === confirmPath)?.body).toEqual(actionBody(preview));
   await user.click(button('Undo'));
   expect(await screen.findByText('Change undone')).toBeVisible();
