@@ -345,3 +345,60 @@ describe('signed-in gifting chat', () => {
   });
 
 });
+
+const eventPreview: ChatPreview = {
+  ...add, occurrence_name: 'Synthetic Santa', occurrence_date: '2027-12-20', recipient_name: '',
+  action: { type: 'create_event', name: 'Synthetic Santa', date: '2027-12-20', occasion_type: 'other' },
+};
+const groupPreview: ChatPreview = {
+  ...add, action: { type: 'add_to_group', occurrence_id: 42, person_id: 9, group_name: 'Teachers' },
+  group_is_new: true,
+};
+const interestsPreview: ChatPreview = {
+  ...add, action: { type: 'add_interests', occurrence_id: 42, person_id: 9, interests: ['puzzles', 'PUZZLES', 'tea'] },
+  interests_added: ['puzzles', 'tea'],
+};
+
+it.each([
+  { preview: eventPreview, phrase: 'Add event Synthetic Santa on December 20', detail: '2027-12-20' },
+  { preview: groupPreview, phrase: 'Put Robin Sample in Teachers', detail: 'Teachers · New group' },
+  { preview: interestsPreview, phrase: 'Robin Sample likes puzzles and tea', detail: 'puzzles, tea' },
+])('reviews, confirms and undoes $preview.action.type', async ({ preview, phrase, detail }) => {
+  const result = { ...receipt, type: preview.action.type, occurrence_id: preview.action.type === 'create_event' ? 99 : 42, gift_id: null, placement_id: null };
+  replyToPost = ({ path }) => {
+    if (path === messagePath) return respond('Review this change.', preview);
+    if (path === confirmPath || path === receiptPath) return result;
+    if (path === undoPath) return { ...result, status: 'undone' };
+    throw new Error(`Unexpected path: ${path}`);
+  };
+  const user = userEvent.setup();
+  mount(preview.action.type === 'create_event' ? undefined : 42);
+  await send(user, phrase);
+  const review = await screen.findByRole('region', { name: 'Review change' });
+  expect(review).toHaveTextContent(detail);
+  expect(within(review).queryByText('Still needed')).toBeNull();
+  expect(calls.filter(call => call.path === confirmPath)).toHaveLength(0);
+  await user.click(button('Confirm change'));
+  expect(await screen.findByText('Change saved')).toBeVisible();
+  if (preview.action.type === 'create_event') expect(button('Switch to created event')).toBeEnabled();
+  expect(calls.find(call => call.path === confirmPath)?.body).toEqual(actionBody(preview));
+  await user.click(button('Undo'));
+  expect(await screen.findByText('Change undone')).toBeVisible();
+});
+
+it('renders an existing group without claiming to create it', async () => {
+  replyToPost = () => respond('Review.', { ...groupPreview, group_is_new: false });
+  const user = userEvent.setup();
+  mount(42);
+  await send(user, 'Add Robin Sample to group Teachers');
+  expect(await screen.findByText('Teachers · Existing group')).toBeVisible();
+});
+
+it('shows the instance setting refusal plainly', async () => {
+  replyToPost = () => Response.json({ error: { code: 'FORBIDDEN', message: 'In-app chat is disabled. Use your paired connector with your own agent subscription.' } }, { status: 403 });
+  const user = userEvent.setup();
+  mount(42);
+  await send(user, 'Who still needs gifts?');
+  expect(await screen.findByRole('alert')).toHaveTextContent('In-app chat is disabled. Use your paired connector');
+  expect(calls.filter(call => call.path === confirmPath)).toHaveLength(0);
+});

@@ -20,6 +20,9 @@ import styles from './gifting-chat.module.css';
 
 const actionLabels: Record<ChatPreview['action']['type'], string> = {
   create_recipient: 'Create and add recipient',
+  create_event: 'Create event',
+  add_to_group: 'Add recipient to group',
+  add_interests: 'Add interests',
   plan_recipient: 'Add recipient to the plan',
   save_idea: 'Save gift idea',
   record_purchase: 'Record purchased gift',
@@ -31,20 +34,27 @@ function Review({ preview }: { preview: ChatPreview }) {
   const { action, coverage } = preview;
   const planning = action.type === 'plan_recipient' || action.type === 'create_recipient';
   const existingGift = action.type === 'mark_bought';
-  const gift = 'name' in action && action.type !== 'create_recipient' ? action.name : preview.gift_name;
+  const gift = 'name' in action && action.type !== 'create_recipient' && action.type !== 'create_event' ? action.name : preview.gift_name;
+  const intake = ['create_event', 'add_to_group', 'add_interests'].includes(action.type);
   const quantity = 'quantity' in action ? action.quantity : preview.gift_quantity;
   return <>
     <h2 id="chat-review">Review change</h2>
     <p className={styles.actionTitle}>{actionLabels[action.type]}</p>
     <p>{preview.recipient_name} · {preview.occurrence_name} · {dateLabel(preview.occurrence_date)}</p>
     <dl className={styles.changes}>
+      {action.type === 'create_event' && <>
+        <div><dt>Event</dt><dd>{action.name}</dd></div>
+        <div><dt>Date</dt><dd>{action.date}</dd></div>
+      </>}
+      {action.type === 'add_to_group' && <div><dt>Group</dt><dd>{action.group_name} · {preview.group_is_new ? 'New group' : 'Existing group'}</dd></div>}
+      {action.type === 'add_interests' && <div><dt>Interests to add</dt><dd>{preview.interests_added?.join(', ')}</dd></div>}
       {gift && <div><dt>Gift</dt><dd>{gift}</dd></div>}
       {quantity != null && <div><dt>Quantity</dt><dd>{quantity}</dd></div>}
       {existingGift ? <div><dt>Price per gift</dt><dd>{money(preview.unit_price_before)} → {money(action.unit_price ?? preview.unit_price_before)}</dd></div> :
         'unit_price' in action && <div><dt>Price per gift</dt><dd>{money(action.unit_price)}</dd></div>}
       {'amount' in action && <div><dt>Budget</dt><dd>{money(preview.budget_before)} → {money(action.amount)}</dd></div>}
       {'target' in action && <div><dt>Gift target</dt><dd>{coverage?.target_before ?? 'Not set'} → {action.target}</dd></div>}
-      {coverage && <>
+      {coverage && !intake && <>
         <div><dt>Ideas</dt><dd>{coverage.ideas_before} → {coverage.ideas_after}</dd></div>
         <div><dt>Bought</dt><dd>{coverage.bought_before} → {coverage.bought_after}</dd></div>
         <div><dt>Still needed</dt><dd>{planning && coverage.target_before == null ? 'Not set' : coverage.remaining_before} → {coverage.remaining_after}</dd></div>
@@ -103,7 +113,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
   const store = useMemo(() => chatRecovery(viewer, token), [viewer, token]);
   const secureRecovery = globalThis.isSecureContext !== false && Boolean(globalThis.crypto?.subtle);
   const event = events.find(item => item.id === eventId);
-  const receipt = lastReceipt?.result.occurrence_id === event?.id ? lastReceipt : undefined;
+  const receipt = lastReceipt?.result.type === 'create_event' || lastReceipt?.result.occurrence_id === event?.id ? lastReceipt : undefined;
   const followup = response?.followup;
   const preview = response?.preview;
   const choosing = Boolean(followup && followup.kind !== 'target' && followup.options.length);
@@ -123,7 +133,7 @@ function Conversation({ viewer, token, initialEvent, events }: {
       if (!ownsSession()) return;
       if (recovery && 'pending' in recovery) {
         setConfirmation(recovery.pending);
-        setEventId(recovery.pending.action.occurrence_id);
+        if (recovery.pending.action.type !== 'create_event') setEventId(recovery.pending.action.occurrence_id);
         return;
       }
       if (recovery && 'receiptId' in recovery) {
@@ -173,7 +183,9 @@ function Conversation({ viewer, token, initialEvent, events }: {
       if (failure instanceof ApiError && failure.statusCode === 401) {
         setError('Your session ended. Sign in again to continue.');
       } else if (operation === 'send') {
-        setError('Chat couldn’t answer right now. Try again, or start a new conversation.');
+        setError(failure instanceof ApiError && failure.statusCode === 403
+          ? failure.message
+          : 'Chat couldn’t answer right now. Try again, or start a new conversation.');
       } else if (operation === 'confirm') {
         setError('Confirmation couldn’t be verified. Retry to check or complete the same change.');
       } else {
@@ -210,7 +222,8 @@ function Conversation({ viewer, token, initialEvent, events }: {
       setGift(undefined);
       setResponse(result);
       setDraft('');
-      const selectedEvent = result.preview?.action.occurrence_id ?? input.selection?.occurrence_id;
+      const selectedEvent = (result.preview && 'occurrence_id' in result.preview.action
+        ? result.preview.action.occurrence_id : undefined) ?? input.selection?.occurrence_id;
       if (selectedEvent !== undefined) setEventId(selectedEvent);
     });
   }
@@ -337,6 +350,10 @@ function Conversation({ viewer, token, initialEvent, events }: {
           }, 'Continue with gift')}>Continue with gift</Button>
           <Button type="button" variant="outline" disabled={Boolean(pending)} onClick={() => setGift(undefined)}>Cancel gift</Button>
         </div>}
+        {receipt.result.type === 'create_event' && receipt.result.status === 'applied' && <Button type="button" variant="outline" disabled={Boolean(pending || preview || followup)} onClick={() => {
+          setEventId(receipt.result.occurrence_id);
+          resetConversation();
+        }}>Switch to created event</Button>}
         {receipt.result.status === 'applied' && <Button type="button" variant="outline" disabled={Boolean(pending || preview || followup)} onClick={() => {
           void run('undo', async () => {
             const result = await giftingChatApi.undo(receipt.result.receipt_id);
