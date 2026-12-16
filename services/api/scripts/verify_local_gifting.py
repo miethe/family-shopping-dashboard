@@ -195,6 +195,17 @@ async def mcp_walk(origin, paired_buyer, paired_recipient, occurrence_id, recipi
             created = await apply(
                 {"type": "create_event", "name": "Synthetic MCP gathering", "date": "2027-12-21"}
             )
+            duplicate = await client.call_tool(
+                "gifting_preview",
+                {
+                    "action": {
+                        "type": "create_event",
+                        "name": "Synthetic MCP gathering",
+                        "date": "2027-12-21",
+                    }
+                },
+            )
+            assert duplicate.isError and "name and date already exists" in str(duplicate.content)
             event_id = created["occurrence_id"]
             person = await apply(
                 {
@@ -210,6 +221,18 @@ async def mcp_walk(origin, paired_buyer, paired_recipient, occurrence_id, recipi
             await apply(
                 {"type": "add_interests", **common, "interests": ["puzzles", " Puzzles ", "tea"]}
             )
+            for action, explanation in (
+                (
+                    {"type": "add_to_group", **common, "group_name": "Synthetic Teachers"},
+                    "already in that group",
+                ),
+                (
+                    {"type": "add_interests", **common, "interests": ["puzzles", "tea"]},
+                    "already recorded",
+                ),
+            ):
+                duplicate = await client.call_tool("gifting_preview", {"action": action})
+                assert duplicate.isError and explanation in str(duplicate.content)
             await apply({"type": "save_idea", **common, "name": "Synthetic MCP puzzle"})
     async with stdio_client(session_parameters(paired_recipient)) as (read, write):
         async with ClientSession(read, write) as client:

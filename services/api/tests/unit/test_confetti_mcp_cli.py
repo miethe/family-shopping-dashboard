@@ -222,3 +222,40 @@ async def test_lan_names_are_checked_too(origin, monkeypatch):
     api = confetti.ConfettiAPI(origin, "synthetic")
     with pytest.raises(RuntimeError, match="exclusively"):
         await api.request("GET", "/auth/me", authenticate=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            "An event with that name and date already exists.",
+            "An event with that name and date already exists.",
+        ),
+        (
+            "Add interests in the person's profile while family-record interests are enabled.",
+            "Add interests in the person's profile while family-record interests are enabled.",
+        ),
+        (
+            "Synthetic hidden gift and recipient details",
+            "The Confetti change conflicted with current data. Review the event again.",
+        ),
+    ],
+)
+async def test_connector_preserves_only_static_viewer_safe_refusals(monkeypatch, message, expected):
+    import httpx
+
+    from app import confetti_mcp
+
+    client = httpx.AsyncClient
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(409, json={"error": {"message": message}})
+    )
+    monkeypatch.setattr(confetti_mcp, "checked_addresses", AsyncMock(return_value=["127.0.0.1"]))
+    monkeypatch.setattr(
+        confetti_mcp.httpx, "AsyncClient", lambda **kw: client(transport=transport, **kw)
+    )
+    api = confetti_mcp.ConfettiAPI("http://127.0.0.1:1234", "synthetic")
+    with pytest.raises(RuntimeError) as error:
+        await api.request("POST", "/gifting/actions/preview", authenticate=False)
+    assert str(error.value) == expected
