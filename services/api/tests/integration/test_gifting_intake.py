@@ -342,35 +342,15 @@ async def test_group_keeps_legacy_members_and_refuses_existing_members(
     response = await client.post(f"{BASE}/preview", headers=scene["buyer"], json=payload)
     assert response.status_code == 409 and "already in" in response.text
     payload["action"]["person_id"] = scene["candidate_id"]
-    receipt = (
-        await confirm(client, scene, confirmation(await preview(client, scene, payload)))
-    ).json()
+    payload["action"]["group_name"] = "SYNTHETIC TEACHERS"
+    review = await preview(client, scene, payload)
+    # The viewer already sees this group, so it is not new and keeps its spelling.
+    assert review["group_is_new"] is False
+    receipt = (await confirm(client, scene, confirmation(review))).json()
+    assert await async_session.scalar(select(OccurrenceGroup.name)) == "Synthetic teachers"
     members = set(await async_session.scalars(select(OccurrenceGroupMember.person_id)))
     assert members == {scene["person_id"], scene["candidate_id"]}
     assert (await undo(client, scene, receipt)).status_code == 200
     assert set(await async_session.scalars(select(OccurrenceGroupMember.person_id))) == {
         scene["person_id"]
     }
-
-
-async def test_interest_undo_preserves_prior_recipient_undo(client, scene):
-    payload = {
-        "request_id": str(uuid4()),
-        "action": {
-            "type": "create_recipient",
-            "occurrence_id": scene["occurrence_id"],
-            "name": "Synthetic sequence person",
-            "target": 2,
-        },
-    }
-    parent = (
-        await confirm(client, scene, confirmation(await preview(client, scene, payload)))
-    ).json()
-    interests = intake(scene, "add_interests")
-    interests["action"]["person_id"] = parent["person_id"]
-    child = (
-        await confirm(client, scene, confirmation(await preview(client, scene, interests)))
-    ).json()
-    assert (await undo(client, scene, parent)).status_code == 409
-    assert (await undo(client, scene, child)).status_code == 200
-    assert (await undo(client, scene, parent)).status_code == 200

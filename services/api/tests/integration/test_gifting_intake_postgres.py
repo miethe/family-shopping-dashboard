@@ -1,6 +1,7 @@
 """The intake contract and name-creation races on migrated disposable PostgreSQL."""
 
 import asyncio
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select
@@ -11,6 +12,7 @@ from tests.integration.test_gifting_actions import (  # noqa: F401
     confirm,
     confirmation,
     preview,
+    undo,
 )
 from tests.integration.test_gifting_actions_postgres import (  # noqa: F401
     TRIAL_URL,
@@ -62,3 +64,27 @@ async def test_two_confirms_never_duplicate_event_or_group(client, scene, async_
         )
     else:
         assert await async_session.scalar(select(func.count()).select_from(OccurrenceGroup)) == 1
+
+
+# SQLite versions rows by a one-second timestamp, so only PostgreSQL can prove this.
+async def test_interest_undo_preserves_prior_recipient_undo(client, scene):
+    payload = {
+        "request_id": str(uuid4()),
+        "action": {
+            "type": "create_recipient",
+            "occurrence_id": scene["occurrence_id"],
+            "name": "Synthetic sequence person",
+            "target": 2,
+        },
+    }
+    parent = (
+        await confirm(client, scene, confirmation(await preview(client, scene, payload)))
+    ).json()
+    interests = intake(scene, "add_interests")
+    interests["action"]["person_id"] = parent["person_id"]
+    child = (
+        await confirm(client, scene, confirmation(await preview(client, scene, interests)))
+    ).json()
+    assert (await undo(client, scene, parent)).status_code == 409
+    assert (await undo(client, scene, child)).status_code == 200
+    assert (await undo(client, scene, parent)).status_code == 200

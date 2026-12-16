@@ -44,6 +44,16 @@ class Intent(BaseModel):
 
 def parse(message: str) -> Intent | None:
     message = message.strip().rstrip("?.!").replace("’", "'")
+    # An event's own name may contain "at" or "during", so read it before that split.
+    if match := re.fullmatch(r"(?:add|create) (?:an? )?(?:new )?event:? (.+)", message, re.I):
+        named = re.fullmatch(r"(.+) on (.+)", match[1], re.I)
+        try:
+            return Intent(
+                kind="create_event", event_name=named[1], event_date=parse_event_date(named[2])
+            )
+        except (TypeError, ValueError):
+            return Intent(kind="invalid_date")
+    whole = message
     event = None
     if match := re.fullmatch(r"(.+?)\s+(?:at|during)\s+(.+)", message, re.I):
         message, event = match.groups()
@@ -87,16 +97,17 @@ def parse(message: str) -> Intent | None:
             else "record_purchase"
         )
         return Intent(kind=kind, recipient=person, gift=gift, price=price, event_name=event)
-    if match := re.fullmatch(r"(?:add|create) event (.+?) on (.+)", message, re.I):
-        try:
-            event_date = parse_event_date(match[2])
-        except ValueError:
-            return Intent(kind="invalid_date")
-        return Intent(kind="create_event", event_name=match[1], event_date=event_date)
-    if match := re.fullmatch(r"(?:add (.+?) to group|put (.+?) in(?: group)?) (.+)", message, re.I):
-        first, second, group = match.groups()
+    if match := re.fullmatch(
+        r"add (.+?) to (?:the )?(?:group (.+)|(.+) group)", message, re.I
+    ) or re.fullmatch(
+        r"put (.+?) in(?:to)? (?:the )?(?:group (.+)|(.+?)(?: group)?)", message, re.I
+    ):
+        person, after, before = match.groups()
         return Intent(
-            kind="add_to_group", recipient=first or second, group_name=group, event_name=event
+            kind="add_to_group",
+            recipient=person,
+            group_name=after or before,
+            event_name=event,
         )
     if match := re.fullmatch(
         r"(?:add (?:a )?(?:recipient\s+)?|create recipient\s+)(.+)", message, re.I
@@ -104,12 +115,12 @@ def parse(message: str) -> Intent | None:
         return Intent(kind="plan_recipient", recipient=match[1], event_name=event)
     if match := re.fullmatch(r"(?:we|i) need (?:to (?:get|buy) )?(.+?) gifts?", message, re.I):
         return Intent(kind="plan_recipient", recipient=match[1], event_name=event)
-    if match := re.fullmatch(r"(.+?) likes (.+)", message, re.I):
+    # "likes looking at birds" is an interest, not an event called birds.
+    if match := re.fullmatch(r"(.+?) likes (.+)", whole, re.I):
         return Intent(
             kind="add_interests",
             recipient=match[1],
-            interests=re.split(r"\s+and\s+|\s*,\s*", match[2]),
-            event_name=event,
+            interests=re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", match[2]),
         )
     return None
 

@@ -526,7 +526,7 @@ class GiftingActionService:
         added = None
         if isinstance(action, AddToGroup):
             group = await self.repo.action_group(action.occurrence_id, action.group_name, lock=lock)
-            seed = []
+            seed, card = [], None
             if group is None:
                 # An event group overrides the legacy/default card. Preserve its
                 # current visible membership, exactly as the reviewed import does.
@@ -546,7 +546,9 @@ class GiftingActionService:
                 group and await self.repo.group_member(group[0].id, action.person_id, lock=lock)
             ):
                 raise conflict("This recipient is already in that group.")
-            state.append([self.row_snapshot(group) if group else None, seed])
+            state.append(
+                [self.row_snapshot(group) if group else None, seed, card.name if card else None]
+            )
         else:
             previous = person[0].interests or []
             known = {value.strip().casefold() for value in previous}
@@ -584,7 +586,9 @@ class GiftingActionService:
                 remaining_before=0,
                 remaining_after=0,
             ),
-            group_is_new=(group is None) if isinstance(action, AddToGroup) else None,
+            group_is_new=(group is None and state[-1][2] is None)
+            if isinstance(action, AddToGroup)
+            else None,
             interests_added=added,
         )
 
@@ -604,7 +608,9 @@ class GiftingActionService:
             saved = (
                 group[0]
                 if group
-                else await self.repo.add_event_group(action.occurrence_id, action.group_name)
+                else await self.repo.add_event_group(
+                    action.occurrence_id, state[-1][2] or action.group_name
+                )
             )
             await self.repo.add_group_members(saved.id, {action.person_id, *state[-1][1]})
             current = await self.repo.action_group(action.occurrence_id, action.group_name)
