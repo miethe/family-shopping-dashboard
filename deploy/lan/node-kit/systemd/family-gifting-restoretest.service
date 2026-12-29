@@ -1,0 +1,12 @@
+# Restore the newest nightly dump (no network, tmpfs data) into a throwaway container; writes ~/family-gifting/restore-test.status (the watchdog reads it).
+# Started by family-gifting-backup.service on success (OnSuccess=). Requires today's successful nightly marker, waits for the deploy lock up to
+# FG_LOCK_WAIT seconds (a timeout writes a failed receipt), and fails loudly on any mismatch.
+[Unit]
+Description=Family Gifting scheduled restore-test (newest nightly dump into a throwaway database)
+
+[Service]
+Type=oneshot
+Nice=10
+Environment=FG_LOCK_WAIT=1500
+TimeoutStartSec=3000
+ExecStart=%h/family-gifting/deploy.sh restore-test --require-nightly-today

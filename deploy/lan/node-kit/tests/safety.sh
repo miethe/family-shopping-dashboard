@@ -55,14 +55,14 @@ rm "$tmp/bin/mv"
 [ "$("$kit" flags)" = $'FAMILY_RECORD_INTERESTS_ENABLED=false\nCATALOG_MARKS_ENABLED=true'$'\n'"$lookup_defaults" ]; ok
 for provider in estate brave off; do
   "$kit" flag set LOOKUP_PROVIDER "$provider"
-  "$kit" flags | grep -Fxq "LOOKUP_PROVIDER=$provider"
+  "$kit" flags | grep -Fx "LOOKUP_PROVIDER=$provider" >/dev/null
 done; ok
 for endpoint in 'http://search.example:8888/search' 'https://[::1]:8443' 'http://10.1.2.3:80'; do
   "$kit" flag set LOOKUP_ESTATE_SEARCH_URL "$endpoint"
-  "$kit" flags | grep -Fxq "LOOKUP_ESTATE_SEARCH_URL=$endpoint"
+  "$kit" flags | grep -Fx "LOOKUP_ESTATE_SEARCH_URL=$endpoint" >/dev/null
 done; ok
 "$kit" flag set LOOKUP_PREMIUM_REQUIRED true
-"$kit" flags | grep -Fxq 'LOOKUP_PREMIUM_REQUIRED=true'
+"$kit" flags | grep -Fx 'LOOKUP_PREMIUM_REQUIRED=true' >/dev/null
 ok
 cp "$conf/flags.env" "$tmp/flags-before"
 for bad in 'ftp://search.example:8888/search' 'http://:8888/search' 'http://search.example/search' \
