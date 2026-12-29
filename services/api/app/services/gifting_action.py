@@ -290,7 +290,7 @@ class GiftingActionService:
         if receipt.action_type == "create_recipient":
             await self.repo.remove_plan_person(person_row[0], envelope)
         elif not receipt.previous:
-            await self.repo.remove_plan_envelope(envelope.id)
+            await self.repo.remove_plan_envelope(envelope, actor_id)
         else:
             envelope.planned = receipt.previous["planned"]
             envelope.count_allowance = receipt.previous["count"]
