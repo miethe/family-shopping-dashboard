@@ -247,15 +247,29 @@ class GiftingActionRepository(GiftingRepository):
             checks.append(exists().where(type_column == "person", identifier == person.id))
         if await self.session.scalar(select(or_(*checks))):
             raise AppException("CONFLICT", "This recipient is now used elsewhere", 409)
-        await self.remove_plan_envelope(envelope.id)
+        items = OccurrenceGift.__table__.c
+        if await self.session.scalar(select(exists().where(items.envelope_id == envelope.id))):
+            # The same words as any other use: the blocker may be a gift hidden from the actor.
+            raise AppException("CONFLICT", "This recipient is now used elsewhere", 409)
+        await self.delete_envelope(envelope.id)
         await self.session.execute(
             delete(Person.__table__).where(Person.__table__.c.id == person.id)
         )
 
-    async def remove_plan_envelope(self, envelope_id: int):
-        items = OccurrenceGift.__table__.c
-        if await self.session.scalar(select(exists().where(items.envelope_id == envelope_id))):
+    async def remove_plan_envelope(self, envelope, actor_id: int):
+        if await self.action_placements(actor_id, envelope_id=envelope.id):
             raise AppException("CONFLICT", "This plan now has gifts and could not be undone", 409)
+        items = OccurrenceGift.__table__.c
+        if await self.session.scalar(select(exists().where(items.envelope_id == envelope.id))):
+            # Only gifts hidden from the actor remain. Refusing would disclose them, so clear
+            # the plan and leave the unplanned envelope that a hidden gift creates by itself.
+            envelope.planned = False
+            envelope.count_allowance = None
+            envelope.money_allowance = None
+            return
+        await self.delete_envelope(envelope.id)
+
+    async def delete_envelope(self, envelope_id: int):
         await self.session.execute(
             delete(RecipientEnvelope.__table__).where(
                 RecipientEnvelope.__table__.c.id == envelope_id
